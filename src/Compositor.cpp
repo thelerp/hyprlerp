@@ -54,6 +54,8 @@
 #include "config/ConfigManager.hpp"
 #include "render/OpenGL.hpp"
 #include "managers/input/InputManager.hpp"
+#include "managers/input/ShowDesktop.hpp"
+#include "managers/overview/MissionControl.hpp"
 #include "animation/AnimationManager.hpp"
 #include "ipc/s2/S2.hpp"
 #include "managers/ProtocolManager.hpp"
@@ -597,6 +599,9 @@ void CCompositor::cleanup() {
     // still in a normal working state.
     g_pPluginSystem->unloadAllPlugins();
 
+    g_pMissionControl.reset();
+    g_pShowDesktop.reset();
+
     State::Workspace::state()->clear();
     Desktop::windowState()->clear();
     Desktop::layerState()->clear();
@@ -689,6 +694,9 @@ void CCompositor::initManagers(eManagersInitStage stage) {
 
             LOG(Log::DEBUG, "Creating the TokenManager!");
             g_pTokenManager = makeUnique<CTokenManager>();
+
+            g_pMissionControl = makeUnique<CMissionControl>();
+            g_pShowDesktop    = makeUnique<CShowDesktopController>();
 
             IPC::Socket2::sock();
 

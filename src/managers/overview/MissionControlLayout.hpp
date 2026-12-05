@@ -11,8 +11,6 @@ namespace Overview {
     struct SExposeInput {
         double width  = 960.0;
         double height = 640.0;
-        double cx     = 0.0;
-        double cy     = 0.0;
     };
 
     // Packs windows into 1..5 non-overlapping rows preserving each window's aspect ratio,

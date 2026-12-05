@@ -28,12 +28,12 @@ namespace {
 TEST(MissionControlLayout, EmptyAndInvalidArea) {
     const CBox area{48, 162, 1824, 814};
     EXPECT_TRUE(computeExposeLayout({}, area).empty());
-    EXPECT_TRUE(computeExposeLayout({{800, 600, 400, 300}}, CBox{0, 0, 0, 0}).empty());
+    EXPECT_TRUE(computeExposeLayout({{800, 600}}, CBox{0, 0, 0, 0}).empty());
 }
 
 TEST(MissionControlLayout, SingleWindowPreservesAspectAndCenters) {
     const CBox              area{48, 162, 1824, 814};
-    const std::vector<CBox> rects = computeExposeLayout({{1600, 900, 800, 450}}, area, 26.0, 0.90);
+    const std::vector<CBox> rects = computeExposeLayout({{1600, 900}}, area, 26.0, 0.90);
     ASSERT_EQ(rects.size(), 1U);
 
     expectNonOverlappingAndInside(rects, area, 26.0);
@@ -47,13 +47,13 @@ TEST(MissionControlLayout, SingleWindowPreservesAspectAndCenters) {
 TEST(MissionControlLayout, MixedAspectWindowsPackCleanlyWithoutOverlap) {
     const CBox                area{48, 162, 1824, 814};
     std::vector<SExposeInput> items = {
-        {1920, 1080, 960, 540},
-        {600, 900, 300, 450},
-        {1200, 800, 600, 400},
-        {1400, 400, 700, 200},
-        {900, 700, 450, 350},
-        {800, 800, 400, 400},
-        {1100, 650, 550, 325},
+        {1920, 1080},
+        {600, 900},
+        {1200, 800},
+        {1400, 400},
+        {900, 700},
+        {800, 800},
+        {1100, 650},
     };
 
     const auto rects = computeExposeLayout(items, area, 24.0, 0.90);
@@ -85,7 +85,7 @@ TEST(MissionControlLayout, OneThroughTwelveWindowsNeverOverlap) {
         for (size_t i = 0; i < count; ++i) {
             const double w = 600.0 + static_cast<double>((i * 211) % 1000);
             const double h = 420.0 + static_cast<double>((i * 157) % 600);
-            items.push_back({w, h, w * 0.5, h * 0.5});
+            items.push_back({w, h});
         }
         const auto rects = computeExposeLayout(items, area, 24.0, 0.90);
         ASSERT_EQ(rects.size(), count);

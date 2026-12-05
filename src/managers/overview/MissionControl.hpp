@@ -95,7 +95,9 @@ class CMissionControl {
     PHLWORKSPACE          createNextWorkspace(const PHLMONITOR& monitor) const;
 
     // Geometry & hit-testing helpers
-    double                shelfHeightLogical(eMode mode) const;
+    static Hyprutils::Math::CBox windowVisualBoxLocal(const PHLWINDOW& w, const PHLMONITOR& monitor);
+    static bool                  isDockNamespace(const std::string& ns);
+    double                       shelfHeightLogical(eMode mode) const;
     double                shelfOffsetLogical(double progress) const;
     double                dockReserveLogical(const PHLMONITOR& monitor) const;
     bool                  isCardHighlighted(size_t idx) const;
@@ -131,8 +133,9 @@ class CMissionControl {
     void                  renderAddSpaceCard(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const SP<Render::ITexture>& wallTex, double p, double shelfOffsetY);
     void                  renderTopLayers(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
 
-    bool                  m_active    = false;
-    bool                  m_scrubbing = false;
+    bool                  m_active       = false;
+    bool                  m_scrubbing    = false;
+    bool                  m_postedActive = false;
     eMode                 m_mode      = eMode::NONE;
     std::string           m_exposeAppId;
     std::string           m_exposeAppLabel;
@@ -169,4 +172,4 @@ class CMissionControl {
     } m_listeners;
 };
 
-inline UP<CMissionControl> g_pMissionControl = makeUnique<CMissionControl>();
+inline UP<CMissionControl> g_pMissionControl;
