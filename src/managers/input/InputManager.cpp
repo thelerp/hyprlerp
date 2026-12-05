@@ -253,6 +253,110 @@ static bool isInCroppedMargin(const PHLWINDOW& window, const Vector2D& pos) {
     return window->clientGeometryCrop().has_value() && !window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL).containsPoint(pos);
 }
 
+static CBox windowBorderFrameBox(const PHLWINDOW& w) {
+    CBox box = w->getWindowMainSurfaceBox();
+    const auto   RES    = w->getFullWindowReservedArea();
+    const double BORDER = w->presentation().borderSize();
+    const SBoxExtents DECO{
+        .topLeft     = {std::max(0.0, RES.topLeft.x - BORDER), std::max(0.0, RES.topLeft.y - BORDER)},
+        .bottomRight = {std::max(0.0, RES.bottomRight.x - BORDER), std::max(0.0, RES.bottomRight.y - BORDER)},
+    };
+    return box.addExtents(DECO);
+}
+
+static bool isInCurvedCornerOfBox(const CBox& box, int rounding, float roundingPower, int borderSize, const Vector2D& pos) {
+    if (borderSize >= rounding || rounding <= 0)
+        return false;
+
+    const double x0   = box.x + rounding;
+    const double y0   = box.y + rounding;
+    const double x1   = box.x + box.width - rounding;
+    const double y1   = box.y + box.height - rounding;
+    const double rPow = std::pow(sc<double>(rounding), sc<double>(roundingPower));
+
+    if (pos.x < x0 && pos.y < y0)
+        return std::pow(x0 - pos.x, roundingPower) + std::pow(y0 - pos.y, roundingPower) > rPow;
+    if (pos.x > x1 && pos.y < y0)
+        return std::pow(pos.x - x1, roundingPower) + std::pow(y0 - pos.y, roundingPower) > rPow;
+    if (pos.x < x0 && pos.y > y1)
+        return std::pow(x0 - pos.x, roundingPower) + std::pow(pos.y - y1, roundingPower) > rPow;
+    if (pos.x > x1 && pos.y > y1)
+        return std::pow(pos.x - x1, roundingPower) + std::pow(pos.y - y1, roundingPower) > rPow;
+
+    return false;
+}
+
+static eBorderIconDirection borderDirectionFor(const PHLWINDOW& w, const Vector2D& mouseCoords) {
+    if (!w || w->hasPopupAt(mouseCoords))
+        return BORDERICON_NONE;
+
+    if (w->backend().isX11() && w->backend().traits().overrideRedirect)
+        return BORDERICON_NONE;
+
+    static auto PEXTENDBORDERGRAB = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
+    const int   BORDERSIZE        = w->presentation().borderSize();
+    const int   ROUNDING          = w->presentation().rounding();
+    const float ROUNDINGPOWER     = w->presentation().roundingPower();
+    const auto  CORNER            = ROUNDING + BORDERSIZE + 10;
+    const CBox  box               = windowBorderFrameBox(w);
+    const CBox  boxFullGrabInput  = {box.x - *PEXTENDBORDERGRAB - BORDERSIZE, box.y - *PEXTENDBORDERGRAB - BORDERSIZE, box.width + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE),
+                                     box.height + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE)};
+
+    if (!boxFullGrabInput.containsPoint(mouseCoords))
+        return BORDERICON_NONE;
+
+    if (box.containsPoint(mouseCoords)) {
+        if (!isInCurvedCornerOfBox(box, ROUNDING, ROUNDINGPOWER, BORDERSIZE, mouseCoords))
+            return BORDERICON_NONE;
+
+        if (mouseCoords.y < box.y + CORNER)
+            return mouseCoords.x < box.x + CORNER ? BORDERICON_UP_LEFT : BORDERICON_UP_RIGHT;
+        return mouseCoords.x < box.x + CORNER ? BORDERICON_DOWN_LEFT : BORDERICON_DOWN_RIGHT;
+    }
+
+    for (auto const& wd : w->presentation().decorations()) {
+        if (!(wd->getDecorationFlags() & DECORATION_ALLOWS_MOUSE_INPUT))
+            continue;
+        if (g_pDecorationPositioner->getWindowDecorationBox(wd.get()).containsPoint(mouseCoords))
+            return BORDERICON_NONE;
+    }
+
+    if (mouseCoords.y < box.y + CORNER) {
+        if (mouseCoords.x < box.x + CORNER)
+            return BORDERICON_UP_LEFT;
+        if (mouseCoords.x > box.x + box.width - CORNER)
+            return BORDERICON_UP_RIGHT;
+        return BORDERICON_UP;
+    }
+    if (mouseCoords.y > box.y + box.height - CORNER) {
+        if (mouseCoords.x < box.x + CORNER)
+            return BORDERICON_DOWN_LEFT;
+        if (mouseCoords.x > box.x + box.width - CORNER)
+            return BORDERICON_DOWN_RIGHT;
+        return BORDERICON_DOWN;
+    }
+    if (mouseCoords.x < box.x + CORNER)
+        return BORDERICON_LEFT;
+    if (mouseCoords.x > box.x + box.width - CORNER)
+        return BORDERICON_RIGHT;
+
+    return BORDERICON_NONE;
+}
+
+static Layout::eRectCorner borderDirectionToCorner(eBorderIconDirection dir) {
+    switch (dir) {
+        case BORDERICON_UP: return Layout::CORNER_TOP;
+        case BORDERICON_DOWN: return Layout::CORNER_BOTTOM;
+        case BORDERICON_LEFT: return Layout::CORNER_LEFT;
+        case BORDERICON_RIGHT: return Layout::CORNER_RIGHT;
+        case BORDERICON_UP_LEFT: return Layout::CORNER_TOPLEFT;
+        case BORDERICON_UP_RIGHT: return Layout::CORNER_TOPRIGHT;
+        case BORDERICON_DOWN_LEFT: return Layout::CORNER_BOTTOMLEFT;
+        case BORDERICON_DOWN_RIGHT: return Layout::CORNER_BOTTOMRIGHT;
+        default: return Layout::CORNER_NONE;
+    }
+}
+
 void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, std::optional<Vector2D> overridePos, bool pointerOnly) {
     if (!pointerOnly)
         m_lastInputMouse = mouse;
@@ -611,9 +715,23 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     }
 
     if (!foundSurface) {
-        if (!m_emptyFocusCursorSet) {
-            g_pHyprRenderer->setCursorFromName("left_ptr");
-            m_emptyFocusCursorSet = true;
+        const bool ON_WINDOW_BORDER =
+            pFoundWindow && *PRESIZEONBORDER && *PRESIZECURSORICON && !Fullscreen::controller()->isFullscreen(pFoundWindow) && !pFoundWindow->hasPopupAt(mouseCoords);
+        if (ON_WINDOW_BORDER) {
+            setCursorIconOnBorder(pFoundWindow);
+            m_lastFocusOnLS = false;
+        } else if (m_borderIconDirection != BORDERICON_NONE) {
+            m_borderIconDirection = BORDERICON_NONE;
+            Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
+        }
+
+        if (!ON_WINDOW_BORDER || m_borderIconDirection == BORDERICON_NONE) {
+            if (!m_emptyFocusCursorSet) {
+                g_pHyprRenderer->setCursorFromName("left_ptr");
+                m_emptyFocusCursorSet = true;
+            }
+        } else {
+            m_emptyFocusCursorSet = false;
         }
 
         g_pSeatManager->setPointerFocus(nullptr, {});
@@ -911,9 +1029,6 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
     static auto PFOLLOWMOUSE       = CConfigValue<Config::INTEGER>("input:follow_mouse");
     static auto PSWALLOWFOCUSCLICK = CConfigValue<Config::BOOL>("input:swallow_focus_click");
     static auto PRESIZEONBORDER    = CConfigValue<Config::INTEGER>("general:resize_on_border");
-    static auto PBORDERSIZE        = CConfigValue<Config::INTEGER>("general:border_size");
-    static auto PBORDERGRABEXTEND  = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
-    const auto  BORDER_GRAB_AREA   = *PRESIZEONBORDER ? *PBORDERSIZE + *PBORDERGRABEXTEND : 0;
 
     if (!PASS && !*PPASSMOUSE)
         return;
@@ -921,25 +1036,19 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
     const auto mouseCoords = g_pInputManager->getMouseCoordsInternal();
     const auto w           = Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
 
-    if (w && !m_lastFocusOnLS && !g_pSessionLockManager->isSessionLocked() && w->presentation().checkInputOnDecorations(INPUT_TYPE_BUTTON, mouseCoords, e))
-        return;
-
-    // clicking on border triggers resize
-    // TODO detect click on LS properly
-    if (*PRESIZEONBORDER && !g_pSessionLockManager->isSessionLocked() && !m_lastFocusOnLS && e.state == WL_POINTER_BUTTON_STATE_PRESSED &&
-        (!w || !w->backend().traits().overrideRedirect)) {
-        if (w && !Fullscreen::controller()->isFullscreen(w)) {
-            const CBox real = w->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-            const CBox grab = {real.x - BORDER_GRAB_AREA, real.y - BORDER_GRAB_AREA, real.width + 2 * BORDER_GRAB_AREA, real.height + 2 * BORDER_GRAB_AREA};
-
-            if ((grab.containsPoint(mouseCoords) && (!real.containsPoint(mouseCoords) || w->presentation().isInCurvedCorner(mouseCoords.x, mouseCoords.y))) &&
-                !w->hasPopupAt(mouseCoords)) {
-                if (!g_layoutManager->dragController()->target())
-                    g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_RESIZE);
-                return;
-            }
+    // Check border resize before decorations so clipped titlebar corners can resize.
+    if (*PRESIZEONBORDER && !g_pSessionLockManager->isSessionLocked() && !m_lastFocusOnLS && e.state == WL_POINTER_BUTTON_STATE_PRESSED && w &&
+        !w->backend().traits().overrideRedirect && !Fullscreen::controller()->isFullscreen(w)) {
+        const auto DIR = borderDirectionFor(w, mouseCoords);
+        if (DIR != BORDERICON_NONE) {
+            if (!g_layoutManager->dragController()->target())
+                g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_RESIZE, borderDirectionToCorner(DIR));
+            return;
         }
     }
+
+    if (w && !m_lastFocusOnLS && !g_pSessionLockManager->isSessionLocked() && w->presentation().checkInputOnDecorations(INPUT_TYPE_BUTTON, mouseCoords, e))
+        return;
 
     switch (e.state) {
         case WL_POINTER_BUTTON_STATE_PRESSED: {
@@ -2343,79 +2452,8 @@ void CInputManager::setCursorIconOnBorder(PHLWINDOW w) {
         return;
     }
 
-    static auto PEXTENDBORDERGRAB = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
-    const int   BORDERSIZE        = w->presentation().borderSize();
-    const int   ROUNDING          = w->presentation().rounding();
-
-    // give a small leeway (10 px) for corner icon
-    const auto           CORNER           = ROUNDING + BORDERSIZE + 10;
-    const auto           mouseCoords      = getMouseCoordsInternal();
-    CBox                 box              = w->getWindowMainSurfaceBox();
-    eBorderIconDirection direction        = BORDERICON_NONE;
-    CBox                 boxFullGrabInput = {box.x - *PEXTENDBORDERGRAB - BORDERSIZE, box.y - *PEXTENDBORDERGRAB - BORDERSIZE, box.width + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE),
-                                             box.height + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE)};
-
-    if (w->hasPopupAt(mouseCoords))
-        direction = BORDERICON_NONE;
-    else if (!boxFullGrabInput.containsPoint(mouseCoords) || (!m_currentlyHeldButtons.empty() && !g_layoutManager->dragController()->target()))
-        direction = BORDERICON_NONE;
-    else {
-
-        bool onDeco = false;
-
-        for (auto const& wd : w->presentation().decorations()) {
-            if (!(wd->getDecorationFlags() & DECORATION_ALLOWS_MOUSE_INPUT))
-                continue;
-
-            if (g_pDecorationPositioner->getWindowDecorationBox(wd.get()).containsPoint(mouseCoords)) {
-                onDeco = true;
-                break;
-            }
-        }
-
-        if (onDeco)
-            direction = BORDERICON_NONE;
-        else {
-            if (box.containsPoint(mouseCoords)) {
-                if (!w->presentation().isInCurvedCorner(mouseCoords.x, mouseCoords.y)) {
-                    direction = BORDERICON_NONE;
-                } else {
-                    if (mouseCoords.y < box.y + CORNER) {
-                        if (mouseCoords.x < box.x + CORNER)
-                            direction = BORDERICON_UP_LEFT;
-                        else
-                            direction = BORDERICON_UP_RIGHT;
-                    } else {
-                        if (mouseCoords.x < box.x + CORNER)
-                            direction = BORDERICON_DOWN_LEFT;
-                        else
-                            direction = BORDERICON_DOWN_RIGHT;
-                    }
-                }
-            } else {
-                if (mouseCoords.y < box.y + CORNER) {
-                    if (mouseCoords.x < box.x + CORNER)
-                        direction = BORDERICON_UP_LEFT;
-                    else if (mouseCoords.x > box.x + box.width - CORNER)
-                        direction = BORDERICON_UP_RIGHT;
-                    else
-                        direction = BORDERICON_UP;
-                } else if (mouseCoords.y > box.y + box.height - CORNER) {
-                    if (mouseCoords.x < box.x + CORNER)
-                        direction = BORDERICON_DOWN_LEFT;
-                    else if (mouseCoords.x > box.x + box.width - CORNER)
-                        direction = BORDERICON_DOWN_RIGHT;
-                    else
-                        direction = BORDERICON_DOWN;
-                } else {
-                    if (mouseCoords.x < box.x + CORNER)
-                        direction = BORDERICON_LEFT;
-                    else if (mouseCoords.x > box.x + box.width - CORNER)
-                        direction = BORDERICON_RIGHT;
-                }
-            }
-        }
-    }
+    const auto           mouseCoords = getMouseCoordsInternal();
+    eBorderIconDirection direction   = (!m_currentlyHeldButtons.empty() && !g_layoutManager->dragController()->target()) ? BORDERICON_NONE : borderDirectionFor(w, mouseCoords);
 
     if (direction == m_borderIconDirection)
         return;
