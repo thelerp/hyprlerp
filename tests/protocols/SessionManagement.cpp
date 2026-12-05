@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -190,7 +192,18 @@ namespace {
         UP<CXDGSessionManagementProtocol>                          m_prevSession;
     };
 
-    TEST_F(CXDGSessionManagementTest, CreatePersistsAndRestoresAcrossProtocolRestart) {
+    std::string hexEncode(std::string_view input) {
+        static constexpr char HEX[] = "0123456789abcdef";
+        std::string           out;
+        out.reserve(input.size() * 2);
+        for (unsigned char c : input) {
+            out.push_back(HEX[c >> 4]);
+            out.push_back(HEX[c & 0x0F]);
+        }
+        return out;
+    }
+
+    TEST_F(CXDGSessionManagementTest, EmptySessionIsNotPersisted) {
         STestClient c1;
         c1.create(m_display.get());
         PROTO::sessionManagement->bindManager(c1.client, nullptr, 1, 2);
@@ -204,12 +217,12 @@ namespace {
         const std::string sessionId = decodeString(created->payload);
         ASSERT_EQ(sessionId.size(), 32u);
 
-        // destroy session and flush to disk
         sendWire(c1.sock.get(), 3, 0);
         dispatch();
         PROTO::sessionManagement->flush();
 
-        // recreate protocol against the same storage dir
+        EXPECT_FALSE(fs::exists(m_storageDir / (hexEncode(sessionId) + ".session")));
+
         wl_display_destroy_clients(m_display.get());
         PROTO::sessionManagement.reset();
         PROTO::sessionManagement = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "session-mgmt-test-2");
@@ -223,8 +236,117 @@ namespace {
         dispatch();
 
         const auto MSGS2 = readWire(c2.sock.get());
-        EXPECT_NE(findEvent(MSGS2, 3, 1), nullptr); // restored
-        EXPECT_EQ(findEvent(MSGS2, 3, 0), nullptr); // not created
+        EXPECT_NE(findEvent(MSGS2, 3, 0), nullptr); // created
+        EXPECT_EQ(findEvent(MSGS2, 3, 1), nullptr); // restored
+    }
+
+    TEST_F(CXDGSessionManagementTest, PopulatedSessionPersistsAndRestoresAcrossProtocolRestart) {
+        const std::string sessionId = "0123456789abcdef0123456789abcdef";
+        const fs::path    filePath  = m_storageDir / (hexEncode(sessionId) + ".session");
+        fs::create_directories(m_storageDir);
+        {
+            std::ofstream out(filePath);
+            out << "v1\n";
+            out << "t " << hexEncode("win1") << " " << hexEncode("DP-1") << " " << hexEncode("1") << " 1 100 200 800 600 1 1 0 0 0\n";
+            out << "t " << hexEncode("win2") << " " << hexEncode("DP-1") << " " << hexEncode("1") << " 1 90000 200 800 600 1 1 0 0 0\n";
+        }
+
+        STestClient c1;
+        c1.create(m_display.get());
+        PROTO::sessionManagement->bindManager(c1.client, nullptr, 1, 2);
+
+        sendGetSession(c1, 2, 3, XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE, &sessionId);
+        dispatch();
+        const auto MSGS1 = readWire(c1.sock.get());
+        ASSERT_NE(findEvent(MSGS1, 3, 1), nullptr);
+
+        std::vector<uint32_t> removePayload;
+        const std::string     win2 = "win2";
+        appendString(removePayload, &win2);
+        sendWire(c1.sock.get(), 3, 4, removePayload);
+        dispatch();
+        PROTO::sessionManagement->flush();
+
+        struct stat sb{};
+        ASSERT_EQ(::stat(filePath.c_str(), &sb), 0);
+        EXPECT_EQ(sb.st_mode & 0777, 0600);
+
+        wl_display_destroy_clients(m_display.get());
+        PROTO::sessionManagement.reset();
+        PROTO::sessionManagement = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "session-mgmt-test-2");
+        PROTO::sessionManagement->setStorageDirForTesting(m_storageDir);
+
+        STestClient c2;
+        c2.create(m_display.get());
+        PROTO::sessionManagement->bindManager(c2.client, nullptr, 1, 2);
+
+        sendGetSession(c2, 2, 3, XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE, &sessionId);
+        dispatch();
+        const auto MSGS2 = readWire(c2.sock.get());
+        EXPECT_NE(findEvent(MSGS2, 3, 1), nullptr);
+        EXPECT_EQ(findEvent(MSGS2, 3, 0), nullptr);
+
+        std::vector<uint32_t> removeWin1;
+        const std::string     win1 = "win1";
+        appendString(removeWin1, &win1);
+        sendWire(c2.sock.get(), 3, 4, removeWin1);
+        dispatch();
+        PROTO::sessionManagement->flush();
+        EXPECT_FALSE(fs::exists(filePath));
+    }
+
+    TEST_F(CXDGSessionManagementTest, RejectsSymlinkAndOversizedSessionFiles) {
+        fs::create_directories(m_storageDir);
+
+        const std::string symId      = "sym-session-id";
+        const fs::path    targetFile = m_storageDir / "target.txt";
+        const fs::path    symPath    = m_storageDir / (hexEncode(symId) + ".session");
+        {
+            std::ofstream out(targetFile);
+            out << "v1\nt " << hexEncode("w") << " - - 0 0 0 0 0 0 0 0 0 0\n";
+        }
+        fs::create_symlink(targetFile, symPath);
+
+        const std::string bigId   = "big-session-id";
+        const fs::path    bigPath = m_storageDir / (hexEncode(bigId) + ".session");
+        {
+            std::ofstream out(bigPath);
+            out << "v1\n";
+            std::string pad(1024, ' ');
+            for (int i = 0; i < 270; ++i)
+                out << pad << '\n';
+        }
+
+        STestClient c;
+        c.create(m_display.get());
+        PROTO::sessionManagement->bindManager(c.client, nullptr, 1, 2);
+
+        sendGetSession(c, 2, 3, XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE, &symId);
+        sendGetSession(c, 2, 4, XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE, &bigId);
+        dispatch();
+
+        const auto MSGS = readWire(c.sock.get());
+        EXPECT_NE(findEvent(MSGS, 3, 0), nullptr);
+        EXPECT_EQ(findEvent(MSGS, 3, 1), nullptr);
+        EXPECT_NE(findEvent(MSGS, 4, 0), nullptr);
+        EXPECT_EQ(findEvent(MSGS, 4, 1), nullptr);
+    }
+
+    TEST_F(CXDGSessionManagementTest, EnforcesPerClientSessionCap) {
+        STestClient c;
+        c.create(m_display.get());
+        PROTO::sessionManagement->bindManager(c.client, nullptr, 1, 2);
+
+        for (uint32_t i = 0; i < 32; ++i)
+            sendGetSession(c, 2, 3 + i, XDG_SESSION_MANAGER_V1_REASON_LAUNCH, nullptr);
+        dispatch();
+        const auto MSGS_OK = readWire(c.sock.get());
+        EXPECT_NE(findEvent(MSGS_OK, 34, 0), nullptr);
+
+        sendGetSession(c, 2, 35, XDG_SESSION_MANAGER_V1_REASON_LAUNCH, nullptr);
+        dispatch();
+        const auto MSGS_ERR = readWire(c.sock.get());
+        EXPECT_TRUE(hasProtocolError(MSGS_ERR, 1, WL_DISPLAY_ERROR_NO_MEMORY));
     }
 
     TEST_F(CXDGSessionManagementTest, UnknownSessionIdCreatesFreshSession) {

@@ -1,18 +1,8 @@
 #include "SessionManagement.hpp"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
-#include <cmath>
-#include <cstdlib>
 #include <cstring>
-#include <format>
-#include <fstream>
-#include <random>
-#include <sstream>
-#include <sys/random.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "XDGShell.hpp"
 #include "../Compositor.hpp"
@@ -26,10 +16,11 @@
 namespace fs = std::filesystem;
 
 namespace {
-    constexpr size_t MAX_TOKEN_BYTES       = 4096;
-    constexpr size_t MAX_SESSIONS_IN_STORE = 256;
-    constexpr size_t MAX_TOPLEVELS_SESSION = 256;
-    constexpr int    FLUSH_DEBOUNCE_MS     = 1000;
+    constexpr size_t MAX_TOKEN_BYTES         = 4096;
+    constexpr size_t MAX_SESSIONS_IN_STORE   = 256;
+    constexpr size_t MAX_SESSIONS_PER_CLIENT = 32;
+    constexpr size_t MAX_TOPLEVELS_SESSION   = CSessionStore::MAX_TOPLEVELS_PER_SESSION;
+    constexpr int    FLUSH_DEBOUNCE_MS       = 1000;
 
     bool isValidUtf8(std::string_view s) {
         size_t i = 0;
@@ -90,66 +81,6 @@ namespace {
             reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE;
     }
 
-    std::string hexEncode(std::string_view input) {
-        static constexpr char HEX[] = "0123456789abcdef";
-        std::string           out;
-        out.reserve(input.size() * 2);
-        for (unsigned char c : input) {
-            out.push_back(HEX[c >> 4]);
-            out.push_back(HEX[c & 0x0F]);
-        }
-        return out;
-    }
-
-    std::optional<std::string> hexDecode(std::string_view input) {
-        if (input == "-")
-            return std::string{};
-        if (input.size() % 2 != 0)
-            return std::nullopt;
-        auto nibble = [](char c) -> int {
-            if (c >= '0' && c <= '9')
-                return c - '0';
-            if (c >= 'a' && c <= 'f')
-                return 10 + (c - 'a');
-            if (c >= 'A' && c <= 'F')
-                return 10 + (c - 'A');
-            return -1;
-        };
-        std::string out;
-        out.reserve(input.size() / 2);
-        for (size_t i = 0; i < input.size(); i += 2) {
-            const int hi = nibble(input[i]);
-            const int lo = nibble(input[i + 1]);
-            if (hi < 0 || lo < 0)
-                return std::nullopt;
-            out.push_back(sc<char>((hi << 4) | lo));
-        }
-        return out;
-    }
-
-    std::string encodeField(std::string_view s) {
-        return s.empty() ? "-" : hexEncode(s);
-    }
-
-    std::string safeFileStem(std::string_view sessionId) {
-        // stay under NAME_MAX for very long session IDs
-        const std::string hex = hexEncode(sessionId);
-        if (hex.size() <= 200)
-            return hex;
-
-        uint64_t hash = 14695981039346656037ULL;
-        for (unsigned char c : sessionId) {
-            hash ^= c;
-            hash *= 1099511628211ULL;
-        }
-        return std::format("{}_{:016x}", hex.substr(0, 160), hash);
-    }
-
-    bool isValidBox(const CBox& box) {
-        return std::isfinite(box.x) && std::isfinite(box.y) && std::isfinite(box.w) && std::isfinite(box.h) && box.w >= 16.0 && box.h >= 16.0 && box.w <= 16384.0 &&
-            box.h <= 16384.0;
-    }
-
     SSessionToplevelState snapshotFromWindow(PHLWINDOW window) {
         SSessionToplevelState st;
         if (!window)
@@ -173,7 +104,7 @@ namespace {
 
         if (window->isFloating() && !st.fullscreen && !st.maximized) {
             const CBox GOAL = window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-            if (isValidBox(GOAL)) {
+            if (CSessionStore::isValidBox(GOAL)) {
                 Vector2D origin{};
                 if (const auto PMON = window->m_monitor.lock())
                     origin = PMON->logicalBox().pos();
@@ -475,7 +406,7 @@ void CXDGSessionManagementProtocol::destroySession(CXDGSessionV1Resource* sessio
     if (!session->inert()) {
         if (removeFromStore) {
             m_store.erase(id);
-            deleteSessionFile(id);
+            m_diskStore.remove(id);
         } else {
             captureSessionWindows(session);
             if (const auto IT = m_store.find(id); IT != m_store.end() && IT->second.dirty)
@@ -499,6 +430,12 @@ void CXDGSessionManagementProtocol::handleGetSession(CXdgSessionManagerV1* manag
 
     if (requestedId && !isValidSessionToken(requestedId)) {
         manager->error(XDG_SESSION_MANAGER_V1_ERROR_INVALID_SESSION_ID, "Invalid session identifier");
+        return;
+    }
+
+    const size_t clientSessions = std::ranges::count_if(m_sessions, [&](const auto& s) { return s && s->client() == manager->client(); });
+    if (clientSessions >= MAX_SESSIONS_PER_CLIENT) {
+        manager->noMemory();
         return;
     }
 
@@ -529,7 +466,7 @@ void CXDGSessionManagementProtocol::handleGetSession(CXdgSessionManagerV1* manag
     }
 
     if (!restored) {
-        sessionId = generateSessionId();
+        sessionId = CSessionStore::generateSessionId();
         if (m_store.size() >= MAX_SESSIONS_IN_STORE) {
             for (auto it = m_store.begin(); it != m_store.end();) {
                 if (!m_activeById.contains(it->first) && !it->second.dirty) {
@@ -542,7 +479,6 @@ void CXDGSessionManagementProtocol::handleGetSession(CXdgSessionManagerV1* manag
             }
         }
         m_store.try_emplace(sessionId);
-        scheduleFlush(sessionId);
     }
 
     auto res = makeShared<CXDGSessionV1Resource>(makeUnique<CXdgSessionV1>(manager->client(), manager->version(), id), sessionId, reason);
@@ -573,6 +509,11 @@ void CXDGSessionManagementProtocol::handleAddOrRestoreToplevel(CXDGSessionV1Reso
     const auto TOPLEVEL = CXDGToplevelResource::fromResource(toplevelRes);
     if (!TOPLEVEL) {
         session->m_resource->error(XDG_SESSION_V1_ERROR_INVALID_NAME, "Invalid xdg_toplevel resource");
+        return;
+    }
+
+    if (session->m_toplevels.size() >= MAX_TOPLEVELS_SESSION) {
+        session->m_resource->noMemory();
         return;
     }
 
@@ -615,10 +556,8 @@ void CXDGSessionManagementProtocol::handleAddOrRestoreToplevel(CXDGSessionV1Reso
             pendingRestore = IT->second;
     }
 
-    if (!persisted.toplevels.contains(key) && persisted.toplevels.size() < MAX_TOPLEVELS_SESSION) {
+    if (!persisted.toplevels.contains(key) && persisted.toplevels.size() < MAX_TOPLEVELS_SESSION)
         persisted.toplevels.try_emplace(key);
-        scheduleFlush(session->sessionId());
-    }
 
     auto handle = makeShared<CXDGToplevelSessionV1Resource>(makeUnique<CXdgToplevelSessionV1>(session->client(), session->m_resource->version(), id), session->m_self, TOPLEVEL,
                                                             key, std::move(pendingRestore));
@@ -781,121 +720,16 @@ void CXDGSessionManagementProtocol::captureAllActiveWindows() {
 }
 
 void CXDGSessionManagementProtocol::setStorageDirForTesting(std::optional<fs::path> dir) {
-    m_storageDirOverride = std::move(dir);
-}
-
-std::optional<fs::path> CXDGSessionManagementProtocol::sessionFilePath(const std::string& sessionId) const {
-    if (sessionId.empty())
-        return std::nullopt;
-
-    fs::path base;
-    if (m_storageDirOverride) {
-        base = *m_storageDirOverride;
-    } else if (const char* xdgState = std::getenv("XDG_STATE_HOME"); xdgState && xdgState[0] != '\0') {
-        base = fs::path{xdgState} / "hyprlerp" / "sessions";
-    } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
-        base = fs::path{home} / ".local" / "state" / "hyprlerp" / "sessions";
-    } else {
-        return std::nullopt;
-    }
-
-    return base / (safeFileStem(sessionId) + ".session");
+    m_diskStore.setStorageDirOverride(std::move(dir));
 }
 
 bool CXDGSessionManagementProtocol::loadSessionFromDisk(const std::string& sessionId) {
-    const auto PATH = sessionFilePath(sessionId);
-    if (!PATH)
+    auto loaded = m_diskStore.load(sessionId);
+    if (!loaded)
         return false;
 
-    std::ifstream in(*PATH);
-    if (!in.is_open())
-        return false;
-
-    std::string header;
-    if (!std::getline(in, header) || header != "v1")
-        return false;
-
-    SPersistedSession loaded;
-    std::string       line;
-    while (std::getline(in, line)) {
-        if (line.empty())
-            continue;
-
-        std::istringstream iss(line);
-        std::string        tag, nameHex, monHex, wsHex;
-        int                hasBox = 0, hasFloat = 0, floating = 0, maximized = 0, fullscreen = 0, pinned = 0;
-        double             x = 0.0, y = 0.0, w = 0.0, h = 0.0;
-        if (!(iss >> tag >> nameHex >> monHex >> wsHex >> hasBox >> x >> y >> w >> h >> hasFloat >> floating >> maximized >> fullscreen >> pinned))
-            continue;
-        if (tag != "t")
-            continue;
-
-        const auto NAME = hexDecode(nameHex);
-        const auto MON  = hexDecode(monHex);
-        const auto WS   = hexDecode(wsHex);
-        if (!NAME || NAME->empty() || !MON || !WS)
-            continue;
-
-        SSessionToplevelState st;
-        st.monitorName    = *MON;
-        st.workspaceName  = *WS;
-        st.floatingBox    = CBox{x, y, w, h};
-        st.hasFloatingBox = hasBox != 0 && isValidBox(st.floatingBox);
-        st.hasFloating    = hasFloat != 0;
-        st.floating       = floating != 0;
-        st.maximized      = maximized != 0;
-        st.fullscreen     = fullscreen != 0;
-        st.pinned         = pinned != 0;
-        st.populated      = true;
-
-        if (loaded.toplevels.size() < MAX_TOPLEVELS_SESSION)
-            loaded.toplevels[*NAME] = std::move(st);
-    }
-
-    m_store[sessionId] = std::move(loaded);
+    m_store[sessionId] = std::move(*loaded);
     return true;
-}
-
-void CXDGSessionManagementProtocol::saveSessionToDisk(const std::string& sessionId, const SPersistedSession& session) const {
-    const auto PATH = sessionFilePath(sessionId);
-    if (!PATH)
-        return;
-
-    std::error_code ec;
-    fs::create_directories(PATH->parent_path(), ec);
-    if (ec)
-        return;
-    ::chmod(PATH->parent_path().c_str(), 0700);
-
-    const fs::path TEMP = fs::path{*PATH}.concat(std::format(".{}.new", ::getpid()));
-    std::ofstream  out(TEMP, std::ios::trunc);
-    if (!out.is_open())
-        return;
-
-    out << "v1\n";
-    for (const auto& [name, st] : session.toplevels) {
-        if (!st.populated)
-            continue;
-        out << std::format("t {} {} {} {} {} {} {} {} {} {} {} {} {}\n", encodeField(name), encodeField(st.monitorName), encodeField(st.workspaceName),
-                           st.hasFloatingBox ? 1 : 0, std::round(st.floatingBox.x), std::round(st.floatingBox.y), std::round(st.floatingBox.w), std::round(st.floatingBox.h),
-                           st.hasFloating ? 1 : 0, st.floating ? 1 : 0, st.maximized ? 1 : 0, st.fullscreen ? 1 : 0, st.pinned ? 1 : 0);
-    }
-    out.close();
-
-    if (out) {
-        ::chmod(TEMP.c_str(), 0600);
-        fs::rename(TEMP, *PATH, ec);
-    }
-    if (!out || ec)
-        fs::remove(TEMP, ec);
-}
-
-void CXDGSessionManagementProtocol::deleteSessionFile(const std::string& sessionId) const {
-    const auto PATH = sessionFilePath(sessionId);
-    if (!PATH)
-        return;
-    std::error_code ec;
-    fs::remove(*PATH, ec);
 }
 
 void CXDGSessionManagementProtocol::scheduleFlush(const std::string& sessionId) {
@@ -924,17 +758,6 @@ void CXDGSessionManagementProtocol::flush() {
         if (!session.dirty)
             continue;
         session.dirty = false;
-        saveSessionToDisk(sessionId, session);
+        m_diskStore.save(sessionId, session);
     }
-}
-
-std::string CXDGSessionManagementProtocol::generateSessionId() const {
-    std::array<unsigned char, 16> bytes{};
-    const ssize_t                 got = ::getrandom(bytes.data(), bytes.size(), 0);
-    if (got != sc<ssize_t>(bytes.size())) {
-        std::random_device rd;
-        for (auto& b : bytes)
-            b = sc<unsigned char>(rd());
-    }
-    return hexEncode({rc<const char*>(bytes.data()), bytes.size()});
 }

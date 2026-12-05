@@ -9,6 +9,7 @@
 #include <hyprutils/math/Box.hpp>
 #include <hyprutils/math/Vector2D.hpp>
 
+#include "SessionStore.hpp"
 #include "WaylandProtocol.hpp"
 #include "xdg-session-management-v1.hpp"
 #include "../helpers/signal/Signal.hpp"
@@ -20,19 +21,6 @@ class CEventLoopManager;
 class CXDGSessionV1Resource;
 class CXDGToplevelSessionV1Resource;
 class CXDGSessionManagementProtocol;
-
-struct SSessionToplevelState {
-    std::string monitorName;
-    std::string workspaceName;
-    CBox        floatingBox;
-    bool        hasFloatingBox = false;
-    bool        floating       = false;
-    bool        hasFloating    = false;
-    bool        maximized      = false;
-    bool        fullscreen     = false;
-    bool        pinned         = false;
-    bool        populated      = false;
-};
 
 struct SSessionRestoreData {
     xdgSessionManagerV1Reason reason = XDG_SESSION_MANAGER_V1_REASON_LAUNCH;
@@ -134,11 +122,6 @@ class CXDGSessionManagementProtocol : public IWaylandProtocol {
     void                               setStorageDirForTesting(std::optional<std::filesystem::path> dir);
 
   private:
-    struct SPersistedSession {
-        std::unordered_map<std::string, SSessionToplevelState> toplevels;
-        bool                                                   dirty = false;
-    };
-
     void                                            destroyManager(CXDGSessionManagerV1Resource* manager);
     void                                            destroySession(CXDGSessionV1Resource* session, bool removeFromStore);
     void                                            handleGetSession(CXdgSessionManagerV1* manager, uint32_t id, xdgSessionManagerV1Reason reason, const char* requestedId);
@@ -151,19 +134,15 @@ class CXDGSessionManagementProtocol : public IWaylandProtocol {
     void                                            captureSessionWindows(CXDGSessionV1Resource* session);
     void                                            captureAllActiveWindows();
 
-    std::optional<std::filesystem::path>            sessionFilePath(const std::string& sessionId) const;
     bool                                            loadSessionFromDisk(const std::string& sessionId);
-    void                                            saveSessionToDisk(const std::string& sessionId, const SPersistedSession& session) const;
-    void                                            deleteSessionFile(const std::string& sessionId) const;
     void                                            scheduleFlush(const std::string& sessionId);
-    std::string                                     generateSessionId() const;
 
     std::vector<UP<CXDGSessionManagerV1Resource>>   m_managers;
     std::vector<SP<CXDGSessionV1Resource>>          m_sessions;
     std::unordered_map<std::string, WP<CXDGSessionV1Resource>> m_activeById;
     std::unordered_map<std::string, SPersistedSession>         m_store;
 
-    std::optional<std::filesystem::path>            m_storageDirOverride;
+    CSessionStore                                   m_diskStore;
     SP<CEventLoopTimer>                             m_flushTimer;
     CEventLoopManager*                              m_timerManager = nullptr;
 
