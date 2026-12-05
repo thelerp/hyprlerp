@@ -461,7 +461,7 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
 
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     m_monitorBGFBs.clear();
-    m_liquidScratchFBs = {};
+    releaseLiquidScratchFBs(*this);
     if (m_liquidLinearSampler && m_eglDisplay && m_eglContext != EGL_NO_CONTEXT) {
         makeEGLCurrent();
         glDeleteSamplers(1, &m_liquidLinearSampler);
@@ -940,6 +940,9 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
             GLFB(fb)->invalidate({GL_DEPTH_STENCIL_ATTACHMENT, GL_COLOR_ATTACHMENT0});
         },
         false);
+
+    if (!ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.m_gl.fakeFrame)
+        tickLiquidScratchIdle(*this);
 
     static const auto GLDEBUG = CConfigValue<Config::INTEGER>("debug:gl_debugging");
 
@@ -1549,23 +1552,8 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat2(SHADER_UV_OFFSET, BLURUV.x, BLURUV.y);
         shader->setUniformFloat2(SHADER_UV_SIZE, BLURUV.w, BLURUV.h);
 
-        const int shapeCount = sc<int>(std::min(data.blurShapes.size(), MAX_BLUR_SHAPES));
-        shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, shapeCount);
-        if (shapeCount > 0) {
-            std::vector<float> extents(MAX_BLUR_SHAPES * 4, 0.F);
-            std::vector<float> params(MAX_BLUR_SHAPES * 2, 0.F);
-            for (int i = 0; i < shapeCount; ++i) {
-                const auto& sh     = data.blurShapes[i];
-                extents[i * 4 + 0] = sc<float>(sh.box.x);
-                extents[i * 4 + 1] = sc<float>(sh.box.y);
-                extents[i * 4 + 2] = sc<float>(sh.box.width);
-                extents[i * 4 + 3] = sc<float>(sh.box.height);
-                params[i * 2 + 0]  = std::max(sh.radius, 0.F);
-                params[i * 2 + 1]  = std::clamp(sh.alpha, 0.F, 1.F);
-            }
-            shader->setUniform4fv(SHADER_BLUR_SHAPE_EXTENTS, sc<GLsizei>(MAX_BLUR_SHAPES), extents);
-            shader->setUniform2fv(SHADER_BLUR_SHAPE_PARAMS, sc<GLsizei>(MAX_BLUR_SHAPES), params);
-        }
+        if (!(shaderFeatures & SH_FEAT_LIQUID_FINISH))
+            uploadBlurShapes(shader, data.blurShapes);
 
         setActiveTexture(GL_TEXTURE0 + 1);
         data.blurredBG->bind();
@@ -2479,6 +2467,8 @@ void CHyprOpenGLImpl::destroyMonitorResources(PHLMONITORREF pMonitor) {
         TEXIT->second.reset();
         g_pHyprOpenGL->m_monitorBGFBs.erase(TEXIT);
     }
+
+    releaseLiquidScratchFBs(*g_pHyprOpenGL);
 
     if (pMonitor)
         LOG(Log::DEBUG, "Monitor {} -> destroyed all render data", pMonitor->m_name);

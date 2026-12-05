@@ -361,6 +361,11 @@ TEST(BlurDamage, LiquidBezelReachAndSdfGeometry) {
     EXPECT_EQ(liquidScratchAllocSize({0, 0}, {412, 262}), Vector2D(412, 262));
     EXPECT_EQ(liquidScratchAllocSize({960, 120}, {440, 730}), Vector2D(960, 730));
     EXPECT_EQ(liquidScratchAllocSize({960, 730}, {600, 400}), Vector2D(960, 730));
+
+    EXPECT_FALSE(shouldReleaseLiquidScratch(0, true));
+    EXPECT_FALSE(shouldReleaseLiquidScratch(LIQUID_SCRATCH_IDLE_RELEASE_FRAMES - 1, true));
+    EXPECT_TRUE(shouldReleaseLiquidScratch(LIQUID_SCRATCH_IDLE_RELEASE_FRAMES, true));
+    EXPECT_TRUE(shouldReleaseLiquidScratch(0, false));
 }
 
 TEST(BlurDamage, LiquidSizeScaleAndInteractiveLight) {

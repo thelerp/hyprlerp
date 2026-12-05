@@ -1,4 +1,5 @@
 prefix=@PREFIX@/@INCLUDEDIR@
+lerp_native=1
 
 Name: Hyprland
 URL: https://github.com/hyprwm/Hyprland

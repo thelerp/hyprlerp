@@ -7,6 +7,7 @@
 
 #include <array>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -93,7 +94,7 @@ namespace Render {
         std::optional<CBox>               patternBox;
         PHLWINDOWREF                      owner;
         std::optional<SBlurShape>         shape;
-        std::vector<SBlurShape>           blurShapes;
+        std::span<const SBlurShape>       blurShapes;
         Render::SWindowRenderPresentation workspacePresentation;
         std::optional<eBlurType>          blurVariant;
         bool                              liquid = false;

@@ -1,19 +1,9 @@
-#ifndef BLUR_SHAPE_UNIFORMS_DECLARED
-#define BLUR_SHAPE_UNIFORMS_DECLARED
-uniform int       blurShapeCount;
-uniform vec4      blurShapeExtents[24];
-uniform vec2      blurShapeParams[24];
-
-float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
-    vec2  halfSz = 0.5 * ext.zw;
-    vec2  center = ext.xy + halfSz;
-    float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
-    vec2  p      = pos - center;
-    vec2  b      = max(halfSz - vec2(r), vec2(0.0));
-    vec2  q      = abs(p) - b;
-    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
+#ifndef ALLOW_INCLUDES
+#define ALLOW_INCLUDES
+#extension GL_ARB_shading_language_include : enable
 #endif
+
+#include "blurShapes.glsl"
 
 uniform sampler2D liquidSdf;
 uniform vec4      liquidSdfRect;
@@ -76,6 +66,29 @@ vec3 liquidApplyGrain(vec3 col) {
     return col;
 }
 
+void liquidRoundedRectSdf(vec4 ext, float rad, vec2 pos, float bezel, float pxScale, float minDist, out float t, out float tS, out vec2 g) {
+    vec2  halfSz = 0.5 * ext.zw;
+    vec2  center = ext.xy + halfSz;
+    float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
+    vec2  p      = pos - center;
+    vec2  b      = max(halfSz - vec2(r), vec2(0.0));
+    vec2  q      = abs(p) - b;
+    float sd     = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    t            = max(-sd, minDist);
+
+    vec2 sgn = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    if (q.x > 0.0 && q.y > 0.0) {
+        tS = t;
+        g  = sgn * normalize(q);
+    } else {
+        float k  = clamp(bezel * 0.4, 4.0 * pxScale, 12.0 * pxScale);
+        float h  = clamp(0.5 + 0.5 * (q.x - q.y) / k, 0.0, 1.0);
+        float sm = mix(q.y, q.x, h) + k * h * (1.0 - h);
+        tS       = max(r - sm, minDist);
+        g        = normalize(vec2(h * sgn.x, (1.0 - h) * sgn.y));
+    }
+}
+
 vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     float uvScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     float pxScale = liquidPxScale > 0.0 ? liquidPxScale : 1.0;
@@ -121,53 +134,15 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
             return liquidTinted(texture(bgTex, safeUV));
 
         vec4  ext    = blurShapeExtents[bestIdx];
-        vec2  halfSz = 0.5 * ext.zw;
-        vec2  center = ext.xy + halfSz;
-        float r      = clamp(blurShapeParams[bestIdx].x, 0.0, min(halfSz.x, halfSz.y));
-        vec2  p      = gl_FragCoord.xy - center;
-        vec2  b      = max(halfSz - vec2(r), vec2(0.0));
-        vec2  q      = abs(p) - b;
-        t            = max(-minSd, 0.001);
-
         float minDim = min(ext.z, ext.w);
         float refDim = 180.0 * clamp(pxScale, 0.5, 2.5);
         shapeScale   = clamp(minDim / refDim, 0.45, 1.0);
         float effBz  = max(liquidBezel * shapeScale, 1.0);
-
-        vec2 sgn = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-        if (q.x > 0.0 && q.y > 0.0) {
-            tS = t;
-            g  = sgn * normalize(q);
-        } else {
-            float k  = clamp(effBz * 0.4, 4.0 * pxScale, 12.0 * pxScale);
-            float h  = clamp(0.5 + 0.5 * (q.x - q.y) / k, 0.0, 1.0);
-            float sm = mix(q.y, q.x, h) + k * h * (1.0 - h);
-            tS       = max(r - sm, 0.001);
-            g        = normalize(vec2(h * sgn.x, (1.0 - h) * sgn.y));
-        }
+        liquidRoundedRectSdf(ext, blurShapeParams[bestIdx].x, gl_FragCoord.xy, effBz, pxScale, 0.001, t, tS, g);
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
-        vec2  halfSz = 0.5 * liquidShapeExtent.zw;
-        vec2  center = liquidShapeExtent.xy + halfSz;
-        float r      = clamp(liquidShapeRadius, 0.0, min(halfSz.x, halfSz.y));
-        vec2  p      = gl_FragCoord.xy - center;
-        vec2  b      = max(halfSz - vec2(r), vec2(0.0));
-        vec2  q      = abs(p) - b;
-        float sd     = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-        t            = -sd;
+        liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, liquidBezel, pxScale, 0.0, t, tS, g);
         if (t <= 0.0)
             return liquidTinted(texture(bgTex, safeUV));
-
-        vec2 sgn = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-        if (q.x > 0.0 && q.y > 0.0) {
-            tS = t;
-            g  = sgn * normalize(q);
-        } else {
-            float k  = clamp(liquidBezel * 0.4, 4.0 * pxScale, 12.0 * pxScale);
-            float h  = clamp(0.5 + 0.5 * (q.x - q.y) / k, 0.0, 1.0);
-            float sm = mix(q.y, q.x, h) + k * h * (1.0 - h);
-            tS       = max(r - sm, 0.0);
-            g        = normalize(vec2(h * sgn.x, (1.0 - h) * sgn.y));
-        }
     } else {
         return liquidTinted(texture(bgTex, safeUV));
     }

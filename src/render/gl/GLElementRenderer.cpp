@@ -130,7 +130,7 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
                                      .liquidDirectStrength        = m_data.liquidDirectStrength,
                                      .liquidMaskCache             = m_data.liquidMaskCache,
                                      .liquidDirectShape           = m_data.liquidDirectShape,
-                                     .blurShapes                  = BLUR_SHAPES_ACTIVE ? m_data.blurShapesRender : std::vector<SBlurShape>{},
+                                     .blurShapes                  = BLUR_SHAPES_ACTIVE ? std::span<const SBlurShape>{m_data.blurShapesRender} : std::span<const SBlurShape>{},
                                  });
 };
 

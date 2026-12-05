@@ -4,6 +4,7 @@
 #include "core/Compositor.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <wayland-server.h>
 
 static bool decodeVariant(lerpBlurSurfaceV1Variant v, bool& outDisabled, std::optional<Render::eBlurType>& outVariant) {
@@ -121,15 +122,20 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
         if (m_pendingShapes.size() >= Render::MAX_BLUR_SHAPES)
             return;
 
-        const double fw = wl_fixed_to_double(w);
-        const double fh = wl_fixed_to_double(h);
-        const float  fa = std::clamp(sc<float>(wl_fixed_to_double(a)), 0.F, 1.F);
-        if (fw <= 0.0 || fh <= 0.0 || fa <= 1e-4F)
+        constexpr double MAX_SHAPE_COORD = 32768.0;
+        const double     fx              = wl_fixed_to_double(x);
+        const double     fy              = wl_fixed_to_double(y);
+        const double     fw              = wl_fixed_to_double(w);
+        const double     fh              = wl_fixed_to_double(h);
+        const float      fa              = std::clamp(sc<float>(wl_fixed_to_double(a)), 0.F, 1.F);
+        if (fw <= 0.0 || fh <= 0.0 || fa <= 1e-4F || fx < -MAX_SHAPE_COORD || fx > MAX_SHAPE_COORD || fy < -MAX_SHAPE_COORD || fy > MAX_SHAPE_COORD ||
+            fw > MAX_SHAPE_COORD || fh > MAX_SHAPE_COORD)
             return;
 
+        const float maxRadius = sc<float>(0.5 * std::min(fw, fh));
         m_pendingShapes.push_back(Render::SBlurShape{
-            .box    = CBox{wl_fixed_to_double(x), wl_fixed_to_double(y), fw, fh},
-            .radius = std::max(sc<float>(wl_fixed_to_double(r)), 0.F),
+            .box    = CBox{fx, fy, fw, fh},
+            .radius = std::clamp(sc<float>(wl_fixed_to_double(r)), 0.F, maxRadius),
             .alpha  = fa,
         });
         m_pendingDirty = true;
@@ -156,19 +162,21 @@ void CLerpBlurSurface::applyCommitted() {
         return;
     }
 
+    auto& bd = hlSurface->m_backdrop;
+    if (!m_pendingDirty && bd.active)
+        return;
+    m_pendingDirty = false;
+
     std::vector<Desktop::View::CWLSurface::SBackdropShape> nextShapes;
     nextShapes.reserve(m_pendingShapes.size());
     for (const auto& sh : m_pendingShapes)
         nextShapes.push_back({.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
 
-    auto&      bd             = hlSurface->m_backdrop;
-    const bool propsChanged   = !bd.active || bd.disabled != m_pendingDisabled || bd.variant != m_pendingVariant || bd.mode != m_pendingMode ||
+    const bool propsChanged  = !bd.active || bd.disabled != m_pendingDisabled || bd.variant != m_pendingVariant || bd.mode != m_pendingMode ||
         std::abs(bd.strength - m_pendingStrength) > 1e-4F;
-    const bool shapesChanged  = bd.shapes != nextShapes;
-    const bool anyChanged     = m_pendingDirty || propsChanged || shapesChanged;
-    m_pendingDirty            = false;
+    const bool shapesChanged = bd.shapes != nextShapes;
 
-    if (!anyChanged)
+    if (!propsChanged && !shapesChanged)
         return;
 
     const auto prevShapes = bd.shapes;
@@ -241,12 +249,20 @@ void CLerpBlurProtocol::destroyManager(CLerpBlurManagerV1* manager) {
 }
 
 void CLerpBlurProtocol::destroyBlur(CLerpBlurSurface* blur) {
-    std::erase_if(m_blurs, [&](const auto& entry) { return entry.second.get() == blur; });
+    if (!blur)
+        return;
+    if (const auto IT = m_blurs.find(blur->m_surface); IT != m_blurs.end() && IT->second.get() == blur)
+        m_blurs.erase(IT);
 }
 
 void CLerpBlurProtocol::getBlur(CLerpBlurManagerV1* manager, uint32_t id, SP<CWLSurfaceResource> surface) {
+    if UNLIKELY (!surface) {
+        manager->error(-1, "Invalid surface");
+        return;
+    }
+
     CLerpBlurSurface* blur = nullptr;
-    auto              iter = std::ranges::find_if(m_blurs, [&](const auto& entry) { return entry.second->m_surface == surface; });
+    auto              iter = m_blurs.find(surface);
 
     if (iter != m_blurs.end()) {
         if (iter->second->m_resource) {

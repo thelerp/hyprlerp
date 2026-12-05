@@ -45,4 +45,4 @@ class CShowDesktopController {
     } m_listeners;
 };
 
-inline UP<CShowDesktopController> g_pShowDesktop = makeUnique<CShowDesktopController>();
+inline UP<CShowDesktopController> g_pShowDesktop;

@@ -4,11 +4,13 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace Render::GL {
-    constexpr int   LIQUID_SDF_PADDING         = 6;
-    constexpr int   LIQUID_SDF_MAX_TEXELS      = 4096;
-    constexpr float LIQUID_SDF_AUTO_TARGET_DIM = 640.F;
+    constexpr int      LIQUID_SDF_PADDING                 = 6;
+    constexpr int      LIQUID_SDF_MAX_TEXELS              = 4096;
+    constexpr float    LIQUID_SDF_AUTO_TARGET_DIM         = 640.F;
+    constexpr uint32_t LIQUID_SCRATCH_IDLE_RELEASE_FRAMES = 300;
 
     struct SLiquidSdfGeometry {
         Vector2D maskSize;
@@ -31,6 +33,10 @@ namespace Render::GL {
     float              liquidSampleRadius(float strength, float thickness, float dispersion);
     float              liquidDamageRadius(float blurRadius, float strength, float thickness, float dispersion);
     uint64_t           liquidMaskBuildCount();
+    bool               shouldReleaseLiquidScratch(uint32_t idleFrames, bool liquidEnabled);
+    void               releaseLiquidScratchFBs(CHyprOpenGLImpl& impl);
+    void               tickLiquidScratchIdle(CHyprOpenGLImpl& impl);
+    int                uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape> shapes, CBox* outBounds = nullptr);
 
     bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
                             uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, float minStep = 0.F, const CBox& surfaceBox = {});

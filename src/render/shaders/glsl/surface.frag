@@ -12,22 +12,7 @@ uniform vec2      uvSize;
 uniform vec2      uvOffset;
 uniform sampler2D blurredBG;
 uniform float     blurAlpha;
-#ifndef BLUR_SHAPE_UNIFORMS_DECLARED
-#define BLUR_SHAPE_UNIFORMS_DECLARED
-uniform int       blurShapeCount;
-uniform vec4      blurShapeExtents[24];
-uniform vec2      blurShapeParams[24];
-
-float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
-    vec2  halfSz = 0.5 * ext.zw;
-    vec2  center = ext.xy + halfSz;
-    float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
-    vec2  p      = pos - center;
-    vec2  b      = max(halfSz - vec2(r), vec2(0.0));
-    vec2  q      = abs(p) - b;
-    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
-#endif
+#include "blurShapes.glsl"
 #if USE_LIQUID_FINISH
 #include "liquidEffect.glsl"
 #endif
@@ -219,22 +204,7 @@ void main() {
     vec2 blurUV = v_texcoord * uvSize + uvOffset;
 #endif
     bool  hasBlurShapes = blurShapeCount > 0;
-    float shapeCoverage = 1.0;
-    if (hasBlurShapes) {
-        float maxCov = 0.0;
-        for (int i = 0; i < 24; ++i) {
-            if (i >= blurShapeCount)
-                break;
-            vec4  ext = blurShapeExtents[i];
-            float sa  = blurShapeParams[i].y;
-            if (ext.z > 0.0 && ext.w > 0.0 && sa > 1e-4) {
-                float sd  = blurShapeSdf(ext, blurShapeParams[i].x, gl_FragCoord.xy);
-                float cov = clamp(0.5 - sd, 0.0, 1.0) * sa;
-                maxCov    = max(maxCov, cov);
-            }
-        }
-        shapeCoverage = maxCov;
-    }
+    float shapeCoverage = hasBlurShapes ? blurShapeCoverage(gl_FragCoord.xy) : 1.0;
 #if USE_LIQUID_FINISH
     float liquidScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     vec2  liquidUV    = blurUV * liquidScale;

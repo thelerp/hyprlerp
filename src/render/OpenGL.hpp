@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <list>
 #include <optional>
+#include <span>
 #include <string>
 #include <map>
 
@@ -185,7 +186,7 @@ namespace Render::GL {
             float                     liquidDirectStrength = 1.F;
             SP<SLiquidMaskCache>      liquidMaskCache;
             std::optional<SBlurShape> liquidDirectShape;
-            std::vector<SBlurShape>   blurShapes;
+            std::span<const SBlurShape> blurShapes;
         };
 
         struct SBorderRenderData {
@@ -268,6 +269,7 @@ namespace Render::GL {
 
         std::map<PHLMONITORREF, SP<IFramebuffer>> m_monitorBGFBs;
         std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
+        uint32_t                                  m_liquidScratchIdleFrames = 0;
         GLuint                                    m_liquidLinearSampler = 0;
 
         struct {
