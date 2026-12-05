@@ -38,6 +38,18 @@ void IFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& pointer) 
     ;
 }
 
+uint8_t IFloatingAlgorithm::resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge) {
+    return 0;
+}
+
+bool IFloatingAlgorithm::resizeDragMoved(SP<ITarget> target, const Vector2D& delta, eRectCorner corner) {
+    return false;
+}
+
+void IFloatingAlgorithm::resizeDragEnded(SP<ITarget> target) {
+    ;
+}
+
 std::optional<CBox> IFloatingAlgorithm::dragPreview() const {
     return std::nullopt;
 }

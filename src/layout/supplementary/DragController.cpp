@@ -10,6 +10,7 @@
 #include "../target/WindowTarget.hpp"
 
 #include "../../Compositor.hpp"
+#include "../../ipc/s2/S2.hpp"
 #include "../../managers/SeatManager.hpp"
 #include "../../managers/eventLoop/EventLoopManager.hpp"
 #include "../../pointer/PointerManager.hpp"
@@ -57,6 +58,11 @@ static void setClientResizingState(SP<ITarget> target, bool resizing) {
         return;
 
     target->window()->backend().setResizing(resizing);
+}
+
+static void emitWindowGeom(const SP<ITarget>& target) {
+    if (IPC::Socket2::sock() && target && target->window())
+        IPC::Socket2::sock()->postEvent({"windowgeom", std::format("{:x}", rc<uintptr_t>(target->window().get()))});
 }
 
 static IFloatingAlgorithm* floatingAlgoOf(const SP<ITarget>& target) {
@@ -170,6 +176,10 @@ bool CDragStateController::updateDragWindow() {
             const Vector2D REL = {OLDSIZE.x > 0 ? (MOUSECOORDS.x - oldBox.pos().x) / OLDSIZE.x : 0.5, OLDSIZE.y > 0 ? (MOUSECOORDS.y - oldBox.pos().y) / OLDSIZE.y : 0.5};
 
             m_dragHotspot = REL.clamp(Vector2D{0.F, 0.F}, Vector2D{1.F, 1.F}) * NEWSIZE;
+            // Keep top headerbar drags anchored at the exact vertical pixel inside the bar.
+            const double LOCAL_Y = MOUSECOORDS.y - oldBox.pos().y;
+            if (LOCAL_Y >= 0.0 && LOCAL_Y < NEWSIZE.y * 0.25)
+                m_dragHotspot.y = LOCAL_Y;
         }
 
         const CBox BOX = {MOUSECOORDS - m_dragHotspot, NEWSIZE};
@@ -233,6 +243,8 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
     m_target              = target;
     m_dragMode            = mode;
     m_draggingTiled       = false;
+    m_splitResizeActive   = false;
+    m_lastGeomEvent.reset();
     m_forcedGrabbedCorner = forcedEdge;
     m_exclusiveDeviceGrab = exclusiveDeviceGrab;
     m_grabbedCorner       = CORNER_NONE;
@@ -319,8 +331,19 @@ void CDragStateController::dragBegin(SP<ITarget> target, eMouseBindMode mode, st
         Desktop::windowState()->raise(DRAGGINGTARGET->window());
     }
 
-    if (isResizeMode(m_dragMode))
+    if (isResizeMode(m_dragMode)) {
         setClientResizingState(DRAGGINGTARGET, true);
+        if (DRAGGINGTARGET->floating()) {
+            if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET)) {
+                const uint8_t AXES = ALGO->resizeDragBegan(DRAGGINGTARGET, m_grabbedCorner, m_beginDragXY, m_forcedGrabbedCorner.has_value());
+                m_splitResizeActive = AXES != 0;
+                if (AXES == 1)
+                    Pointer::Cursor::overrideController->setOverride("ew-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+                else if (AXES == 2)
+                    Pointer::Cursor::overrideController->setOverride("ns-resize", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            }
+        }
+    }
 }
 bool CDragStateController::dragEnd() {
     auto draggingTarget = m_target.lock();
@@ -358,8 +381,13 @@ bool CDragStateController::dragEnd() {
     m_target.reset();
     m_wasDraggingWindow = true;
 
-    if (const auto ALGO = floatingAlgoOf(draggingTarget); ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && draggingTarget->floating())
-        ALGO->dragEnded(draggingTarget, g_pInputManager->getMouseCoordsInternal());
+    if (const auto ALGO = floatingAlgoOf(draggingTarget); ALGO && draggingTarget->floating()) {
+        if (m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached)
+            ALGO->dragEnded(draggingTarget, g_pInputManager->getMouseCoordsInternal());
+        else if (m_splitResizeActive)
+            ALGO->resizeDragEnded(draggingTarget);
+    }
+    m_splitResizeActive = false;
 
     if (m_dragMode == MBIND_MOVE && draggingTarget->window()) {
         draggingTarget->damageEntire();
@@ -412,6 +440,9 @@ bool CDragStateController::dragEnd() {
 
     Desktop::focusState()->fullWindowFocus(draggingTarget->window(), Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 
+    if (draggingTarget->floating())
+        emitWindowGeom(draggingTarget);
+
     m_wasDraggingWindow = false;
     if (isResizeMode(m_dragMode))
         setClientResizingState(draggingTarget, false);
@@ -419,6 +450,8 @@ bool CDragStateController::dragEnd() {
     m_dragMode            = MBIND_INVALID;
     m_exclusiveDeviceGrab = false;
     m_draggingTiled       = false;
+    m_splitResizeActive   = false;
+    m_lastGeomEvent.reset();
     m_forcedGrabbedCorner.reset();
     return true;
 }
@@ -554,64 +587,66 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
         }
     } else if (isResizeMode(m_dragMode)) {
         if (DRAGGINGTARGET->floating()) {
+            const auto ALGO = floatingAlgoOf(DRAGGINGTARGET);
+            if (!m_splitResizeActive || !ALGO || !ALGO->resizeDragMoved(DRAGGINGTARGET, DELTA, m_grabbedCorner)) {
+                Vector2D MINSIZE = DRAGGINGTARGET->minSize().value_or(Vector2D{MIN_WINDOW_SIZE, MIN_WINDOW_SIZE});
+                Vector2D MAXSIZE = DRAGGINGTARGET->maxSize().value_or(Math::VECTOR2D_MAX);
 
-            Vector2D MINSIZE = DRAGGINGTARGET->minSize().value_or(Vector2D{MIN_WINDOW_SIZE, MIN_WINDOW_SIZE});
-            Vector2D MAXSIZE = DRAGGINGTARGET->maxSize().value_or(Math::VECTOR2D_MAX);
+                Vector2D newSize = m_beginDragSizeXY;
+                Vector2D newPos  = m_beginDragPositionXY;
 
-            Vector2D newSize = m_beginDragSizeXY;
-            Vector2D newPos  = m_beginDragPositionXY;
+                if (edgeRight(m_grabbedCorner))
+                    newSize.x += DELTA.x;
+                else if (edgeLeft(m_grabbedCorner))
+                    newSize.x -= DELTA.x;
 
-            if (edgeRight(m_grabbedCorner))
-                newSize.x += DELTA.x;
-            else if (edgeLeft(m_grabbedCorner))
-                newSize.x -= DELTA.x;
+                if (edgeBottom(m_grabbedCorner))
+                    newSize.y += DELTA.y;
+                else if (edgeTop(m_grabbedCorner))
+                    newSize.y -= DELTA.y;
 
-            if (edgeBottom(m_grabbedCorner))
-                newSize.y += DELTA.y;
-            else if (edgeTop(m_grabbedCorner))
-                newSize.y -= DELTA.y;
+                eMouseBindMode mode = m_dragMode;
+                if (DRAGGINGTARGET->window() && DRAGGINGTARGET->window()->m_ruleApplicator->keepAspectRatio().valueOrDefault() && mode != MBIND_RESIZE_BLOCK_RATIO)
+                    mode = MBIND_RESIZE_FORCE_RATIO;
 
-            eMouseBindMode mode = m_dragMode;
-            if (DRAGGINGTARGET->window() && DRAGGINGTARGET->window()->m_ruleApplicator->keepAspectRatio().valueOrDefault() && mode != MBIND_RESIZE_BLOCK_RATIO)
-                mode = MBIND_RESIZE_FORCE_RATIO;
+                if (m_beginDragSizeXY.x >= 1 && m_beginDragSizeXY.y >= 1 && mode == MBIND_RESIZE_FORCE_RATIO) {
 
-            if (m_beginDragSizeXY.x >= 1 && m_beginDragSizeXY.y >= 1 && mode == MBIND_RESIZE_FORCE_RATIO) {
+                    const float RATIO = m_beginDragSizeXY.y / m_beginDragSizeXY.x;
 
-                const float RATIO = m_beginDragSizeXY.y / m_beginDragSizeXY.x;
+                    if (MINSIZE.x * RATIO > MINSIZE.y)
+                        MINSIZE = Vector2D(MINSIZE.x, MINSIZE.x * RATIO);
+                    else
+                        MINSIZE = Vector2D(MINSIZE.y / RATIO, MINSIZE.y);
 
-                if (MINSIZE.x * RATIO > MINSIZE.y)
-                    MINSIZE = Vector2D(MINSIZE.x, MINSIZE.x * RATIO);
-                else
-                    MINSIZE = Vector2D(MINSIZE.y / RATIO, MINSIZE.y);
+                    if (MAXSIZE.x * RATIO < MAXSIZE.y)
+                        MAXSIZE = Vector2D(MAXSIZE.x, MAXSIZE.x * RATIO);
+                    else
+                        MAXSIZE = Vector2D(MAXSIZE.y / RATIO, MAXSIZE.y);
 
-                if (MAXSIZE.x * RATIO < MAXSIZE.y)
-                    MAXSIZE = Vector2D(MAXSIZE.x, MAXSIZE.x * RATIO);
-                else
-                    MAXSIZE = Vector2D(MAXSIZE.y / RATIO, MAXSIZE.y);
+                    if (newSize.x * RATIO > newSize.y)
+                        newSize = Vector2D(newSize.x, newSize.x * RATIO);
+                    else
+                        newSize = Vector2D(newSize.y / RATIO, newSize.y);
+                }
 
-                if (newSize.x * RATIO > newSize.y)
-                    newSize = Vector2D(newSize.x, newSize.x * RATIO);
-                else
-                    newSize = Vector2D(newSize.y / RATIO, newSize.y);
-            }
-
-            newSize = newSize.clamp(MINSIZE, MAXSIZE);
-
-            if (edgeLeft(m_grabbedCorner))
-                newPos.x += (m_beginDragSizeXY - newSize).x;
-            if (edgeTop(m_grabbedCorner))
-                newPos.y += (m_beginDragSizeXY - newSize).y;
-
-            if (*SNAPENABLED) {
-                g_layoutManager->performSnap(newPos, newSize, DRAGGINGTARGET, mode, m_grabbedCorner, m_beginDragSizeXY);
                 newSize = newSize.clamp(MINSIZE, MAXSIZE);
+
+                if (edgeLeft(m_grabbedCorner))
+                    newPos.x += (m_beginDragSizeXY - newSize).x;
+                if (edgeTop(m_grabbedCorner))
+                    newPos.y += (m_beginDragSizeXY - newSize).y;
+
+                if (*SNAPENABLED) {
+                    g_layoutManager->performSnap(newPos, newSize, DRAGGINGTARGET, mode, m_grabbedCorner, m_beginDragSizeXY);
+                    newSize = newSize.clamp(MINSIZE, MAXSIZE);
+                }
+
+                CBox wb = {newPos, newSize};
+                wb.round();
+
+                g_layoutManager->setTargetGeom(wb, DRAGGINGTARGET);
+                DRAGGINGTARGET->warpPositionSize();
             }
-
-            CBox wb = {newPos, newSize};
-            wb.round();
-
-            g_layoutManager->setTargetGeom(wb, DRAGGINGTARGET);
-            DRAGGINGTARGET->warpPositionSize();
         } else {
             g_layoutManager->resizeTarget(TICKDELTA, DRAGGINGTARGET, m_grabbedCorner);
             DRAGGINGTARGET->warpPositionSize();
@@ -641,6 +676,14 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
 
     DRAGGINGTARGET->damageEntire();
     m_events.motion.emit();
+
+    if (DRAGGINGTARGET->floating()) {
+        const auto NOW = Time::steadyNow();
+        if (!m_lastGeomEvent || NOW - *m_lastGeomEvent >= std::chrono::milliseconds(150)) {
+            m_lastGeomEvent = NOW;
+            emitWindowGeom(DRAGGINGTARGET);
+        }
+    }
 
     if (RESIZE_MODE && armTimeout) {
         m_lastResizeTime = Time::steadyNow();

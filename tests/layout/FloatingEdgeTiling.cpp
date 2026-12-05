@@ -9,6 +9,7 @@
 #include <layout/space/Space.hpp>
 #include <layout/supplementary/DragController.hpp>
 #include <output/Monitor.hpp>
+#include <render/decorations/DecorationPositioner.hpp>
 #include <state/MonitorState.hpp>
 #undef protected
 #undef private
@@ -24,6 +25,7 @@
 #include <desktop/state/FocusState.hpp>
 #include <desktop/state/WindowState.hpp>
 #include <desktop/view/window/WindowBackend.hpp>
+#include <desktop/view/window/WindowPresentation.hpp>
 #include <event/EventBus.hpp>
 #include <layout/LayoutManager.hpp>
 #include <layout/algorithm/TiledAlgorithm.hpp>
@@ -49,7 +51,7 @@
 #include <protocols/core/Seat.hpp>
 #include <render/ElementRenderer.hpp>
 #include <render/Renderer.hpp>
-#include <render/decorations/DecorationPositioner.hpp>
+#include <render/decorations/IHyprWindowDecoration.hpp>
 #include <workspace/RegularWorkspace.hpp>
 
 #include <chrono>
@@ -842,4 +844,273 @@ TEST_F(FloatingEdgeTilingUnit, PreviewAnimationStateAndDamage) {
     m_floating->dragMoved(T, {960, 540});
     EXPECT_FALSE(m_floating->dragPreviewState().has_value());
     EXPECT_TRUE(m_monitor->m_damage.hasChanged());
+}
+
+namespace {
+    class CReservedTopDecoStub final : public IHyprWindowDecoration {
+      public:
+        CReservedTopDecoStub(PHLWINDOW w, double topH) : IHyprWindowDecoration(w), m_topH(topH) {}
+
+        SDecorationPositioningInfo getPositioningInfo() override {
+            SDecorationPositioningInfo info;
+            info.policy         = DECORATION_POSITION_STICKY;
+            info.edges          = DECORATION_EDGE_TOP;
+            info.reserved       = true;
+            info.desiredExtents = {{0.0, m_topH}, {0.0, 0.0}};
+            return info;
+        }
+        void            onPositioningReply(const SDecorationPositioningReply&) override {}
+        void            draw(Render::CRenderContext&, PHLMONITOR, float const&, const Render::SWindowRenderPresentation&) override {}
+        eDecorationType getDecorationType() override { return DECORATION_CUSTOM; }
+        void            updateWindow(PHLWINDOW) override {}
+        void            damageEntire() override {}
+
+      private:
+        double m_topH = 0.0;
+    };
+}
+
+TEST_F(FloatingEdgeTilingUnit, ReservedDecorationExtentsAvoidWorkAreaOverlap) {
+    // 36px top bar leaves floating work area y=[36, 1080], h=1044.
+    m_space->m_floatingWorkArea = {0, 36, 1920, 1044};
+
+    CEdgeTileStubBackend* backend = nullptr;
+    auto                  w       = makeWindow({400, 300, 500, 400}, true, &backend);
+    const auto            T       = w->layoutTarget();
+
+    // Attach a 32px top reserved decoration (like hyprdecor's titlebar).
+    constexpr double BAR_H = 32.0;
+    auto             deco  = makeShared<CReservedTopDecoStub>(w, BAR_H);
+    w->presentation().addDecoration(deco);
+    g_pDecorationPositioner->onWindowMap(w);
+    g_pDecorationPositioner->onWindowUpdate(w);
+
+    const auto RESERVED = w->getFullWindowReservedArea();
+    ASSERT_GE(RESERVED.topLeft.y, BAR_H);
+    const double L = RESERVED.topLeft.x;
+    const double R = RESERVED.bottomRight.x;
+    const double TOP = RESERVED.topLeft.y;
+    const double BOT = RESERVED.bottomRight.y;
+
+    // Preview spans the full outer half flush under the top bar; snapped client is inset by RESERVED.
+    m_floating->dragBegan(T, T->position().middle());
+    m_floating->dragMoved(T, {2, 540});
+    ASSERT_TRUE(m_floating->dragPreview().has_value());
+    EXPECT_EQ(*m_floating->dragPreview(), CBox(0, 36, 960, 1044));
+
+    m_floating->dragEnded(T, {2, 540});
+    T->warpPositionSize();
+    EXPECT_EQ(T->position(), CBox(L, 36 + TOP, 960 - L - R, 1044 - TOP - BOT));
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_DOUBLE_EQ(m_floating->m_tiledTargets.at(T).relArea.x, 0.0);
+    EXPECT_DOUBLE_EQ(m_floating->m_tiledTargets.at(T).relArea.y, 0.0);
+    EXPECT_DOUBLE_EQ(m_floating->m_tiledTargets.at(T).relArea.w, 0.5);
+    EXPECT_DOUBLE_EQ(m_floating->m_tiledTargets.at(T).relArea.h, 1.0);
+
+    // Snapping right also keeps the titlebar below the top bar.
+    tileTargetAt(T, {1918, 540});
+    EXPECT_EQ(T->position(), CBox(960 + L, 36 + TOP, 960 - L - R, 1044 - TOP - BOT));
+
+    // Top-left and bottom-left quarters inset by RESERVED without overlapping the top bar or each other.
+    tileTargetAt(T, {2, 2});
+    EXPECT_EQ(T->position(), CBox(L, 36 + TOP, 960 - L - R, 522 - TOP - BOT));
+    tileTargetAt(T, {2, 1078});
+    EXPECT_EQ(T->position(), CBox(L, 558 + TOP, 960 - L - R, 522 - TOP - BOT));
+
+    // Work-area resize refits proportionally while keeping the reserved inset.
+    tileTargetAt(T, {2, 540});
+    m_floating->recalculate();
+    m_space->m_floatingWorkArea = {0, 48, 1920, 1032};
+    m_floating->recalculate();
+    EXPECT_EQ(T->position(), CBox(L, 48 + TOP, 960 - L - R, 1032 - TOP - BOT));
+
+    // minSize hint checks against the inset client height, not the outer zone height.
+    const double INSET_H     = 1032.0 - TOP - BOT;
+    backend->m_hints.minSize = Vector2D{100.0, INSET_H + 10.0};
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {2, 540}).box.has_value());
+    backend->m_hints.minSize = Vector2D{100.0, INSET_H};
+    EXPECT_TRUE(m_floating->evaluateEdgeZone(T, {2, 540}).box.has_value());
+    backend->m_hints.minSize.reset();
+
+    // Plain floating clamp in recalculate() also keeps the titlebar below the top bar.
+    auto wFloat = makeWindow({200, 50, 500, 400});
+    auto deco2  = makeShared<CReservedTopDecoStub>(wFloat, BAR_H);
+    wFloat->presentation().addDecoration(deco2);
+    g_pDecorationPositioner->onWindowMap(wFloat);
+    g_pDecorationPositioner->onWindowUpdate(wFloat);
+    m_space->m_floatingWorkArea = {0, 60, 1920, 1020};
+    m_floating->recalculate();
+    EXPECT_GE(wFloat->layoutTarget()->position().y, 60.0 + TOP);
+}
+
+TEST_F(FloatingEdgeTilingUnit, PairedSplitResizeBetweenSnappedWindows) {
+    m_space->m_floatingWorkArea = {0, 36, 1920, 1044};
+
+    CEdgeTileStubBackend* leftBackend  = nullptr;
+    CEdgeTileStubBackend* rightBackend = nullptr;
+    auto                  wLeft        = makeWindow({200, 200, 500, 400}, true, &leftBackend);
+    auto                  wRight       = makeWindow({700, 200, 500, 400}, true, &rightBackend);
+    const auto            TL           = wLeft->layoutTarget();
+    const auto            TR           = wRight->layoutTarget();
+
+    // Attach 32px top titlebars to both windows so reserved extents are exercised during split resize.
+    constexpr double BAR_H = 32.0;
+    auto             decoL = makeShared<CReservedTopDecoStub>(wLeft, BAR_H);
+    auto             decoR = makeShared<CReservedTopDecoStub>(wRight, BAR_H);
+    wLeft->presentation().addDecoration(decoL);
+    wRight->presentation().addDecoration(decoR);
+    g_pDecorationPositioner->onWindowMap(wLeft);
+    g_pDecorationPositioner->onWindowUpdate(wLeft);
+    g_pDecorationPositioner->onWindowMap(wRight);
+    g_pDecorationPositioner->onWindowUpdate(wRight);
+
+    const auto   RES_L = wLeft->getFullWindowReservedArea();
+    const auto   RES_R = wRight->getFullWindowReservedArea();
+    const double PAD_L = RES_L.topLeft.x + RES_L.bottomRight.x;
+    const double PAD_R = RES_R.topLeft.x + RES_R.bottomRight.x;
+
+    tileTargetAt(TL, {2, 540});
+    tileTargetAt(TR, {1918, 540});
+    ASSERT_EQ(TL->position().addExtents(RES_L), CBox(0, 36, 960, 1044));
+    ASSERT_EQ(TR->position().addExtents(RES_R), CBox(960, 36, 960, 1044));
+
+    // Clicking the outer left edge must not start a paired split resize.
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_TOPLEFT, {2, 540}, false), 0);
+
+    // Clicking the bottom border far from the vertical seam must not start a paired split resize.
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_BOTTOMRIGHT, {500, 1078}, false), 0);
+
+    // Grabbing the shared vertical seam on Left (even via diagonal resize_on_border corner) activates X-only split resize.
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_TOPRIGHT, {959, 500}, false), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TL, {140, 80}, CORNER_TOPRIGHT));
+    EXPECT_EQ(TL->position().addExtents(RES_L), CBox(0, 36, 1100, 1044));
+    EXPECT_EQ(TR->position().addExtents(RES_R), CBox(1100, 36, 820, 1044));
+    m_floating->resizeDragEnded(TL);
+
+    // Grabbing the seam from Right's left side moves both windows back together.
+    EXPECT_EQ(m_floating->resizeDragBegan(TR, CORNER_BOTTOMLEFT, {1101, 600}, false), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TR, {-200, -50}, CORNER_BOTTOMLEFT));
+    EXPECT_EQ(TL->position().addExtents(RES_L), CBox(0, 36, 900, 1044));
+    EXPECT_EQ(TR->position().addExtents(RES_R), CBox(900, 36, 1020, 1044));
+    m_floating->resizeDragEnded(TR);
+
+    // minSize clamping stops both windows together with zero gap or overlap.
+    rightBackend->m_hints.minSize = Vector2D{700.0, 100.0};
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_RIGHT, {900, 500}, true), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TL, {800, 0}, CORNER_RIGHT));
+    const double MAX_SEAM_X = 1920.0 - (700.0 + PAD_R);
+    EXPECT_EQ(TL->position().addExtents(RES_L), CBox(0, 36, MAX_SEAM_X, 1044));
+    EXPECT_EQ(TR->position().addExtents(RES_R), CBox(MAX_SEAM_X, 36, 1920.0 - MAX_SEAM_X, 1044));
+    EXPECT_DOUBLE_EQ(TR->position().w, 700.0);
+    m_floating->resizeDragEnded(TL);
+    rightBackend->m_hints.minSize.reset();
+
+    // Resizing the work area proportionally preserves the user-adjusted split.
+    m_floating->recalculate();
+    const double RATIO_L        = MAX_SEAM_X / 1920.0;
+    m_space->m_floatingWorkArea = {0, 48, 1600, 1000};
+    m_floating->recalculate();
+    const double EXPECTED_W_L = std::round(RATIO_L * 1600.0);
+    EXPECT_DOUBLE_EQ(TL->position().w, EXPECTED_W_L - PAD_L);
+    EXPECT_DOUBLE_EQ(TR->position().addExtents(RES_R).x, EXPECTED_W_L);
+    EXPECT_DOUBLE_EQ(TR->position().addExtents(RES_R).w, 1600.0 - EXPECTED_W_L);
+
+    // 3-window split: Left half + Top-Right + Bottom-Right all resize cleanly across the shared vertical seam.
+    m_space->m_floatingWorkArea = {0, 0, 1920, 1080};
+    auto       wBotRight        = makeWindow({800, 600, 400, 300});
+    const auto TBR              = wBotRight->layoutTarget();
+    tileTargetAt(TL, {2, 540});
+    tileTargetAt(TR, {1918, 2});
+    tileTargetAt(TBR, {1918, 1078});
+
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_RIGHT, {960, 540}, true), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TL, {100, 0}, CORNER_RIGHT));
+    EXPECT_EQ(TL->position().addExtents(RES_L), CBox(0, 0, 1060, 1080));
+    EXPECT_EQ(TR->position().addExtents(RES_R), CBox(1060, 0, 860, 540));
+    EXPECT_EQ(TBR->position(), CBox(1060, 540, 860, 540));
+    m_floating->resizeDragEnded(TL);
+
+    // Vertical seam between Top-Right and Bottom-Right moves both vertically.
+    EXPECT_EQ(m_floating->resizeDragBegan(TR, CORNER_BOTTOM, {1500, 540}, true), 2);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TR, {0, 120}, CORNER_BOTTOM));
+    EXPECT_EQ(TR->position().addExtents(RES_R), CBox(1060, 0, 860, 660));
+    EXPECT_EQ(TBR->position(), CBox(1060, 660, 860, 420));
+    m_floating->resizeDragEnded(TR);
+}
+
+TEST_F(FloatingEdgeTilingUnit, ThirdWindowSnapSubdividesExistingHalf) {
+    m_space->m_floatingWorkArea = {0, 36, 1920, 1044};
+
+    auto       wLeft  = makeWindow({200, 200, 500, 400});
+    auto       wRight = makeWindow({700, 200, 500, 400});
+    auto       wThird = makeWindow({400, 300, 450, 350});
+    const auto TL     = wLeft->layoutTarget();
+    const auto TR     = wRight->layoutTarget();
+    const auto T3     = wThird->layoutTarget();
+
+    // Snap two windows side-by-side covering the full work area.
+    tileTargetAt(TL, {2, 540});
+    tileTargetAt(TR, {1918, 540});
+    ASSERT_EQ(TL->position(), CBox(0, 36, 960, 1044));
+    ASSERT_EQ(TR->position(), CBox(960, 36, 960, 1044));
+
+    // Snapping a third window to bottom-left automatically shrinks the left-half window into top-left.
+    tileTargetAt(T3, {2, 1078});
+    EXPECT_EQ(T3->position(), CBox(0, 558, 960, 522));
+    EXPECT_EQ(TL->position(), CBox(0, 36, 960, 522));
+    EXPECT_EQ(TR->position(), CBox(960, 36, 960, 1044));
+
+    // Paired resize immediately works between the newly subdivided top-left and bottom-left windows.
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_BOTTOM, {400, 558}, true), 2);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TL, {0, 80}, CORNER_BOTTOM));
+    EXPECT_EQ(TL->position(), CBox(0, 36, 960, 602));
+    EXPECT_EQ(T3->position(), CBox(0, 638, 960, 442));
+    m_floating->resizeDragEnded(TL);
+
+    // Also works when the left/right split was already resized (e.g. 1100 / 820) and a fourth window snaps top-right.
+    auto       wFourth = makeWindow({500, 300, 400, 300});
+    const auto T4      = wFourth->layoutTarget();
+    EXPECT_EQ(m_floating->resizeDragBegan(TR, CORNER_LEFT, {960, 540}, true), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TR, {140, 0}, CORNER_LEFT));
+    m_floating->resizeDragEnded(TR);
+    ASSERT_EQ(TR->position(), CBox(1100, 36, 820, 1044));
+
+    tileTargetAt(T4, {1918, 2});
+    EXPECT_EQ(T4->position(), CBox(1100, 36, 820, 522));
+    EXPECT_EQ(TR->position(), CBox(1100, 558, 820, 522));
+
+    // Dragging the bottom-left quarter away expands the top-left partner back into the full left column.
+    m_floating->dragBegan(T3, {400, 800});
+    EXPECT_EQ(TL->position(), CBox(0, 36, 1100, 1044));
+
+    // Closing the top-right quarter expands the bottom-right partner back into the full right column.
+    m_floating->removeTarget(T4);
+    EXPECT_EQ(TR->position(), CBox(1100, 36, 820, 1044));
+
+    // Closing a full-height half must NOT blow up the opposite half into full screen.
+    m_floating->removeTarget(TR);
+    EXPECT_EQ(TL->position(), CBox(0, 36, 1100, 1044));
+}
+
+TEST_F(FloatingEdgeTilingUnit, ManualDropClampsTitlebarBelowTopBar) {
+    m_space->m_floatingWorkArea = {0, 36, 1920, 1044};
+
+    auto       w = makeWindow({300, 200, 500, 400});
+    const auto T = w->layoutTarget();
+
+    constexpr double BAR_H = 32.0;
+    auto             deco  = makeShared<CReservedTopDecoStub>(w, BAR_H);
+    w->presentation().addDecoration(deco);
+    g_pDecorationPositioner->onWindowMap(w);
+    g_pDecorationPositioner->onWindowUpdate(w);
+    const auto RES = w->getFullWindowReservedArea();
+
+    // Pushing window upward during drag clamps live so the 32px titlebar never overlaps the 36px top bar.
+    m_monitor->m_reservedArea = Desktop::CReservedArea{36, 0, 0, 0};
+    m_floating->dragBegan(T, {550, 400});
+    m_floating->setTargetGeom({300, 40, 500, 400}, T);
+    EXPECT_DOUBLE_EQ(T->position().y, 36.0 + RES.topLeft.y);
+    m_floating->dragEnded(T, {550, 200});
+    EXPECT_DOUBLE_EQ(T->position().y, 36.0 + RES.topLeft.y);
+    m_monitor->m_reservedArea = {};
 }

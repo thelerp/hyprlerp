@@ -36,6 +36,9 @@ namespace Layout {
         virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragEnded(SP<ITarget> target, const Vector2D& pointer);
+        virtual uint8_t                          resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge);
+        virtual bool                             resizeDragMoved(SP<ITarget> target, const Vector2D& delta, eRectCorner corner);
+        virtual void                             resizeDragEnded(SP<ITarget> target);
         virtual std::optional<CBox>              dragPreview() const;
         virtual std::optional<SDragPreviewState> dragPreviewState() const;
 

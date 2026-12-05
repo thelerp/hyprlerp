@@ -62,6 +62,7 @@ namespace Layout::Supplementary {
         bool                               m_dragThresholdReached = false;
         bool                               m_draggingTiled        = false;
         bool                               m_exclusiveDeviceGrab  = false;
+        bool                               m_splitResizeActive    = false;
 
         int                                m_mouseMoveEventCount = 0;
         Vector2D                           m_dragHotspot;
@@ -76,6 +77,7 @@ namespace Layout::Supplementary {
 
         std::optional<Vector2D>            m_pendingResizePos;
         std::optional<Time::steady_tp>     m_lastResizeTime;
+        std::optional<Time::steady_tp>     m_lastGeomEvent;
         UP<SEventLoopDoLaterLock>          m_resizeReplayLock;
         SP<CEventLoopTimer>                m_resizeTimeoutTimer;
     };

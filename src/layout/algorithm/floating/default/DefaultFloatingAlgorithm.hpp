@@ -35,6 +35,9 @@ namespace Layout::Floating {
         virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragEnded(SP<ITarget> target, const Vector2D& pointer);
+        virtual uint8_t                          resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge);
+        virtual bool                             resizeDragMoved(SP<ITarget> target, const Vector2D& delta, eRectCorner corner);
+        virtual void                             resizeDragEnded(SP<ITarget> target);
         virtual std::optional<CBox>              dragPreview() const;
         virtual std::optional<SDragPreviewState> dragPreviewState() const;
 
@@ -57,12 +60,36 @@ namespace Layout::Floating {
             CBox relArea;
         };
 
+        struct SSplitResizeMember {
+            WP<ITarget> target;
+            CBox        startOuter;
+            SBoxExtents reserved;
+            Vector2D    minClientSize;
+            Vector2D    maxClientSize;
+        };
+
+        struct SSplitResizeState {
+            bool                            active     = false;
+            bool                            hasX       = false;
+            bool                            hasY       = false;
+            double                          startSeamX = 0.0;
+            double                          startSeamY = 0.0;
+            WP<ITarget>                     target;
+            std::vector<SSplitResizeMember> leftSide;
+            std::vector<SSplitResizeMember> rightSide;
+            std::vector<SSplitResizeMember> topSide;
+            std::vector<SSplitResizeMember> bottomSide;
+        };
+
         CBox                                 fitBoxInWorkArea(const CBox& box, SP<ITarget> t, bool fully = true);
         std::optional<CBox>                  placeNewTarget(SP<ITarget> target, const std::optional<Vector2D>& desiredSize, bool hasClientPos, bool posOverridden);
         void                                 recordTargetSize(const PHLWINDOW& window);
         void                                 flushSpaceTargets();
         void                                 initAreaIfUnset();
         void                                 pruneExpiredTargets();
+        bool                                 isActiveTiledSibling(const SP<ITarget>& t, const SP<ITarget>& exclude) const;
+        void                                 syncTiledRecord(const SP<ITarget>& t, const SBoxExtents& reserved, const CBox& area);
+        void                                 reclaimSubdividedColumn(const SP<ITarget>& departed, const CBox& departedOuter);
 
         SEdgeZoneResult                      evaluateEdgeZone(const SP<ITarget>& target, const Vector2D& pointer) const;
         void                                 setPreviewGoal(const std::optional<CBox>& box, const SP<ITarget>& target);
@@ -79,6 +106,7 @@ namespace Layout::Floating {
         CBox                                 m_area;
         WP<ITarget>                          m_dragTarget;
         CBox                                 m_preDragBox;
+        SSplitResizeState                    m_splitResize;
         PHLANIMVAR<Vector2D>                 m_previewPos;
         PHLANIMVAR<Vector2D>                 m_previewSize;
         PHLANIMVAR<float>                    m_previewAlpha;
