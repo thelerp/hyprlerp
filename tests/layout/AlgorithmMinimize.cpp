@@ -1,10 +1,10 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
-#include "../helpers/LerpTestMocks.hpp"
 
 #define private public
 #include <desktop/view/window/Window.hpp>
 #undef private
+#include "../helpers/LerpTestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>

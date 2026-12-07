@@ -1,6 +1,5 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
-#include "../helpers/LerpTestMocks.hpp"
 
 #define private   public
 #define protected public
@@ -13,6 +12,7 @@
 #include <managers/eventLoop/EventLoopManager.hpp>
 #undef protected
 #undef private
+#include "../helpers/LerpTestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>

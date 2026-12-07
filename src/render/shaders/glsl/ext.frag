@@ -14,6 +14,7 @@ uniform float              roundingPower;
 uniform vec2               topLeft;
 uniform vec2               fullSize;
 #include "rounding.glsl"
+#define DOWNSCALE_AA_EXTERNAL
 #include "downscaleAA.glsl"
 
 uniform int  discardOpaque;

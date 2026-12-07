@@ -7,7 +7,9 @@
 #include "../../../space/Space.hpp"
 
 #include "../../../../Compositor.hpp"
+#include "../../../../animation/AnimationManager.hpp"
 #include "../../../../config/ConfigValue.hpp"
+#include "../../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../../desktop/state/WindowState.hpp"
 #include "../../../../desktop/view/window/Window.hpp"
@@ -17,6 +19,7 @@
 #include "../../../../output/Monitor.hpp"
 #include "../../../../protocols/SessionManagement.hpp"
 #include "../../../../render/Renderer.hpp"
+#include "../../../../state/MonitorState.hpp"
 
 #include <algorithm>
 #include <cmath>

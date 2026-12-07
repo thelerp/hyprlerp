@@ -90,15 +90,15 @@ namespace LerpTest {
 
     class CNullElementRenderer : public Render::IElementRenderer {
       protected:
-        void draw(Render::CRenderContext&, WP<Render::CBorderPassElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CClearPassElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CFramebufferElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CPreBlurElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CRectPassElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CShadowPassElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CInnerGlowPassElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CTexPassElement>, const CRegion&) override {}
-        void draw(Render::CRenderContext&, WP<Render::CTextureMatteElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
+        void draw(Render::CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
     };
 
     class CNullRenderer : public Render::IHyprRenderer {

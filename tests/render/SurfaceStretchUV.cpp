@@ -1,6 +1,5 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
-#include "../helpers/LerpTestMocks.hpp"
 #include <sys/socket.h>
 
 #define private public
@@ -9,6 +8,7 @@
 #include <layout/supplementary/DragController.hpp>
 #include <render/ElementRenderer.hpp>
 #undef private
+#include "../helpers/LerpTestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>

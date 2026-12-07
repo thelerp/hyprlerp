@@ -1,6 +1,5 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
-#include "../../helpers/LerpTestMocks.hpp"
 #include <chrono>
 #include <sys/socket.h>
 #include <thread>
@@ -13,6 +12,7 @@
 #include <layout/supplementary/DragController.hpp>
 #undef protected
 #undef private
+#include "../../helpers/LerpTestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>

@@ -15,7 +15,7 @@ vec4 sampleDownscaleAA(sampler2D s, vec2 uv, vec2 boxTopLeft, vec2 boxFullSize) 
     return texture(s, uv);
 }
 
-#ifdef GL_OES_EGL_image_external_essl3
+#ifdef DOWNSCALE_AA_EXTERNAL
 vec4 sampleDownscaleAA(samplerExternalOES s, vec2 uv, vec2 boxTopLeft, vec2 boxFullSize) {
     vec2 dx        = dFdx(uv);
     vec2 dy        = dFdy(uv);

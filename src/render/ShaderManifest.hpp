@@ -10,7 +10,7 @@ namespace Render {
     inline const std::vector<std::string> SHADER_INCLUDES = {
         "defines.h",       "constants.h",      "cm_helpers.glsl", "rounding.glsl", "CM.glsl",         "tonemap.glsl",     "gain.glsl",     "border.glsl",      "shadow.glsl",
         "inner_glow.glsl", "blurprepare.glsl", "blur1.glsl",      "blur2.glsl",    "blurFinish.glsl", "blurShapes.glsl", "motion_blur.glsl", "gradient.glsl", "glassFinish.glsl",
-        "fluidJar.glsl",   "liquidEffect.glsl",
+        "fluidJar.glsl",   "liquidEffect.glsl", "downscaleAA.glsl", "liquidKey.glsl",
     };
 
     // order matters, see ePreparedFragmentShader
