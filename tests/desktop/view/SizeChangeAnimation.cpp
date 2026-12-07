@@ -1,5 +1,6 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
+#include "../../helpers/LerpTestMocks.hpp"
 #include <chrono>
 #include <sys/socket.h>
 #include <thread>
@@ -110,14 +111,11 @@ namespace {
         }
     };
 
-    class CSizeChangeStubBackend : public IWindowBackend {
+    class CSizeChangeStubBackend : public LerpTest::CStubWindowBackend {
       public:
         explicit CSizeChangeStubBackend(eBackendType type = eBackendType::WINDOW_BACKEND_WAYLAND, SP<CWLSurfaceResource> surf = nullptr) :
             m_type(type), m_surface(std::move(surf)) {}
 
-        bool valid() const override {
-            return true;
-        }
         bool isMapped() const override {
             return m_mapped;
         }
@@ -130,68 +128,21 @@ namespace {
         SP<CWLSurfaceResource> surface() const override {
             return m_surface;
         }
-        PHLWINDOW parent() const override {
-            return nullptr;
-        }
         SBackendClientID clientID() const override {
             return {.type = m_type, .id = 1};
-        }
-        bool initialCommit() const override {
-            return false;
-        }
-        bool clientDecorated() const override {
-            return false;
         }
         bool hasPendingResize() const override {
             return m_pendingResize;
         }
-        SClientGeometry geometry() const override {
-            return {};
-        }
-        SGeometryHints geometryHints(eBackendState) const override {
-            return {};
-        }
-        SBackendMetadata metadata() const override {
-            return {};
-        }
         SBackendTraits traits() const override {
             return m_traits;
-        }
-        double surfaceScale() const override {
-            return 1.0;
         }
         Vector2D reportedSize() const override {
             return m_reportedSize;
         }
-        CBox clientToLogical(const CBox& box, PHLMONITOR) const override {
-            return box;
-        }
-        CBox logicalToClient(const CBox& box, PHLMONITOR) const override {
-            return box;
-        }
-        Vector2D surfaceLocalToBuffer(const Vector2D& local) const override {
-            return local;
-        }
-        Vector2D bufferToSurfaceLocal(const Vector2D& buffer) const override {
-            return buffer;
-        }
         void configure(const CBox& box, PHLMONITOR, bool) override {
             m_reportedSize = box.size();
         }
-        void acknowledgeConfigure(const CBox&) override {}
-        void setActive(bool) override {}
-        void setFullscreen(bool) override {}
-        void setMaximized(bool) override {}
-        void setTiled(bool) override {}
-        void setResizing(bool) override {}
-        bool setSuspended(bool) override {
-            return true;
-        }
-        void                   setMinimized(bool) override {}
-        void                   restackToTop() override {}
-        void                   close() override {}
-        void                   ping() override {}
-        void                   attach(PHLWINDOWREF) override {}
 
         eBackendType           m_type          = eBackendType::WINDOW_BACKEND_WAYLAND;
         bool                   m_mapped        = true;
@@ -215,114 +166,20 @@ namespace {
         }
     };
 
-    class CSizeChangeTestElementRenderer : public IElementRenderer {
-      private:
-        void draw(CRenderContext&, WP<CBorderPassElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CClearPassElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CFramebufferElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CPreBlurElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CRectPassElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CShadowPassElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CInnerGlowPassElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CTexPassElement>, const CRegion&) override {}
-        void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
-    };
-
-    class CSizeChangeTestRenderer : public IHyprRenderer {
+    class CSizeChangeTestRenderer : public LerpTest::CNullRenderer {
       public:
-        CSizeChangeTestRenderer() : m_elements(makeUnique<CSizeChangeTestElementRenderer>()) {}
+        bool m_allowSnapshot = true;
 
-        bool  m_allowSnapshot = true;
-
-        eType type() override {
-            return RT_GL;
-        }
         SRenderResult endRender(const std::function<void()>&) override {
             finishRender();
-            return {};
-        }
-        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
-            return nullptr;
-        }
-        UP<ISyncFDManager> createSyncFDManager() override {
-            return nullptr;
-        }
-        WP<IElementRenderer> elementRenderer() override {
-            return m_elements;
-        }
-        SP<ITexture> createStencilTexture(int, int) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(bool) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(int, int, unsigned char*) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(cairo_surface_t*) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(std::span<const float>, size_t) override {
-            return nullptr;
-        }
-        bool explicitSyncSupported() override {
-            return false;
-        }
-        bool fp16Supported() override {
-            return false;
-        }
-        std::vector<SDRMFormat> getDRMFormats() override {
-            return {};
-        }
-        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
             return {};
         }
         SP<IFramebuffer> createFB(const std::string&) override {
             return makeShared<CSizeChangeTestFB>();
         }
-        void             disableScissor() override {}
-        void             blend(bool) override {}
-        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
-        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
-                                    const SWindowRenderPresentation&) override {}
-        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
-        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
-        void             setViewport(int, int, int, int) override {}
-        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
-            return nullptr;
-        }
-        void refreshBlurProvider() override {}
-        void expandBlurDamage(CRegion&, float) const override {}
-        bool blurProviderIsAnimated(CRenderContext&) const override {
-            return false;
-        }
-        bool blurProviderRequiresLiveBlur() const override {
-            return false;
-        }
-        bool reloadShaders(const std::string&) override {
-            return false;
-        }
-        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
-        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
-            return nullptr;
-        }
-        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
-            return false;
-        }
-        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
-            return false;
-        }
         bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
             return m_allowSnapshot;
         }
-
-        UP<CSizeChangeTestElementRenderer> m_elements;
     };
 
     class SizeChangeAnimationUnit : public ::testing::Test {

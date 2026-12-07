@@ -1,5 +1,6 @@
 #include <includes.hpp>
 #include <gtest/gtest.h>
+#include "../helpers/LerpTestMocks.hpp"
 #include <sys/socket.h>
 
 #define private public
@@ -111,95 +112,12 @@ namespace {
         void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
     };
 
-    class CStretchTestRenderer : public IHyprRenderer {
+    class CStretchTestRenderer : public LerpTest::CNullRenderer {
       public:
-        CStretchTestRenderer() : m_elements(makeUnique<CStretchTestElementRenderer>()) {}
+        CStretchTestRenderer() : LerpTest::CNullRenderer(nullptr), m_elements(makeUnique<CStretchTestElementRenderer>()) {}
 
-        eType type() override {
-            return RT_GL;
-        }
-        SRenderResult endRender(const std::function<void()>&) override {
-            return {};
-        }
-        SP<ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
-            return nullptr;
-        }
-        UP<ISyncFDManager> createSyncFDManager() override {
-            return nullptr;
-        }
         WP<IElementRenderer> elementRenderer() override {
             return m_elements;
-        }
-        SP<ITexture> createStencilTexture(int, int) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(bool) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(int, int, unsigned char*) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(cairo_surface_t*) override {
-            return nullptr;
-        }
-        SP<ITexture> createTexture(std::span<const float>, size_t) override {
-            return nullptr;
-        }
-        bool explicitSyncSupported() override {
-            return false;
-        }
-        bool fp16Supported() override {
-            return false;
-        }
-        std::vector<SDRMFormat> getDRMFormats() override {
-            return {};
-        }
-        std::vector<uint64_t> getDRMFormatModifiers(DRMFormat) override {
-            return {};
-        }
-        SP<IFramebuffer> createFB(const std::string&) override {
-            return nullptr;
-        }
-        void             disableScissor() override {}
-        void             blend(bool) override {}
-        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const SWindowRenderPresentation&) override {}
-        void             drawShadow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
-                                    const SWindowRenderPresentation&) override {}
-        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
-        void             drawGlow(CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
-        void             setViewport(int, int, int, int) override {}
-        SP<IFramebuffer> blurFramebuffer(CRenderContext&, SP<IFramebuffer>, float, const CRegion&, const SBlurContext&) override {
-            return nullptr;
-        }
-        void refreshBlurProvider() override {}
-        void expandBlurDamage(CRegion&, float) const override {}
-        bool blurProviderIsAnimated(CRenderContext&) const override {
-            return false;
-        }
-        bool blurProviderRequiresLiveBlur() const override {
-            return false;
-        }
-        bool reloadShaders(const std::string&) override {
-            return false;
-        }
-        void              renderOffToMain(CRenderContext&, SP<IFramebuffer>) override {}
-        SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
-            return nullptr;
-        }
-        bool initRenderBuffer(CRenderContext&, SP<Aquamarine::IBuffer>, uint32_t) override {
-            return false;
-        }
-        bool beginRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, bool) override {
-            return false;
-        }
-        bool beginFullFakeRenderInternal(CRenderContext&, PHLMONITOR, CRegion&, SP<IFramebuffer>, bool) override {
-            return false;
         }
 
         UP<CStretchTestElementRenderer> m_elements;
