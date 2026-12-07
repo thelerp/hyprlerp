@@ -56,14 +56,29 @@ namespace {
         return modif.enabled && !modif.modifs.empty();
     }
 
-    bool mixBackdropElement(uint64_t& h, IPassElement* el, CRenderContext& ctx, const PHLMONITOR& pMonitor, const CBox& queryBox, uint64_t selfBackdropHash) {
+    struct SBelowBackdropEntry {
+        size_t   index                = 0;
+        CBox     physBB;
+        uint64_t baseHash             = 0;
+        bool     unbounded            = false;
+        bool     cacheable            = false;
+        bool     needsSelfBackdropHash = false;
+    };
+
+    bool prepareBelowBackdropEntry(SBelowBackdropEntry& out, size_t index, IPassElement* el, CRenderContext& ctx, const PHLMONITOR& pMonitor, bool belowRenderModif) {
+        out.index = index;
+        if (belowRenderModif) {
+            out.unbounded = true;
+            out.cacheable = false;
+            return true;
+        }
+
         const auto type = el->type();
+        uint64_t   h    = BH::SEED;
         switch (type) {
             case EK_BORDER: {
                 const auto* border = static_cast<const CBorderPassElement*>(el);
-                const CBox  physBB = border->m_data.box.copy().expand(std::ceil(border->m_data.borderSize * pMonitor->m_scale) + 2.0);
-                if (physBB.intersection(queryBox).empty())
-                    return true;
+                out.physBB         = border->m_data.box.copy().expand(std::ceil(border->m_data.borderSize * pMonitor->m_scale) + 2.0);
                 BH::mix(h, sc<uint64_t>(EK_BORDER));
                 BH::mixBox(h, border->m_data.box);
                 BH::mix(h, sc<uint64_t>(border->m_data.borderSize));
@@ -77,42 +92,50 @@ namespace {
                     BH::mixFloat(h, border->m_data.lerp);
                     BH::mixGradient(h, border->m_data.grad2);
                 }
+                out.baseHash  = h;
+                out.cacheable = true;
                 return true;
             }
             case EK_SHADOW:
             case EK_INNER_GLOW: {
-                CBox     physBB;
                 uint64_t decoHash = 0;
                 bool     visible  = false;
                 if (type == EK_SHADOW) {
                     const auto* shadow = static_cast<const CShadowPassElement*>(el);
                     if (const auto deco = shadow->m_data.deco.lock())
-                        visible = deco->peekBackdropFingerprint(pMonitor, shadow->m_data.a, shadow->m_data.presentation, physBB, decoHash);
+                        visible = deco->peekBackdropFingerprint(pMonitor, shadow->m_data.a, shadow->m_data.presentation, out.physBB, decoHash);
                 } else {
                     const auto* glow = static_cast<const CInnerGlowPassElement*>(el);
                     if (const auto deco = glow->m_data.deco.lock())
-                        visible = deco->peekBackdropFingerprint(pMonitor, glow->m_data.a, glow->m_data.presentation, physBB, decoHash);
+                        visible = deco->peekBackdropFingerprint(pMonitor, glow->m_data.a, glow->m_data.presentation, out.physBB, decoHash);
                 }
-                if (!visible || physBB.intersection(queryBox).empty())
-                    return true;
+                if (!visible)
+                    return false;
                 BH::mix(h, sc<uint64_t>(type));
                 BH::mix(h, decoHash);
+                out.baseHash  = h;
+                out.cacheable = true;
                 return true;
             }
             case EK_CLEAR: {
                 const auto* clr = static_cast<const CClearPassElement*>(el);
                 BH::mix(h, sc<uint64_t>(EK_CLEAR));
                 BH::mixColor(h, clr->m_data.color);
+                out.unbounded = true;
+                out.baseHash  = h;
+                out.cacheable = true;
                 return true;
             }
             default: break;
         }
 
         const auto bb = el->boundingBox(ctx);
-        if (!bb)
-            return false;
-        if (bb->copy().scale(pMonitor->m_scale).intersection(queryBox).empty())
+        if (!bb) {
+            out.unbounded = true;
+            out.cacheable = false;
             return true;
+        }
+        out.physBB = bb->copy().scale(pMonitor->m_scale);
 
         BH::mix(h, sc<uint64_t>(type));
         switch (type) {
@@ -123,11 +146,9 @@ namespace {
                 BH::mixColor(h, rect->m_data.color);
                 BH::mixRadii(h, rect->m_data.round);
                 BH::mix(h, rect->m_data.blur ? 1ULL : 0ULL);
-                if (rect->m_data.blur) {
-                    if (selfBackdropHash == 0)
-                        return false;
-                    BH::mix(h, selfBackdropHash);
-                }
+                out.baseHash              = h;
+                out.cacheable             = true;
+                out.needsSelfBackdropHash = rect->m_data.blur;
                 return true;
             }
             case EK_TEXTURE: {
@@ -141,11 +162,9 @@ namespace {
                 BH::mixFloat(h, tex->m_data.overallA);
                 BH::mixRadii(h, tex->m_data.round);
                 BH::mix(h, tex->m_data.blur ? 1ULL : 0ULL);
-                if (tex->m_data.blur) {
-                    if (selfBackdropHash == 0)
-                        return false;
-                    BH::mix(h, selfBackdropHash);
-                }
+                out.baseHash              = h;
+                out.cacheable             = true;
+                out.needsSelfBackdropHash = tex->m_data.blur;
                 return true;
             }
             case EK_SURFACE: {
@@ -174,14 +193,15 @@ namespace {
                         BH::mixFloat(h, sh.alpha);
                     }
                 }
-                if (surf->needsLiveBlurCached) {
-                    if (selfBackdropHash == 0)
-                        return false;
-                    BH::mix(h, selfBackdropHash);
-                }
+                out.baseHash              = h;
+                out.cacheable             = true;
+                out.needsSelfBackdropHash = surf->needsLiveBlurCached;
                 return true;
             }
-            default: return false;
+            default: {
+                out.cacheable = false;
+                return true;
+            }
         }
     }
 }
@@ -206,13 +226,17 @@ void CRenderPass::add(UP<IPassElement>&& el) {
     m_passElements.emplace_back(SPassElementData{.element = std::move(el)});
 }
 
-void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& liveBlurRegion) {
+void CRenderPass::simplify(CRenderContext& ctx, bool willBlur) {
     const auto  pMonitor   = ctx.m_data.pMonitor;
     static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
 
     // TODO: use precompute blur for instances where there is nothing in between
 
-    CRegion newDamage = m_damage.copy().intersect(CBox{{}, pMonitor->m_transformedSize});
+    const CBox    monitorBounds = {{}, pMonitor->m_transformedSize};
+    const CRegion initialDamage = m_damage.copy().intersect(monitorBounds);
+    CRegion       newDamage     = initialDamage.copy();
+    CRegion       activeLiveBlur;
+
     for (auto& el : m_passElements | std::views::reverse) {
 
         if (newDamage.empty() && !el.element->undiscardable(ctx)) {
@@ -236,6 +260,17 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& li
 
         el.elementDamage = newDamage;
 
+        if (willBlur && el.element->needsLiveBlurCached) {
+            auto visibleBlur = elementLiveBlurPixelRegion(el.element.get(), ctx, pMonitor->m_scale);
+            visibleBlur.intersect(newDamage);
+            if (!visibleBlur.empty()) {
+                g_pHyprRenderer->expandBlurDamage(visibleBlur, 2.F);
+                visibleBlur.intersect(monitorBounds);
+                activeLiveBlur.add(visibleBlur);
+                newDamage.add(visibleBlur.copy().intersect(initialDamage));
+            }
+        }
+
         auto opaque = el.element->opaqueRegion(ctx);
 
         if (!opaque.empty()) {
@@ -250,18 +285,18 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& li
                 opaque = scaledRegion;
             }
 
-            // if this intersects the liveBlur region, allow live blur to operate correctly.
-            // do not occlude a border near it.
-            if (willBlur) {
-                if (auto infringement = opaque.copy().intersect(liveBlurRegion); !infringement.empty()) {
-                    // eh, this is not the correct solution, but it will do...
-                    // TODO: is this *easily* fixable?
-                    opaque.subtract(infringement);
-                }
+            // Opaque surfaces above a live-blur element cull 100% of everything
+            // behind them (including the blur layer). Opaque surfaces below a
+            // live-blur element preserve the expanded blur footprint above them
+            // while still culling everything outside activeLiveBlur.
+            if (!activeLiveBlur.empty())
+                opaque.subtract(activeLiveBlur);
+
+            if (!opaque.empty()) {
+                newDamage.subtract(opaque);
+                if (*PDEBUGPASS)
+                    m_occludedRegions.emplace_back(opaque);
             }
-            newDamage.subtract(opaque);
-            if (*PDEBUGPASS)
-                m_occludedRegions.emplace_back(opaque);
         }
     }
 
@@ -401,13 +436,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         m_debugData.lastWindowText    = g_pHyprRenderer->renderText("lastWindow", Colors::WHITE, 12);
     }
 
-    // precompute the expanded live blur region for simplify() to use
-    CRegion liveBlurRegion;
     if (willBlur && !*PDEBUGPASS) {
-        // save a copy for simplify's occlusion test before we mutate for damage expansion
-        liveBlurRegion = blurRegion.copy();
-        g_pHyprRenderer->expandBlurDamage(liveBlurRegion, 2.F);
-
         // Expand damage before intersecting so damage adjacent to blur/refraction updates its edges.
         CRegion affectedBlur = m_damage.copy();
         g_pHyprRenderer->expandBlurDamage(affectedBlur);
@@ -426,7 +455,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
             el.elementDamage = m_damage;
         }
     } else
-        simplify(ctx, willBlur, liveBlurRegion);
+        simplify(ctx, willBlur);
 
     planBackdropScopes(ctx);
 
@@ -442,12 +471,18 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     CRegion    animatedBlurDamage;
     bool       usesPrecomputedBlur = false;
 
-    std::vector<uint64_t> backdropHashes(m_passElements.size(), 0);
+    std::vector<uint64_t> backdropHashes;
     if (willBlur && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && !hasActiveRenderModif(ctx.m_data.renderModif) && pMonitor) {
-        const auto mon               = pMonitor.lock();
-        const CBox monBounds         = {{}, mon->m_transformedSize};
-        bool       activeRenderModif = false;
+        const auto mon       = pMonitor.lock();
+        const CBox monBounds = {{}, mon->m_transformedSize};
 
+        struct SBlurTarget {
+            size_t index = 0;
+            CBox   queryBox;
+        };
+
+        std::vector<SBlurTarget> blurTargets;
+        bool                     activeRenderModif = false;
         for (size_t i = 0; i < m_passElements.size(); ++i) {
             const auto& el = m_passElements[i];
             if (el.element->type() == EK_HINTS) {
@@ -467,12 +502,18 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
             queryReg.intersect(monBounds);
             if (queryReg.empty())
                 continue;
-            const CBox queryBox = queryReg.getExtents();
 
-            uint64_t h                = BH::SEED;
-            bool     cacheable        = true;
-            bool     belowRenderModif = false;
-            for (size_t j = 0; j < i; ++j) {
+            blurTargets.push_back({.index = i, .queryBox = queryReg.getExtents()});
+        }
+
+        if (!blurTargets.empty()) {
+            backdropHashes.assign(m_passElements.size(), 0);
+            const size_t                     lastBlurIdx = blurTargets.back().index;
+            std::vector<SBelowBackdropEntry> belowEntries;
+            belowEntries.reserve(lastBlurIdx);
+
+            bool belowRenderModif = false;
+            for (size_t j = 0; j < lastBlurIdx; ++j) {
                 const auto& below = m_passElements[j];
                 if (below.discard)
                     continue;
@@ -485,13 +526,37 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
                 }
                 if (btype == EK_BACKDROP_SCOPE || btype == EK_PRE_BLUR)
                     continue;
-                if (belowRenderModif || !mixBackdropElement(h, below.element.get(), ctx, mon, queryBox, backdropHashes[j])) {
-                    cacheable = false;
-                    break;
-                }
+
+                SBelowBackdropEntry entry;
+                if (prepareBelowBackdropEntry(entry, j, below.element.get(), ctx, mon, belowRenderModif))
+                    belowEntries.push_back(entry);
             }
-            if (cacheable)
-                backdropHashes[i] = h ? h : 1ULL;
+
+            for (const auto& target : blurTargets) {
+                uint64_t h         = BH::SEED;
+                bool     cacheable = true;
+                for (const auto& entry : belowEntries) {
+                    if (entry.index >= target.index)
+                        break;
+                    if (!entry.unbounded && entry.physBB.intersection(target.queryBox).empty())
+                        continue;
+                    if (!entry.cacheable) {
+                        cacheable = false;
+                        break;
+                    }
+                    BH::mix(h, entry.baseHash);
+                    if (entry.needsSelfBackdropHash) {
+                        const uint64_t selfHash = backdropHashes[entry.index];
+                        if (selfHash == 0) {
+                            cacheable = false;
+                            break;
+                        }
+                        BH::mix(h, selfHash);
+                    }
+                }
+                if (cacheable)
+                    backdropHashes[target.index] = h ? h : 1ULL;
+            }
         }
     }
 
@@ -503,7 +568,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         }
 
         ctx.m_data.damage  = el.elementDamage;
-        ctx.m_backdropHash = backdropHashes[i];
+        ctx.m_backdropHash = backdropHashes.empty() ? 0 : backdropHashes[i];
         g_pHyprRenderer->draw(ctx, el.element, el.elementDamage);
         ctx.m_backdropHash = 0;
 

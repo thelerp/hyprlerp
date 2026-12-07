@@ -6,6 +6,8 @@
 #include <hyprutils/math/Box.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <list>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <vector>
 #include <utility>
@@ -250,6 +252,8 @@ namespace Render {
         bool        hasSeamlessWallpaper() const {
             return m_seamlessWallpaper && !m_backgroundResourceFailed;
         }
+        void        notifySeamlessReady();
+        void        scheduleSeamlessReadyFallback();
 
       protected:
         CRenderContext            m_context;
@@ -312,11 +316,21 @@ namespace Render {
         std::string                       resolveAssetPath(const std::string& file);
         void                              initMissingAssetTexture();
         void                              initAssets();
+        struct SBackgroundWaitState {
+            std::mutex              mutex;
+            std::condition_variable cv;
+            bool                    done = false;
+        };
+
         SP<ITexture>                      m_missingAssetTexture;
         ASP<Hyprgraphics::CImageResource> m_backgroundResource;
+        SP<SBackgroundWaitState>          m_backgroundWaitState;
         bool                              m_backgroundResourceFailed = false;
         bool                              m_seamlessWallpaper        = false;
+        bool                              m_seamlessBgTimedOut       = false;
         std::string                       m_seamlessWallpaperPath;
+        int                               m_seamlessReadyFD          = -1;
+        SP<CEventLoopTimer>               m_seamlessReadyFallbackTimer;
 
         bool                              m_cursorHidden            = false;
         bool                              m_cursorHiddenByCondition = false;

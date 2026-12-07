@@ -2,6 +2,7 @@
 #include "Compositor.hpp"
 #include "helpers/MiscFunctions.hpp"
 #include "render/decorations/DecorationPositioner.hpp"
+#include "render/decorations/lerp/LerpDecorManager.hpp"
 #include "config/supplementary/executor/Executor.hpp"
 #include "debug/log/Logger.hpp"
 #include "desktop/DesktopTypes.hpp"
@@ -644,6 +645,7 @@ void CCompositor::cleanup() {
 
     removeAllSignals();
 
+    LerpDecor::exit();
     g_pInputManager.reset();
     g_pDynamicPermissionManager.reset();
     g_pDecorationPositioner.reset();
@@ -784,6 +786,9 @@ void CCompositor::initManagers(eManagersInitStage stage) {
 
             LOG(Log::DEBUG, "Creating the DecorationPositioner!");
             g_pDecorationPositioner = makeUnique<CDecorationPositioner>();
+
+            LOG(Log::DEBUG, "Initializing native LERP decorations!");
+            LerpDecor::init();
 
             LOG(Log::DEBUG, "Creating the CursorManager!");
             Pointer::Cursor::mgr() = makeUnique<Pointer::Cursor::CCursorManager>();

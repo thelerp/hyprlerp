@@ -4,6 +4,7 @@
 
 #include "../../../space/Space.hpp"
 #include "../../../target/WindowTarget.hpp"
+#include "../../../../Compositor.hpp"
 #include "../../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../../desktop/view/window/Window.hpp"
 #include "../../../../ipc/s2/S2.hpp"
@@ -94,7 +95,7 @@ namespace Layout::Floating::Detail {
     }
 
     inline void postWindowGeom(const SP<ITarget>& target) {
-        if (IPC::Socket2::sock() && target && target->window())
+        if (g_pCompositor && target && target->window() && IPC::Socket2::sock())
             IPC::Socket2::sock()->postEvent({"windowgeom", std::format("{:x}", rc<uintptr_t>(target->window().get()))});
     }
 

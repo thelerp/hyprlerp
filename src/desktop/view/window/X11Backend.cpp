@@ -54,6 +54,7 @@ static SBackendTraits traitsFrom(const SP<CXWaylandSurface>& surface) {
     bool NO_INITIAL_FOCUS_ATOM = false;
     bool PREVENTS_FOCUS_ATOM   = false;
     bool NO_BORDER_ATOM        = false;
+    bool NORMAL_OR_DIALOG_TYPE = true;
 
 #ifndef NO_XWAYLAND
     static const std::array FLOATING_ATOMS = {
@@ -77,7 +78,8 @@ static SBackendTraits traitsFrom(const SP<CXWaylandSurface>& surface) {
         PREVENTS_FOCUS_ATOM   = atom == HYPRATOMS["_NET_WM_WINDOW_TYPE_DROPDOWN_MENU"] || atom == HYPRATOMS["_NET_WM_WINDOW_TYPE_MENU"];
         break;
     }
-    NO_BORDER_ATOM = hasAnyAtom(surface, NO_BORDER_ATOMS);
+    NO_BORDER_ATOM        = hasAnyAtom(surface, NO_BORDER_ATOMS);
+    NORMAL_OR_DIALOG_TYPE = surface->m_atoms.empty() || hasAtom(surface, HYPRATOMS["_NET_WM_WINDOW_TYPE_NORMAL"]) || hasAtom(surface, HYPRATOMS["_NET_WM_WINDOW_TYPE_DIALOG"]);
 #endif
 
     const auto HINTS      = surface->m_sizeHints.get();
@@ -96,6 +98,7 @@ static SBackendTraits traitsFrom(const SP<CXWaylandSurface>& surface) {
         .suggestsNoInitialFocus = NO_INITIAL_FOCUS_ATOM,
         .preventsFocus          = PREVENTS_FOCUS_ATOM,
         .suggestsNoBorder       = NO_BORDER_ATOM || surface->m_overrideRedirect,
+        .suggestsNoTitleBar     = NO_BORDER_ATOM || surface->m_overrideRedirect || !NORMAL_OR_DIALOG_TYPE || !surface->m_motifWantsTitleBar,
         .fullscreen             = surface->m_fullscreen,
     };
 }
@@ -130,7 +133,8 @@ static bool metadataEqual(const SBackendMetadata& lhs, const SBackendMetadata& r
 static bool traitsEqual(const SBackendTraits& lhs, const SBackendTraits& rhs) {
     return lhs.overrideRedirect == rhs.overrideRedirect && lhs.modal == rhs.modal && lhs.hasModalChild == rhs.hasModalChild && lhs.transient == rhs.transient &&
         lhs.wantsFocus == rhs.wantsFocus && lhs.suggestsFloat == rhs.suggestsFloat && lhs.suggestsNoInitialFocus == rhs.suggestsNoInitialFocus &&
-        lhs.preventsFocus == rhs.preventsFocus && lhs.suggestsNoBorder == rhs.suggestsNoBorder && lhs.fullscreen == rhs.fullscreen;
+        lhs.preventsFocus == rhs.preventsFocus && lhs.suggestsNoBorder == rhs.suggestsNoBorder && lhs.suggestsNoTitleBar == rhs.suggestsNoTitleBar &&
+        lhs.fullscreen == rhs.fullscreen;
 }
 
 CX11Backend::CX11Backend(SP<CXWaylandSurface> surface) : m_xwaylandSurface(surface) {
@@ -265,7 +269,8 @@ bool CX11Backend::initialCommit() const {
 }
 
 bool CX11Backend::clientDecorated() const {
-    return false;
+    const auto SURFACE = m_xwaylandSurface.lock();
+    return SURFACE && !SURFACE->m_motifWantsTitleBar;
 }
 
 bool CX11Backend::hasPendingResize() const {

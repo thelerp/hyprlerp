@@ -98,8 +98,11 @@ COutputCommitCoordinator::eSubmitResult COutputCommitCoordinator::submit(SFrame&
 
     if (isDeferredInitialCommit || !canSubmitAsync(frame)) {
         const auto result = submitSynchronously(std::move(frame));
-        if (isDeferredInitialCommit && result != SUBMIT_FAILED)
+        if (isDeferredInitialCommit && result != SUBMIT_FAILED) {
             m_monitor->m_pendingInitialCursorUpdate = true;
+            if (g_pHyprRenderer)
+                g_pHyprRenderer->scheduleSeamlessReadyFallback();
+        }
         return result;
     }
 

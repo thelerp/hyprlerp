@@ -7,11 +7,16 @@
 #include <algorithm>
 #include <aquamarine/backend/DRM.hpp>
 #include <aquamarine/output/Output.hpp>
+#include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <drm_mode.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <xf86drmMode.h>
 #include <filesystem>
+#include "decorations/lerp/LerpWindowMotion.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../pointer/cursor/CursorManager.hpp"
@@ -169,6 +174,20 @@ IHyprRenderer::IHyprRenderer() {
         unsetenv("GREETD_SEAMLESS_WALLPAPER");
     }
 
+    if (const char* readyFdEnv = getenv("GREETD_SEAMLESS_READY_FD"); readyFdEnv && *readyFdEnv) {
+        const std::string_view sv{readyFdEnv};
+        int                    parsedFd = -1;
+        const auto [ptr, ec]            = std::from_chars(sv.data(), sv.data() + sv.size(), parsedFd);
+        if (ec == std::errc{} && ptr == sv.data() + sv.size() && parsedFd >= 3) {
+            const int flags = ::fcntl(parsedFd, F_GETFD);
+            if (flags != -1) {
+                (void)::fcntl(parsedFd, F_SETFD, flags | FD_CLOEXEC);
+                m_seamlessReadyFD = parsedFd;
+            }
+        }
+        unsetenv("GREETD_SEAMLESS_READY_FD");
+    }
+
     // cursor hiding stuff
 
     static auto P = Event::bus()->m_events.input.keyboard.key.listen([&](IKeyboard::SKeyEvent e, Event::SCallbackInfo&) {
@@ -247,8 +266,44 @@ IHyprRenderer::IHyprRenderer() {
 }
 
 IHyprRenderer::~IHyprRenderer() {
+    if (m_seamlessReadyFallbackTimer && g_pEventLoopManager)
+        g_pEventLoopManager->removeTimer(m_seamlessReadyFallbackTimer);
+    m_seamlessReadyFallbackTimer.reset();
+    if (m_seamlessReadyFD >= 0) {
+        ::close(m_seamlessReadyFD);
+        m_seamlessReadyFD = -1;
+    }
     if (m_cursorTicker)
         wl_event_source_remove(m_cursorTicker);
+}
+
+void IHyprRenderer::notifySeamlessReady() {
+    if (m_seamlessReadyFallbackTimer && g_pEventLoopManager)
+        g_pEventLoopManager->removeTimer(m_seamlessReadyFallbackTimer);
+    m_seamlessReadyFallbackTimer.reset();
+
+    if (m_seamlessReadyFD < 0)
+        return;
+
+    const int  fd   = std::exchange(m_seamlessReadyFD, -1);
+    const char byte = '1';
+    ssize_t    ret  = 0;
+    do {
+        ret = ::write(fd, &byte, 1);
+    } while (ret < 0 && errno == EINTR);
+    ::close(fd);
+    LOG(Log::DEBUG, "Seamless handover: signalled GREETD_SEAMLESS_READY_FD (fd={})", fd);
+}
+
+void IHyprRenderer::scheduleSeamlessReadyFallback() {
+    if (m_seamlessReadyFD < 0 || m_seamlessReadyFallbackTimer || !g_pEventLoopManager)
+        return;
+
+    m_seamlessReadyFallbackTimer = makeShared<CEventLoopTimer>(
+        std::chrono::milliseconds(250),
+        [this](SP<CEventLoopTimer>, void*) { notifySeamlessReady(); },
+        nullptr);
+    g_pEventLoopManager->addTimer(m_seamlessReadyFallbackTimer);
 }
 
 WP<Render::GL::CHyprOpenGLImpl> IHyprRenderer::glBackend() {
@@ -799,6 +854,9 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
 
 void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONITOR pMonitor, const SWindowRenderPresentation& presentation, const Time::steady_tp& time,
                                  bool decorate, eRenderPassMode mode, bool ignorePosition, bool standalone) {
+    if (LerpDecor::g_pLerpWindowMotion && LerpDecor::g_pLerpWindowMotion->isHiddenByMotion(ctx, pWindow))
+        return;
+
     if (!ctx.shouldRenderContent(pWindow->m_ruleApplicator->noScreenShare().valueOrDefault()))
         return;
 
@@ -1697,8 +1755,22 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
             return nullptr;
     }
 
-    if (m_seamlessWallpaper && !m_backgroundResource->m_ready)
-        g_pAsyncResourceGatherer->await(m_backgroundResource);
+    if (m_seamlessWallpaper && !m_backgroundResource->m_ready) {
+        if (!m_seamlessBgTimedOut) {
+            constexpr auto SEAMLESS_BG_TIMEOUT = std::chrono::milliseconds(500);
+            if (auto waitState = m_backgroundWaitState) {
+                std::unique_lock lk(waitState->mutex);
+                waitState->cv.wait_for(lk, SEAMLESS_BG_TIMEOUT, [&] { return waitState->done || m_backgroundResource->m_ready.load(); });
+            }
+            if (!m_backgroundResource->m_ready) {
+                m_seamlessBgTimedOut = true;
+                LOG(Log::WARN, "Seamless wallpaper decode timed out after {}ms; continuing Frame 1 without blocking", SEAMLESS_BG_TIMEOUT.count());
+                return nullptr;
+            }
+        } else {
+            return nullptr;
+        }
+    }
 
     if (!m_backgroundResource->m_ready || !m_backgroundResource->m_asset.cairoSurface) {
         if (m_seamlessWallpaper)
@@ -1890,7 +1962,9 @@ void IHyprRenderer::requestBackgroundResource() {
         return;
     }
 
-    m_backgroundResource = makeAtomicShared<Hyprgraphics::CImageResource>(texPath);
+    m_backgroundResource  = makeAtomicShared<Hyprgraphics::CImageResource>(texPath);
+    m_backgroundWaitState = makeShared<SBackgroundWaitState>();
+    auto waitState        = m_backgroundWaitState;
 
     // doesn't have to be ASP as it's passed
     SP<CMainLoopExecutor> executor = makeShared<CMainLoopExecutor>([this] {
@@ -1899,8 +1973,13 @@ void IHyprRenderer::requestBackgroundResource() {
         }
     });
 
-    m_backgroundResource->m_events.finished.listenStatic([executor] {
+    m_backgroundResource->m_events.finished.listenStatic([executor, waitState] {
         // this is in the worker thread.
+        {
+            std::scoped_lock lk(waitState->mutex);
+            waitState->done = true;
+        }
+        waitState->cv.notify_all();
         executor->signal();
     });
 

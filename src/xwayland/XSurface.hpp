@@ -94,8 +94,9 @@ class CXWaylandSurface {
     UP<xcb_size_hints_t>              m_sizeHints;
     std::vector<uint32_t>             m_atoms;
     std::vector<uint32_t>             m_protocols;
-    std::string                       m_role      = "";
-    bool                              m_transient = false;
+    std::string                       m_role              = "";
+    bool                              m_transient         = false;
+    bool                              m_motifWantsTitleBar = true;
 
     bool                              wantsFocus();
     void                              configure(const CBox& box);

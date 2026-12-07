@@ -7,8 +7,10 @@
 #include "../GLFramebuffer.hpp"
 #include "../../../state/MonitorState.hpp"
 #include "../../../config/ConfigValue.hpp"
+#include "../../../event/EventBus.hpp"
 #include "../../../helpers/Color.hpp"
 #include "../../../managers/input/InputManager.hpp"
+#include "../../../output/Monitor.hpp"
 
 #include <algorithm>
 #include <array>
@@ -486,7 +488,53 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
 }
 
 CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
-    ;
+    if (!Event::bus())
+        return;
+
+    m_listeners.renderPre = Event::bus()->m_events.render.pre.listen([this](PHLMONITOR mon) {
+        std::erase_if(m_recentBoxes, [&mon](const auto& entry) { return entry.first.expired() || entry.first.lock() == mon; });
+    });
+
+    m_listeners.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
+        if (m_recentBoxes.empty())
+            return;
+        static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
+        if (!*PLIQUIDENABLED)
+            return;
+        static auto PSTRENGTH = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:strength");
+        static auto PRIM      = CConfigValue<Config::FLOAT>("decoration:lerp_liquid:rim");
+        if (*PSTRENGTH <= 0.0F || *PRIM <= 0.0F)
+            return;
+
+        if (m_hasLastPointerDamage && (pos - m_lastPointerDamagePos).size() < 4.0)
+            return;
+
+        bool damagedAny = false;
+        for (const auto& [monRef, boxPx] : m_recentBoxes) {
+            const auto mon = monRef.lock();
+            if (!mon || boxPx.width <= 0.0 || boxPx.height <= 0.0)
+                continue;
+            const float    pxScale = liquidPixelScale(mon->m_scale);
+            const double   halo    = 240.0 * pxScale;
+            const Vector2D curPx   = (pos - mon->m_position) * mon->m_scale;
+            const Vector2D prevPx  = (m_lastPointerDamagePos - mon->m_position) * mon->m_scale;
+            const CBox     curBox  = CBox{curPx.x - halo, curPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx);
+            const CBox     prevBox = m_hasLastPointerDamage ? CBox{prevPx.x - halo, prevPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx) : CBox{};
+            if (!curBox.empty()) {
+                mon->addDamage(curBox.copy().expand(2.0).round());
+                damagedAny = true;
+            }
+            if (!prevBox.empty()) {
+                mon->addDamage(prevBox.copy().expand(2.0).round());
+                damagedAny = true;
+            }
+        }
+
+        if (damagedAny || !m_hasLastPointerDamage) {
+            m_lastPointerDamagePos = pos;
+            m_hasLastPointerDamage = true;
+        }
+    });
 }
 
 eBlurType CLiquidBlurMaterial::type() const noexcept {
@@ -670,7 +718,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
-        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(LIQUID_AMBIENT_LIGHT), sc<float>(LIQUID_AMBIENT_LIGHT));
         shader->setUniformFloat3(SHADER_LIQUID_POINTER, 0.0F, 0.0F, 0.0F);
         return;
@@ -681,7 +729,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, sc<float>(cache->sdfRect.x), sc<float>(cache->sdfRect.y), sc<float>(cache->sdfRect.w), sc<float>(cache->sdfRect.h));
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
-        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
 
         m_impl.setActiveTexture(GL_TEXTURE0 + sdfTexUnit);
         sdfTex->bind();
@@ -693,14 +741,20 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         uploadBlurShapes(shader, context.blurContext.blurShapes, &shapeRect);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
-        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, 0.0F);
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
     } else {
-        const auto& sh = *context.blurContext.shape;
+        const auto& sh    = *context.blurContext.shape;
+        const auto  radii = sh.radius.clamped(sh.box.size());
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, sc<float>(sh.box.x), sc<float>(sh.box.y), sc<float>(sh.box.width), sc<float>(sh.box.height));
-        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, std::max(sh.radius.max(), 0.0F));
+        shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, radii.topLeft, radii.topRight, radii.bottomRight, radii.bottomLeft);
         shapeRect = sh.box;
+    }
+
+    if (effStrength > 0.0F && cfg.rim > 0.0F && ctx.m_data.pMonitor && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && shapeRect.width > 0.0 &&
+        shapeRect.height > 0.0 && m_recentBoxes.size() < 64) {
+        m_recentBoxes.emplace_back(ctx.m_data.pMonitor, shapeRect);
     }
 
     const auto  scales    = liquidScalesFor(ctx);

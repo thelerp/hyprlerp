@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../defines.hpp"
+#include "../../helpers/math/CornerRadii.hpp"
 #include "../../helpers/math/Math.hpp"
 #include "../../helpers/signal/Signal.hpp"
 
@@ -96,11 +97,11 @@ namespace Desktop::View {
 
         // lerp-blur-v1 double-buffered state
         struct SBackdropShape {
-            CBox  box;
-            float radius = 0.F;
-            float alpha  = 1.F;
+            CBox               box;
+            Math::SCornerRadii radius;
+            float              alpha = 1.F;
 
-            bool  operator==(const SBackdropShape& o) const {
+            bool               operator==(const SBackdropShape& o) const {
                 return box == o.box && radius == o.radius && alpha == o.alpha;
             }
         };

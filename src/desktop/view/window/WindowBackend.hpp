@@ -77,6 +77,7 @@ namespace Desktop::View {
         bool suggestsNoInitialFocus : 1 = false;
         bool preventsFocus : 1          = false;
         bool suggestsNoBorder : 1       = false;
+        bool suggestsNoTitleBar : 1     = false;
         bool fullscreen : 1             = false;
     };
 

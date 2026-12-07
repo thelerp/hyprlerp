@@ -2,9 +2,14 @@
 
 #include "Kawase.hpp"
 
+#include "../../../helpers/signal/Signal.hpp"
+#include "../../../output/MonitorTypes.hpp"
+
 #include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace Render::GL {
     constexpr int      LIQUID_SDF_PADDING                 = 6;
@@ -60,7 +65,14 @@ namespace Render::GL {
         void                      bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const;
 
       private:
-        CHyprOpenGLImpl& m_impl;
+        CHyprOpenGLImpl&                                           m_impl;
+        mutable std::vector<std::pair<PHLMONITORREF, CBox>>        m_recentBoxes;
+        Vector2D                                                   m_lastPointerDamagePos;
+        bool                                                       m_hasLastPointerDamage = false;
+        struct {
+            CHyprSignalListener renderPre;
+            CHyprSignalListener mouseMove;
+        } m_listeners;
     };
 
     class CLiquidBlurProvider final : public CDualKawaseBlurProvider {

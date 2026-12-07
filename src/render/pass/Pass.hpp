@@ -34,7 +34,7 @@ namespace Render {
 
         std::vector<SPassElementData> m_passElements;
 
-        void                          simplify(CRenderContext& ctx, bool willBlur, const CRegion& liveBlurRegion);
+        void                          simplify(CRenderContext& ctx, bool willBlur);
         void                          planBackdropScopes(CRenderContext& ctx);
         void                          renderDebugData(CRenderContext& ctx);
 

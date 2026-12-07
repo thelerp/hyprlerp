@@ -371,6 +371,48 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Bool>("decoration:lerp_liquid:dark", "theme polarity selector controlling milky lift and rim intensity", true, {.refresh = Supplementary::REFRESH_BLUR_FB}),
 
         /*
+         * lerp_titlebars:
+         */
+
+        MS<Bool>("decoration:lerp_titlebars:enabled", "draw native LERP window title bars", false, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Bool>("decoration:lerp_titlebars:always", "keep title bars out on tiled windows too", false, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:buttons_style", "traffic-light look: 0 liquid, 1 flat", 0, {.min = 0, .max = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:height", "title-bar height in logical pixels", 28, {.min = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:button_size", "title-bar button diameter", 12, {.min = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Float>("decoration:lerp_titlebars:glyph_scale", "glyph size as a share of its title-bar button", 0.65F,
+                  {.min = 0.01F, .max = 1.F, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:button_gap", "gap between title-bar buttons", 8, {.min = 0, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:button_inset", "title-bar button inset", 12, {.min = 0, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Bool>("decoration:lerp_titlebars:buttons_right", "put the title-bar buttons on the right", true, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:reveal_edge", "top edge that reveals an overlaid bar", 4, {.min = 0, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:font_size", "title font size in points", 10, {.min = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:font_weight", "title font weight", 600, {.min = 1, .refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<String>("decoration:lerp_titlebars:font_family", "title fontconfig family", "sans-serif", {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:minimize_duration", "Genie minimize/restore duration in ms", 373, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:minimize_exposure", "Genie motion blur exposure in ms", 22, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:move_duration", "window geometry transition duration in ms", 479, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:close_duration", "window close duration in ms", 180, {.min = 0}),
+        MS<String>("decoration:lerp_titlebars:move_curve", "window geometry curve: x1 y1 x2 y2", "0.25 0.1 0.25 1"),
+        MS<Color>("decoration:lerp_titlebars:bar_color", "fallback title bar color when application color cannot be sampled", 0xFFFFFFFF,
+                  {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:light_text", "title text color on a light bar", 0xFF808080, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:light_close", "close button color on a light bar", 0xFFFF4D61, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:light_minimize", "minimize button color on a light bar", 0xFFFFC72E, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:light_zoom", "zoom button color on a light bar", 0xFF2AD845, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:dark_text", "title text color on a dark bar", 0xFF808080, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:dark_close", "close button color on a dark bar", 0xFFFF4D61, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:dark_minimize", "minimize button color on a dark bar", 0xFFFFC72E, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Color>("decoration:lerp_titlebars:dark_zoom", "zoom button color on a dark bar", 0xFF2AD845, {.refresh = Supplementary::REFRESH_WINDOW_STATES}),
+        MS<Int>("decoration:lerp_titlebars:hover_duration", "pointer wash animation duration in ms", 120, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:fade_duration", "fade or color transition duration in ms", 180, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:roll_out_duration", "title-bar roll-out duration in ms", 200, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:roll_in_duration", "title-bar roll-in duration in ms", 138, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:dwell", "pointer dwell at top edge before revealing an overlaid bar, in ms", 225, {.min = 0}),
+        MS<Int>("decoration:lerp_titlebars:linger", "duration a revealed tiled bar stays after pointer leaves, in ms", 250, {.min = 0}),
+        MS<String>("decoration:lerp_titlebars:curve", "bezier curve for fades, color changes, and roll-in: x1 y1 x2 y2", "0.45 0 0.55 1"),
+        MS<String>("decoration:lerp_titlebars:roll_curve", "bezier curve for roll-out: x1 y1 x2 y2", "0.33 1 0.68 1"),
+
+        /*
          * motion_blur:
          */
 
@@ -634,6 +676,7 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Bool>("misc:focus_on_activate", "Whether Hyprland should focus an app that requests to be focused.", false),
         MS<Bool>("misc:mouse_move_focuses_monitor", "Whether mouse moving into a different monitor should focus it", true),
         MS<Bool>("misc:allow_session_lock_restore", "if true, will allow you to restart a lockscreen app in case it crashes.", false),
+        MS<String>("misc:lockscreen_cmd", "command used by the compositor to launch an authenticated lockscreen.", "qs -c LerpLock"),
         MS<Bool>("misc:session_lock_xray", "keep rendering workspaces below your lockscreen", false),
         MS<Bool>("misc:session_lock_blur", "Enable blur for lockscreen. You probably want to enable `session_lock_xray`.", false),
         MS<Color>("misc:background_color", "change the background color.", 0xff111111),

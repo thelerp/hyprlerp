@@ -8,6 +8,7 @@
 #include "../objects/LuaTimer.hpp"
 #include "../objects/LuaWindowRule.hpp"
 #include "../objects/LuaWorkspaceRule.hpp"
+#include "../../../render/decorations/lerp/LerpDecorManager.hpp"
 
 using namespace Config;
 using namespace Config::Lua;
@@ -46,6 +47,25 @@ void Internal::registerBindingsImpl(lua_State* L, CConfigManager* mgr) {
     Internal::registerQueryBindings(L);
     Internal::registerDispatcherBindings(L);
     Internal::registerNotificationBindings(L);
+    Internal::registerJsonBindings(L);
+
+    // Native LERP decoration Lua API under hl.lerp.decor.*
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, LerpDecor::luaHiddenFor);
+    lua_setfield(L, -2, "hidden_for");
+    lua_pushcfunction(L, LerpDecor::luaForcedFor);
+    lua_setfield(L, -2, "forced_for");
+    lua_pushcfunction(L, LerpDecor::luaRestyle);
+    lua_setfield(L, -2, "restyle");
+    lua_pushcfunction(L, LerpDecor::luaToggleMaximize);
+    lua_setfield(L, -2, "toggle_maximize");
+    lua_pushcfunction(L, LerpDecor::luaToggleWorkspaceMode);
+    lua_setfield(L, -2, "toggle_workspace_mode");
+    lua_pushcfunction(L, LerpDecor::luaDockTargets);
+    lua_setfield(L, -2, "dock_targets");
+    lua_setfield(L, -2, "decor");
+    lua_setfield(L, -2, "lerp");
 
     lua_setglobal(L, "hl");
 

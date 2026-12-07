@@ -8,7 +8,7 @@
 uniform sampler2D liquidSdf;
 uniform vec4      liquidSdfRect;
 uniform vec4      liquidShapeExtent;
-uniform float     liquidShapeRadius;
+uniform vec4      liquidShapeRadius;
 uniform float     liquidBezel;
 uniform float     liquidThickness;
 uniform float     liquidDispersion;
@@ -66,11 +66,12 @@ vec3 liquidApplyGrain(vec3 col) {
     return col;
 }
 
-void liquidRoundedRectSdf(vec4 ext, float rad, vec2 pos, float bezel, float pxScale, float minDist, out float t, out float tS, out vec2 g) {
+void liquidRoundedRectSdf(vec4 ext, vec4 radii, vec2 pos, float bezel, float pxScale, float minDist, out float t, out float tS, out vec2 g) {
     vec2  halfSz = 0.5 * ext.zw;
     vec2  center = ext.xy + halfSz;
-    float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
     vec2  p      = pos - center;
+    vec2  row    = mix(radii.xy, radii.wz, step(0.0, p.y));
+    float r      = clamp(mix(row.x, row.y, step(0.0, p.x)), 0.0, min(halfSz.x, halfSz.y));
     vec2  b      = max(halfSz - vec2(r), vec2(0.0));
     vec2  q      = abs(p) - b;
     float sd     = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -138,7 +139,7 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         float refDim = 180.0 * clamp(pxScale, 0.5, 2.5);
         shapeScale   = clamp(minDim / refDim, 0.45, 1.0);
         float effBz  = max(liquidBezel * shapeScale, 1.0);
-        liquidRoundedRectSdf(ext, blurShapeParams[bestIdx].x, gl_FragCoord.xy, effBz, pxScale, 0.001, t, tS, g);
+        liquidRoundedRectSdf(ext, vec4(blurShapeParams[bestIdx].x), gl_FragCoord.xy, effBz, pxScale, 0.001, t, tS, g);
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
         liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, liquidBezel, pxScale, 0.0, t, tS, g);
         if (t <= 0.0)

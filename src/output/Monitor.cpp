@@ -183,6 +183,9 @@ void CMonitor::onConnect(bool noRule) {
             return;
         }
 
+        if (g_pHyprRenderer)
+            g_pHyprRenderer->notifySeamlessReady();
+
         if (m_pendingDpmsAnimation) {
             m_pendingDpmsAnimationCounter++;
             // we give ourselves 5 frames of a buffer. The first presentation event still doesn't usually say that we actually
