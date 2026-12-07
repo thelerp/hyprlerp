@@ -383,7 +383,7 @@ void CPointerManager::resetCursorImage(bool apply) {
         return;
 
     for (auto const& ms : m_monitorStates) {
-        if (!ms->monitor || !ms->monitor->m_enabled || !ms->monitor->m_dpmsStatus) {
+        if (!ms->monitor || !ms->monitor->m_enabled || !ms->monitor->m_dpmsStatus || ms->monitor->m_deferInitialCommit) {
             LOG(Log::TRACE, "Not updating hw cursors: disabled / dpms off display");
             continue;
         }
@@ -407,27 +407,30 @@ void CPointerManager::updateCursorBackend() {
         m->addDamage(state->swRenderedBox.copy().expand(4).scale(m->m_scale).round());
     };
 
+    const auto clearHWCursorPlane = [this](const SP<SMonitorPointerState>& state, const PHLMONITOR& m) {
+        const bool hasPointerCap =
+            m->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER;
+        if (!hasPointerCap || setHWCursorBuffer(state, nullptr))
+            state->initialPlaneCleared = true;
+    };
+
     for (auto const& m : State::monitorState()->monitors()) {
         auto state = stateFor(m);
         state->box = getCursorBoxLogicalForMonitor(m);
 
-        if (!m->m_enabled || !m->m_dpmsStatus) {
+        if (!m->m_enabled || !m->m_dpmsStatus || m->m_deferInitialCommit) {
             LOG(Log::TRACE, "Not updating hw cursors: disabled / dpms off display");
             continue;
         }
 
         const auto CROSSES = isCursorOn(state);
 
-        // previous display manager might have left a cursor on the plane.
-        // so clear the plane once, even if we never have set it ourselves.
-        if (!state->initialPlaneCleared)
-            state->initialPlaneCleared = state->cursorFrontBuffer ||
-                !(m->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER) ||
-                setHWCursorBuffer(state, nullptr);
-
+        // Previous display manager might have left a cursor on the plane.
+        // Only clear explicitly if we are not about to overwrite the plane via
+        // attemptHardwareCursor(), avoiding a hide-then-show flicker on startup.
         if (!CROSSES) {
-            if (state->cursorFrontBuffer)
-                setHWCursorBuffer(state, nullptr);
+            if (!state->initialPlaneCleared || state->cursorFrontBuffer)
+                clearHWCursorPlane(state, m);
 
             damageSoftwareLeftover(state, m);
             continue;
@@ -437,14 +440,15 @@ void CPointerManager::updateCursorBackend() {
             LOG(Log::TRACE, "Output {} rejected hardware cursors, falling back to sw", m->m_name);
             state->hardwareFailed = true;
 
-            if (state->hwApplied)
-                setHWCursorBuffer(state, nullptr);
+            if (state->hwApplied || !state->initialPlaneCleared)
+                clearHWCursorPlane(state, m);
 
             state->hwApplied = false;
             continue;
         }
 
-        state->hardwareFailed = false;
+        state->initialPlaneCleared = true;
+        state->hardwareFailed      = false;
     }
 }
 
@@ -455,6 +459,9 @@ void CPointerManager::onCursorMoved() {
     bool recalc = false;
 
     for (auto const& m : State::monitorState()->monitors()) {
+        if (m->m_deferInitialCommit)
+            continue;
+
         auto state = stateFor(m);
 
         state->box = getCursorBoxLogicalForMonitor(state->monitor.lock());

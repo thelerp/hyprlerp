@@ -247,6 +247,9 @@ namespace Render {
                                   bool shouldUseSurface = false);
         void        clearCMSettingsCache(CRenderContext& ctx);
         virtual bool reloadShaders(const std::string& path = "") = 0;
+        bool        hasSeamlessWallpaper() const {
+            return m_seamlessWallpaper && !m_backgroundResourceFailed;
+        }
 
       protected:
         CRenderContext            m_context;
@@ -312,6 +315,8 @@ namespace Render {
         SP<ITexture>                      m_missingAssetTexture;
         ASP<Hyprgraphics::CImageResource> m_backgroundResource;
         bool                              m_backgroundResourceFailed = false;
+        bool                              m_seamlessWallpaper        = false;
+        std::string                       m_seamlessWallpaperPath;
 
         bool                              m_cursorHidden            = false;
         bool                              m_cursorHiddenByCondition = false;

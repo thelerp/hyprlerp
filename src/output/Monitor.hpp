@@ -183,7 +183,9 @@ namespace Monitor {
         // for initial zoom anim
         PHLANIMVAR<float> m_zoomAnimProgress;
         CTimer            m_newMonitorAnimTimer;
-        int               m_zoomAnimFrameCounter = 0;
+        int               m_zoomAnimFrameCounter       = 0;
+        bool              m_deferInitialCommit         = false;
+        bool              m_pendingInitialCursorUpdate = false;
 
         struct {
             bool canTear         = false;

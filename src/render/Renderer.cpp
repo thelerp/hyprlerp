@@ -155,6 +155,20 @@ IHyprRenderer::IHyprRenderer() {
     if (m_nvidia)
         LOG(Log::WARN, "NVIDIA detected, please remember to follow nvidia instructions on the wiki");
 
+    if (const char* seamlessWall = getenv("GREETD_SEAMLESS_WALLPAPER"); seamlessWall && *seamlessWall) {
+        static constexpr uintmax_t MAX_SEAMLESS_WALLPAPER_BYTES = 64ULL * 1024ULL * 1024ULL;
+        std::error_code            ec;
+        if (std::filesystem::is_regular_file(seamlessWall, ec) && !ec) {
+            const auto sz = std::filesystem::file_size(seamlessWall, ec);
+            if (!ec && sz > 0 && sz <= MAX_SEAMLESS_WALLPAPER_BYTES) {
+                m_seamlessWallpaper     = true;
+                m_seamlessWallpaperPath = seamlessWall;
+                requestBackgroundResource();
+            }
+        }
+        unsetenv("GREETD_SEAMLESS_WALLPAPER");
+    }
+
     // cursor hiding stuff
 
     static auto P = Event::bus()->m_events.input.keyboard.key.listen([&](IKeyboard::SKeyEvent e, Event::SCallbackInfo&) {
@@ -1660,6 +1674,17 @@ void IHyprRenderer::renderIME(CRenderContext& ctx, PHLMONITOR pMonitor, const Ti
     }
 }
 
+static bool hasOpaqueBackgroundLayer(PHLMONITOR pMonitor) {
+    if (!pMonitor)
+        return false;
+    for (auto const& lsRef : pMonitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND]) {
+        auto ls = lsRef.lock();
+        if (ls && ls->mapped() && ls->alpha().value() >= 0.99F)
+            return true;
+    }
+    return false;
+}
+
 SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
 
     if (m_backgroundResourceFailed)
@@ -1668,11 +1693,18 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
     if (!m_backgroundResource) {
         // queue the asset to be created
         requestBackgroundResource();
-        return nullptr;
+        if (!m_seamlessWallpaper || !m_backgroundResource)
+            return nullptr;
     }
 
-    if (!m_backgroundResource->m_ready)
+    if (m_seamlessWallpaper && !m_backgroundResource->m_ready)
+        g_pAsyncResourceGatherer->await(m_backgroundResource);
+
+    if (!m_backgroundResource->m_ready || !m_backgroundResource->m_asset.cairoSurface) {
+        if (m_seamlessWallpaper)
+            m_backgroundResourceFailed = true;
         return nullptr;
+    }
 
     LOG(Log::DEBUG, "Creating a texture for BGTex");
     SP<ITexture> backgroundTexture = createTexture(m_backgroundResource->m_asset.cairoSurface->cairo());
@@ -1722,12 +1754,18 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
         }
     }
 
-    // clear the resource after we're done using it
-    g_pEventLoopManager->doLater([this] { m_backgroundResource.reset(); });
+    // clear the resource after we're done using it (keep alive during seamless startup so secondary monitors share the decode)
+    if (!m_seamlessWallpaper)
+        g_pEventLoopManager->doLater([this] { m_backgroundResource.reset(); });
 
-    // set the animation to start for fading this background in nicely
-    pMonitor->m_backgroundOpacity->setValueAndWarp(0.F);
-    *pMonitor->m_backgroundOpacity = 1.F;
+    if (m_seamlessWallpaper) {
+        // Present the handed-over greeter wallpaper immediately at full opacity on frame 1.
+        pMonitor->m_backgroundOpacity->setValueAndWarp(1.F);
+    } else {
+        // set the animation to start for fading this background in nicely
+        pMonitor->m_backgroundOpacity->setValueAndWarp(0.F);
+        *pMonitor->m_backgroundOpacity = 1.F;
+    }
 
     return backgroundTexture;
 }
@@ -1737,10 +1775,29 @@ void IHyprRenderer::renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
     static auto PBACKGROUNDCOLOR = CConfigValue<Config::INTEGER>("misc:background_color");
     static auto PNOSPLASH        = CConfigValue<Config::BOOL>("misc:disable_splash_rendering");
 
-    if (*PRENDERTEX /* inverted cfg flag */ || pMonitor->m_backgroundOpacity->isBeingAnimated())
+    if (m_seamlessWallpaper && hasOpaqueBackgroundLayer(pMonitor)) {
+        if (pMonitor->m_background)
+            pMonitor->m_background.reset();
+        bool allCovered = true;
+        for (auto const& m : State::monitorState()->monitors()) {
+            if (!hasOpaqueBackgroundLayer(m)) {
+                allCovered = false;
+                break;
+            }
+        }
+        if (allCovered) {
+            m_seamlessWallpaper = false;
+            m_seamlessWallpaperPath.clear();
+            m_backgroundResource.reset();
+        }
+    }
+
+    const bool USE_BG_TEX = !*PRENDERTEX || (m_seamlessWallpaper && !hasOpaqueBackgroundLayer(pMonitor));
+
+    if (!USE_BG_TEX || pMonitor->m_backgroundOpacity->isBeingAnimated())
         addPassElement(ctx, makeUnique<CClearPassElement>(CClearPassElement::SClearData{CHyprColor(*PBACKGROUNDCOLOR)}));
 
-    if (!*PRENDERTEX) {
+    if (USE_BG_TEX) {
         static auto PBACKGROUNDCOLOR = CConfigValue<Config::INTEGER>("misc:background_color");
 
         if (!pMonitor->m_background)
@@ -1792,32 +1849,40 @@ void IHyprRenderer::requestBackgroundResource() {
     if (m_backgroundResource)
         return;
 
-    static auto PNOWALLPAPER    = CConfigValue<Config::BOOL>("misc:disable_hyprland_logo");
-    static auto PFORCEWALLPAPER = CConfigValue<Config::INTEGER>("misc:force_default_wallpaper");
+    std::string texPath;
 
-    const auto  FORCEWALLPAPER = std::clamp(*PFORCEWALLPAPER, sc<int64_t>(-1), sc<int64_t>(2));
+    if (m_seamlessWallpaper && !m_seamlessWallpaperPath.empty()) {
+        texPath = m_seamlessWallpaperPath;
+    } else {
+        static auto PNOWALLPAPER    = CConfigValue<Config::BOOL>("misc:disable_hyprland_logo");
+        static auto PFORCEWALLPAPER = CConfigValue<Config::INTEGER>("misc:force_default_wallpaper");
 
-    if (*PNOWALLPAPER)
-        return;
+        const auto  FORCEWALLPAPER = std::clamp(*PFORCEWALLPAPER, sc<int64_t>(-1), sc<int64_t>(2));
 
-    static bool        once    = true;
-    static std::string texPath = "wall";
+        if (*PNOWALLPAPER)
+            return;
 
-    if (once) {
-        // get the adequate tex
-        if (FORCEWALLPAPER == -1) {
-            std::mt19937_64                 engine(time(nullptr));
-            std::uniform_int_distribution<> distribution(0, 2);
+        static bool        once        = true;
+        static std::string defaultPath = "wall";
 
-            texPath += std::to_string(distribution(engine));
-        } else
-            texPath += std::to_string(std::clamp(*PFORCEWALLPAPER, sc<int64_t>(0), sc<int64_t>(2)));
+        if (once) {
+            // get the adequate tex
+            if (FORCEWALLPAPER == -1) {
+                std::mt19937_64                 engine(time(nullptr));
+                std::uniform_int_distribution<> distribution(0, 2);
 
-        texPath += ".png";
+                defaultPath += std::to_string(distribution(engine));
+            } else
+                defaultPath += std::to_string(std::clamp(*PFORCEWALLPAPER, sc<int64_t>(0), sc<int64_t>(2)));
 
-        texPath = resolveAssetPath(texPath);
+            defaultPath += ".png";
 
-        once = false;
+            defaultPath = resolveAssetPath(defaultPath);
+
+            once = false;
+        }
+
+        texPath = defaultPath;
     }
 
     if (texPath.empty()) {
@@ -2608,7 +2673,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     // tearing and DS first
     const bool MISSION_ACTIVE          = g_pMissionControl && g_pMissionControl->shouldRender(pMonitor);
     bool       shouldTear              = !MISSION_ACTIVE && pMonitor->updateTearing();
-    const bool canAttemptDirectScanout = !MISSION_ACTIVE && pMonitor->canAttemptDirectScanoutFast();
+    const bool canAttemptDirectScanout = !MISSION_ACTIVE && !pMonitor->m_deferInitialCommit && pMonitor->canAttemptDirectScanoutFast();
     const auto presentationMode =
         shouldTear ? Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_IMMEDIATE : Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_VSYNC;
     if (pMonitor->m_output->state->state().presentationMode != presentationMode)
@@ -2677,6 +2742,10 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     std::optional<Monitor::CDamageRing::CTransaction> damageTransaction;
     if (!beginRender(pMonitor, damage, RENDER_MODE_NORMAL, {}, nullptr, false, renderOptions, &damageTransaction)) {
         LOG(Log::ERR, "renderer: couldn't beginRender()!");
+        if (pMonitor->m_deferInitialCommit) {
+            pMonitor->m_deferInitialCommit = false;
+            pMonitor->m_state.commit();
+        }
         return;
     }
     bool              finishing = false;

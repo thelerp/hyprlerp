@@ -119,8 +119,19 @@ void CMonitor::onConnect(bool noRule) {
     Event::bus()->m_events.monitor.preAdded.emit(m_self.lock());
     CScopeGuard x = {[]() { State::monitorLayoutController()->arrange(); }};
 
-    m_zoomAnimProgress->setValueAndWarp(0.F);
-    m_zoomAnimFrameCounter = 0;
+    static const bool SEAMLESS_HANDOVER = [] {
+        const char* v = getenv("GREETD_SEAMLESS_HANDOVER");
+        return v && std::string_view(v) == "1";
+    }();
+    static const auto STARTUP_TP          = Time::steadyNow();
+    const bool        IS_SEAMLESS_STARTUP = SEAMLESS_HANDOVER && (Time::steadyNow() - STARTUP_TP) < std::chrono::seconds(5);
+    if (IS_SEAMLESS_STARTUP) {
+        m_zoomAnimProgress->setValueAndWarp(1.F);
+        m_zoomAnimFrameCounter = 5;
+    } else {
+        m_zoomAnimProgress->setValueAndWarp(0.F);
+        m_zoomAnimFrameCounter = 0;
+    }
 
     g_pEventLoopManager->doLater([] {
         State::Workspace::placementController()->ensurePersistentWorkspacesPresent(
@@ -158,6 +169,14 @@ void CMonitor::onConnect(bool noRule) {
         PROTO::presentation->onPresented(m_self.lock(), ts, event.refresh, event.seq, flags, event.commitID, event.presented);
 
         m_commitCoordinator->onPresented(event.commitID, event.presented);
+
+        if (m_pendingInitialCursorUpdate) {
+            m_pendingInitialCursorUpdate = false;
+            g_pEventLoopManager->doLater([] {
+                if (Pointer::mgr())
+                    Pointer::mgr()->warpTo(Pointer::mgr()->position());
+            });
+        }
 
         if (!event.presented) {
             m_damage.damageEntire();
@@ -321,6 +340,12 @@ void CMonitor::onConnect(bool noRule) {
 
     m_enabled = true;
 
+    // During seamless greeter handover, hold the initial KMS modeset commit until Frame 1
+    // renders the handed-over wallpaper into the swapchain buffer so KMS never scans out
+    // an unrendered black buffer between greeter and desktop.
+    m_deferInitialCommit = IS_SEAMLESS_STARTUP && !noRule && monitorRule.m_mirrorOf.empty() && g_pHyprRenderer && g_pHyprRenderer->hasSeamlessWallpaper() && m_output &&
+        m_output->getBackend() && m_output->getBackend()->type() == Aquamarine::eBackendType::AQ_BACKEND_DRM;
+
     m_output->state->resetExplicitFences();
     m_output->state->setEnabled(true);
 
@@ -329,6 +354,9 @@ void CMonitor::onConnect(bool noRule) {
         auto cpy = monitorRule;
         applyMonitorRule(std::move(cpy));
     }
+
+    if (m_deferInitialCommit && (m_pixelSize.x < 1 || m_pixelSize.y < 1))
+        m_deferInitialCommit = false;
 
     if (!m_state.commit())
         LOG(Log::WARN, "state.commit() failed in CMonitor::onCommit");
@@ -397,6 +425,8 @@ void CMonitor::onDisconnect(bool destroy) {
     m_frameScheduler.reset();
     m_windowTransaction.reset();
     m_commitCoordinator->cancelPending();
+    m_deferInitialCommit         = false;
+    m_pendingInitialCursorUpdate = false;
     clearModeRetry();
 
     if (!m_enabled || g_pCompositor->m_isShuttingDown)
@@ -2648,6 +2678,14 @@ void CMonitorState::ensureBufferPresent() {
 }
 
 bool CMonitorState::commit() {
+    if (m_owner->m_deferInitialCommit) {
+        if (!updateSwapchain())
+            return false;
+
+        LOG(Log::DEBUG, "CMonitorState::commit: deferring initial commit for {} until first rendered frame", m_owner->m_name);
+        return true;
+    }
+
     if (m_owner->m_commitCoordinator->deferStateCommit())
         return true;
 
