@@ -14,6 +14,13 @@
 #include "event/EventBus.hpp"
 #include <dlfcn.h>
 #include <filesystem>
+#if defined(__linux__)
+#include <cxxabi.h>
+#include <elf.h>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#endif
 
 #if defined(__DragonFly__) || defined(__FreeBSD__) || defined(__NetBSD__)
 #include <sys/sysctl.h>
@@ -273,6 +280,77 @@ APICALL std::vector<SFunctionMatch> HyprlandAPI::findFunctionsByName(HANDLE hand
     const auto FPATH = std::filesystem::canonical("/usr/local/bin/Hyprland");
 #else
     const auto FPATH = std::filesystem::canonical("/proc/self/exe");
+#endif
+
+#if defined(__linux__)
+    // Read .dynsym directly on Linux so plugin hooks work without binutils/nm.
+    static const auto ELF_DYNSYMS = [&]() -> std::vector<std::string> {
+        std::vector<std::string> out;
+        std::ifstream            f(FPATH, std::ios::binary | std::ios::ate);
+        if (!f)
+            return out;
+        const auto fsize = f.tellg();
+        if (fsize < static_cast<std::streamoff>(sizeof(Elf64_Ehdr)))
+            return out;
+        std::vector<char> buf(static_cast<size_t>(fsize));
+        f.seekg(0);
+        if (!f.read(buf.data(), fsize))
+            return out;
+        Elf64_Ehdr ehdr{};
+        std::memcpy(&ehdr, buf.data(), sizeof(ehdr));
+        if (std::memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 || ehdr.e_ident[EI_CLASS] != ELFCLASS64)
+            return out;
+        if (ehdr.e_shoff == 0 || ehdr.e_shentsize < sizeof(Elf64_Shdr))
+            return out;
+        const size_t shTableEnd = static_cast<size_t>(ehdr.e_shoff) + static_cast<size_t>(ehdr.e_shnum) * ehdr.e_shentsize;
+        if (shTableEnd > buf.size())
+            return out;
+        auto readShdr = [&](size_t idx) -> Elf64_Shdr {
+            Elf64_Shdr s{};
+            std::memcpy(&s, buf.data() + ehdr.e_shoff + idx * ehdr.e_shentsize, sizeof(s));
+            return s;
+        };
+        for (size_t i = 0; i < ehdr.e_shnum; ++i) {
+            const auto sh = readShdr(i);
+            if (sh.sh_type != SHT_DYNSYM || sh.sh_entsize < sizeof(Elf64_Sym) || sh.sh_link >= ehdr.e_shnum)
+                continue;
+            const auto strSh = readShdr(sh.sh_link);
+            if (sh.sh_offset + sh.sh_size > buf.size() || strSh.sh_offset + strSh.sh_size > buf.size())
+                continue;
+            const char*  strtab = buf.data() + strSh.sh_offset;
+            const size_t strsz  = static_cast<size_t>(strSh.sh_size);
+            const size_t nsyms  = static_cast<size_t>(sh.sh_size / sh.sh_entsize);
+            out.reserve(nsyms);
+            for (size_t k = 0; k < nsyms; ++k) {
+                Elf64_Sym sym{};
+                std::memcpy(&sym, buf.data() + sh.sh_offset + k * sh.sh_entsize, sizeof(sym));
+                if (sym.st_name == 0 || sym.st_name >= strsz || sym.st_shndx == SHN_UNDEF)
+                    continue;
+                const char* s = strtab + sym.st_name;
+                if (strnlen(s, strsz - sym.st_name) < strsz - sym.st_name)
+                    out.emplace_back(s);
+            }
+            break;
+        }
+        return out;
+    }();
+
+    if (!ELF_DYNSYMS.empty()) {
+        std::vector<SFunctionMatch> matches;
+        for (const auto& sym : ELF_DYNSYMS) {
+            if (!sym.contains(name))
+                continue;
+            void* address = dlsym(nullptr, sym.c_str());
+            if (!address)
+                continue;
+            int         status = 0;
+            char*       dem    = abi::__cxa_demangle(sym.c_str(), nullptr, nullptr, &status);
+            std::string demStr = (status == 0 && dem) ? std::string{dem} : sym;
+            std::free(dem);
+            matches.push_back({address, sym, std::move(demStr)});
+        }
+        return matches;
+    }
 #endif
 
 #ifdef __clang__
