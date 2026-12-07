@@ -14,6 +14,7 @@ uniform float              roundingPower;
 uniform vec2               topLeft;
 uniform vec2               fullSize;
 #include "rounding.glsl"
+#include "downscaleAA.glsl"
 
 uniform int  discardOpaque;
 uniform int  discardAlpha;
@@ -24,23 +25,7 @@ uniform vec3 tint;
 
 layout(location = 0) out vec4 fragColor;
 void main() {
-    vec4 pixColor;
-    if (radius > 0.0) {
-        vec2 dx        = dFdx(v_texcoord);
-        vec2 dy        = dFdy(v_texcoord);
-        vec2 texSize   = vec2(textureSize(tex, 0));
-        vec2 footprint = (abs(dx) + abs(dy)) * texSize;
-        vec2 edgeDist  = min(gl_FragCoord.xy - topLeft, topLeft + fullSize - gl_FragCoord.xy);
-        if (max(footprint.x, footprint.y) > 1.25 && min(edgeDist.x, edgeDist.y) > 1.0) {
-            vec2 o1  = dx * 0.35 + dy * 0.12;
-            vec2 o2  = -dx * 0.12 + dy * 0.35;
-            pixColor = (texture(tex, v_texcoord + o1) + texture(tex, v_texcoord - o1) + texture(tex, v_texcoord + o2) + texture(tex, v_texcoord - o2)) * 0.25;
-        } else {
-            pixColor = texture(tex, v_texcoord);
-        }
-    } else {
-        pixColor = texture(tex, v_texcoord);
-    }
+    vec4 pixColor = radius > 0.0 ? sampleDownscaleAA(tex, v_texcoord, topLeft, fullSize) : texture(tex, v_texcoord);
 
     if (discardOpaque == 1 && pixColor[3] * alpha == 1.0)
         discard;
