@@ -24,7 +24,7 @@ COutputCommitCoordinator::~COutputCommitCoordinator() {
 }
 
 bool COutputCommitCoordinator::asyncEnabled() const {
-    static auto PASYNCCOMMIT = CConfigValue<Config::INTEGER>("render:async_commit");
+    static auto PASYNCCOMMIT = CConfigValue<Config::BOOL>("render:async_commit");
 
     return *PASYNCCOMMIT && m_monitor && m_monitor->m_output && (m_monitor->m_output->commitCapabilities() & Aquamarine::IOutput::AQ_OUTPUT_COMMIT_CAPABILITY_QUEUED);
 }
@@ -87,6 +87,10 @@ COutputCommitCoordinator::eSubmitResult COutputCommitCoordinator::submit(SFrame&
     const auto CAPS = m_monitor->m_output->commitCapabilities();
 
     LOG(Log::TRACE, "COutputCommitCoordinator: submit() with caps={}", m_monitor->m_name, sc<uint32_t>(CAPS));
+
+    // can't tear and modeset at the same time
+    if (frame.tearing && m_monitor->m_output->state->needsReconfig())
+        frame.tearing = false;
 
     if (!canSubmitAsync(frame))
         return submitSynchronously(std::move(frame));

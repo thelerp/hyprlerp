@@ -41,7 +41,16 @@ namespace Monitor {
     class CMonitorResources;
     class CMonitorFrameScheduler;
     class COutputCommitCoordinator;
+    class CMonitorWindowTransaction;
     class CMonitor;
+
+    enum eWorkspaceChangeProps : uint8_t {
+        WORKSPACE_CHANGE_UNKNOWN             = 0,
+        WORKSPACE_CHANGE_INTERNAL            = 1 << 0,
+        WORKSPACE_CHANGE_NO_MOUSE_MOVE       = 1 << 1,
+        WORKSPACE_CHANGE_NO_FOCUS            = 1 << 2,
+        WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE = 1 << 3,
+    };
 
     class CMonitorState {
       public:
@@ -138,6 +147,7 @@ namespace Monitor {
 
         UP<CMonitorFrameScheduler>     m_frameScheduler;
         UP<COutputCommitCoordinator>   m_commitCoordinator;
+        UP<CMonitorWindowTransaction>  m_windowTransaction;
 
         // mirroring
         PHLMONITORREF              m_mirrorOf;
@@ -191,6 +201,7 @@ namespace Monitor {
             CSignalT<>                disconnect;
             CSignalT<>                dpmsChanged;
             CSignalT<>                modeChanged;
+            CSignalT<>                imageDescriptionChanged;
             CSignalT<Time::steady_tp> presented;
         } m_events;
 
@@ -214,7 +225,7 @@ namespace Monitor {
             DS_BLOCK_FAILED    = (1 << 11),
             DS_BLOCK_CM        = (1 << 12),
 
-            DS_CHECKS_COUNT = 14,
+            DS_CHECKS_COUNT = 13,
         };
 
         // keep in sync with socket1 output
@@ -271,8 +282,8 @@ namespace Monitor {
         void         setMirror(const std::string&);
         bool         isMirror();
         float        getDefaultScale();
-        void         changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal = false, bool noMouseMove = false, bool noFocus = false);
-        void         setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, bool noFocus = false);
+        void         changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
+        void         setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
         PHLWORKSPACE getCurrentWorkspace();
         void         scheduleDone();
         uint32_t     isSolitaryBlocked(bool full = false);
@@ -361,6 +372,7 @@ namespace Monitor {
         PHLWINDOWREF                        m_autoHDRWindow;
         bool                                m_needsHDRupdate         = false;
         bool                                m_hdrMetadataFromSurface = false;
+        PHLWINDOWREF                        m_hdrMetadataWindow;
 
         std::optional<dev_t>                m_cachedAllocatorDRMDev;
         std::optional<dev_t>                m_cachedCompositorDRMDev;
@@ -396,6 +408,7 @@ namespace Monitor {
         void                scheduleModeRetry();
         void                clearModeRetry();
         void                updateVCGTRamps();
+        void                onImageDescriptionChanged();
         bool                trySetFormat(std::span<const uint32_t> formats);
 
         bool                m_doneScheduled  = false;

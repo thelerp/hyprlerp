@@ -63,6 +63,9 @@ void CWindow::beginSizeChangeTransition(SSizeChangeSnapshot capture) {
     if (GOAL_BOX.pos() == capture.oldBox.pos() && GOAL_BOX.size() == capture.oldBox.size())
         return;
 
+    if (m_pendingGeometry)
+        flushPendingGeometry();
+
     auto ghost = Desktop::CWindowFadeout::createForSizeChange(m_self.lock(), capture.snapshot, capture.oldBox);
     if (!ghost)
         return;

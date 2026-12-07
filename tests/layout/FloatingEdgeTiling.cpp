@@ -316,7 +316,7 @@ namespace {
             w->m_workspace   = m_workspace;
             w->m_monitor     = m_monitor;
             w->layoutTarget()->setFloating(floating);
-            w->layoutTarget()->setSpaceGhost(m_space);
+            w->layoutTarget()->m_space = m_space;
             m_space->m_targets.emplace_back(w->layoutTarget());
             if (floating)
                 m_algo->m_floatingTargets.emplace_back(w->layoutTarget());

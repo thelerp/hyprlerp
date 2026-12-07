@@ -2,6 +2,7 @@
 
 #include "../../desktop/DesktopTypes.hpp"
 #include "../../helpers/math/Math.hpp"
+#include "../../helpers/math/CornerRadii.hpp"
 #include "../Framebuffer.hpp"
 #include "../WindowRenderPresentation.hpp"
 
@@ -15,12 +16,12 @@
 namespace Render {
     class CRenderContext;
     struct SBlurShape {
-        CBox  box;
-        float radius        = 0.F;
-        float roundingPower = 2.F;
-        float alpha         = 1.F;
+        CBox               box;
+        Math::SCornerRadii radius;
+        float              roundingPower = 2.F;
+        float              alpha         = 1.F;
 
-        bool  operator==(const SBlurShape& o) const {
+        bool               operator==(const SBlurShape& o) const {
             return box == o.box && radius == o.radius && roundingPower == o.roundingPower && alpha == o.alpha;
         }
     };

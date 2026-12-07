@@ -9,6 +9,7 @@
 
 class CEventLoopTimer;
 struct SEventLoopDoLaterLock;
+class CMonitorWindowTransactionTest;
 
 namespace Layout {
     enum eRectCorner : uint8_t;
@@ -54,6 +55,7 @@ namespace Layout::Supplementary {
         void                               armResizeTimeout();
         void                               onResizeTimeout();
         void                               clearResizeGate();
+        friend class ::CMonitorWindowTransactionTest;
 
         WP<ITarget>                        m_target;
 

@@ -4,9 +4,17 @@
 
 #include "defines.h"
 
+#if USE_EXTERNAL
+#extension GL_OES_EGL_image_external_essl3 : require
+#endif
+
 precision         highp float;
 in vec2           v_texcoord;
+#if USE_EXTERNAL
+uniform samplerExternalOES tex;
+#else
 uniform sampler2D tex;
+#endif
 #if USE_BLUR
 uniform vec2      uvSize;
 uniform vec2      uvOffset;
@@ -35,13 +43,13 @@ uniform vec3 tint;
 #endif
 
 #if USE_ROUNDING
-uniform float radius;
+uniform vec4  radius;
 uniform float roundingPower;
 uniform vec2  topLeft;
 uniform vec2  fullSize;
 #include "rounding.glsl"
 #else
-const float radius        = 0.0;
+const vec4  radius        = vec4(0.0);
 const float roundingPower = 2.0;
 #endif
 
@@ -76,7 +84,11 @@ layout(location = 1) out vec4 mirrorColor;
 #include "downscaleAA.glsl"
 #include "liquidKey.glsl"
 
+#if USE_EXTERNAL
+vec4 sampleSurface(samplerExternalOES s, vec2 uv) {
+#else
 vec4 sampleSurface(sampler2D s, vec2 uv) {
+#endif
 #if USE_ROUNDING
     return sampleDownscaleAA(s, uv, topLeft, fullSize);
 #else
@@ -130,7 +142,7 @@ void main() {
 #endif
 #if USE_TONEMAP
                           ,
-                          maxLuminance, dstMaxLuminance, dstRefLuminance, srcRefLuminance, tonemapMode
+                          maxLuminance, dstMaxLuminance, dstRefLuminance, tonemapMode
 #endif
 #if USE_SDR_MOD
                           ,
@@ -245,8 +257,8 @@ void main() {
 #endif
     vec4  blurredMirrorColor = texture(blurredBG, blurUV);
 #if USE_BLUR_PROPORTIONAL
-    float t                  = 1.0 - pixColor.a;
-    float blurredMirrorAlpha = 1.0 - t * t * t;
+    float mirrorT            = 1.0 - mirrorColor.a;
+    float blurredMirrorAlpha = 1.0 - mirrorT * mirrorT * mirrorT;
 #else
     float blurredMirrorAlpha = 1.0;
 #endif
@@ -270,8 +282,8 @@ void main() {
         float mirrorBlurAlphaMask = (hasBlurShapes ? shapeCoverage : (liquidKey.a > 0.0 ? keyCoverage : 1.0)) * blurAlpha;
 #endif
 #if USE_BLUR_PROPORTIONAL
-        float t                  = 1.0 - pixColor.a;
-        float blurredMirrorAlpha = 1.0 - t * t * t;
+        float mirrorT            = 1.0 - mirrorColor.a;
+        float blurredMirrorAlpha = 1.0 - mirrorT * mirrorT * mirrorT;
 #else
         float blurredMirrorAlpha = 1.0;
 #endif

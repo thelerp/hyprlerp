@@ -240,9 +240,9 @@ namespace {
         }
 
         void setPlacementConfig(const std::string& mode, float widthCap, float heightCap) {
-            m_cfgMgr->m_configValues["general:floating_placement"]  = makeUnique<Config::Lua::CLuaConfigString>(mode);
-            m_cfgMgr->m_configValues["general:floating_width_cap"]  = makeUnique<Config::Lua::CLuaConfigFloat>(widthCap, 0.05F, 1.0F);
-            m_cfgMgr->m_configValues["general:floating_height_cap"] = makeUnique<Config::Lua::CLuaConfigFloat>(heightCap, 0.05F, 1.0F);
+            m_cfgMgr->m_configValues["general:floating_placement"]  = makeShared<Config::Lua::CLuaConfigString>(mode);
+            m_cfgMgr->m_configValues["general:floating_width_cap"]  = makeShared<Config::Lua::CLuaConfigFloat>(widthCap, 0.05F, 1.0F);
+            m_cfgMgr->m_configValues["general:floating_height_cap"] = makeShared<Config::Lua::CLuaConfigFloat>(heightCap, 0.05F, 1.0F);
             CConfigValueBase::flushCaches();
         }
 
@@ -257,7 +257,7 @@ namespace {
             w->m_state |= WINDOW_STATE_FIRST_MAP;
             w->m_metadata->initializeOnFirstMap(appId, appId);
             w->layoutTarget()->setFloating(true);
-            w->layoutTarget()->setSpaceGhost(m_space);
+            w->layoutTarget()->m_space = m_space;
             m_windows.emplace_back(w);
             if (outBackend)
                 *outBackend = raw;

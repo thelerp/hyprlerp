@@ -50,7 +50,7 @@ CSessionLockManager::CSessionLockManager() {
 }
 
 void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
-    static auto PALLOWRELOCK = CConfigValue<Config::INTEGER>("misc:allow_session_lock_restore");
+    static auto PALLOWRELOCK = CConfigValue<Config::BOOL>("misc:allow_session_lock_restore");
 
     if (m_sessionLock && m_sessionLock->lock && m_sessionLock->lock->good()) {
         LOG(Log::DEBUG, "Denying session lock, an active lock client already holds the lock");
@@ -63,6 +63,17 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
         pLock->sendDenied();
         return;
     }
+
+    if (m_sessionLock && !clientLocked()) {
+        // Not allowing to relock in case the old lock is still in a limbo
+        LOG(Log::DEBUG, "Denying session lock, the current one is still in a limbo");
+        pLock->sendDenied();
+        return;
+    }
+
+    // the superseded lock must not be able to unlock the session anymore
+    if (m_sessionLock && m_sessionLock->lock)
+        m_sessionLock->lock->sendDenied();
 
     LOG(Log::DEBUG, "Session got locked by {:x}", (uintptr_t)pLock.get());
 
@@ -119,7 +130,7 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
         // Previously we sent denied after this timeout, but that forcefully makes the client exit and the protocol doesn't require that anyways.
         std::chrono::seconds(5),
         [](auto, auto) {
-            if (!g_pSessionLockManager || g_pSessionLockManager->clientLocked() || g_pSessionLockManager->clientDenied())
+            if (!g_pSessionLockManager || g_pSessionLockManager->clientLocked())
                 return;
 
             if (!g_pSessionLockManager->m_sessionLock || !g_pSessionLockManager->m_sessionLock->lock)
@@ -164,7 +175,7 @@ WP<SSessionLockSurface> CSessionLockManager::getSessionLockSurfaceForMonitor(uin
 }
 
 void CSessionLockManager::onLockscreenRenderedOnMonitor(uint64_t id) {
-    if (!m_sessionLock || m_sessionLock->hasSentLocked || m_sessionLock->hasSentDenied)
+    if (!m_sessionLock || m_sessionLock->hasSentLocked)
         return;
 
     m_sessionLock->lockedMonitors.emplace(id);
@@ -217,10 +228,6 @@ void CSessionLockManager::removeSessionLockSurface(SSessionLockSurface* pSLS) {
 
 bool CSessionLockManager::clientLocked() {
     return m_sessionLock && m_sessionLock->hasSentLocked;
-}
-
-bool CSessionLockManager::clientDenied() {
-    return m_sessionLock && m_sessionLock->hasSentDenied;
 }
 
 void CSessionLockManager::clearSessionLock() {

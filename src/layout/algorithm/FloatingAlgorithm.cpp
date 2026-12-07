@@ -3,6 +3,8 @@
 #include "../space/Space.hpp"
 #include "../../managers/fullscreen/FullscreenController.hpp"
 #include "../../managers/fullscreen/handler/FullscreenHandler.hpp"
+#include <hyprutils/math/Box.hpp>
+#include <optional>
 
 using namespace Layout;
 
@@ -15,6 +17,10 @@ void IFloatingAlgorithm::recalculate(eRecalculateReason reason) {
         m_defaultFullscreenHandler->syncTargetSizeAndPosition();
         return;
     }
+}
+
+void IFloatingAlgorithm::updateTarget(SP<ITarget> target) {
+    ;
 }
 
 void IFloatingAlgorithm::recenter(SP<ITarget> t) {
@@ -55,5 +61,9 @@ std::optional<CBox> IFloatingAlgorithm::dragPreview() const {
 }
 
 std::optional<SDragPreviewState> IFloatingAlgorithm::dragPreviewState() const {
+    return std::nullopt;
+}
+
+std::optional<CBox> IFloatingAlgorithm::getFloatingRestoreBox(SP<ITarget> target) const {
     return std::nullopt;
 }

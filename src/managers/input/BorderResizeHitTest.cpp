@@ -10,24 +10,21 @@
 #include <cmath>
 
 namespace {
-    bool isInCurvedCornerOfBox(const CBox& box, int rounding, float roundingPower, int borderSize, const Vector2D& pos) {
-        if (borderSize >= rounding || rounding <= 0)
-            return false;
+    bool isInCurvedCornerOfBox(const CBox& box, const Math::SCornerRadii& rounding, float roundingPower, int borderSize, const Vector2D& pos) {
+        auto inCorner = [&](float r, double cx, double cy) {
+            if (borderSize >= r || r <= 0.F)
+                return false;
+            return std::pow(std::abs(cx - pos.x), roundingPower) + std::pow(std::abs(cy - pos.y), roundingPower) > std::pow(sc<double>(r), sc<double>(roundingPower));
+        };
 
-        const double x0   = box.x + rounding;
-        const double y0   = box.y + rounding;
-        const double x1   = box.x + box.width - rounding;
-        const double y1   = box.y + box.height - rounding;
-        const double rPow = std::pow(sc<double>(rounding), sc<double>(roundingPower));
-
-        if (pos.x < x0 && pos.y < y0)
-            return std::pow(x0 - pos.x, roundingPower) + std::pow(y0 - pos.y, roundingPower) > rPow;
-        if (pos.x > x1 && pos.y < y0)
-            return std::pow(pos.x - x1, roundingPower) + std::pow(y0 - pos.y, roundingPower) > rPow;
-        if (pos.x < x0 && pos.y > y1)
-            return std::pow(x0 - pos.x, roundingPower) + std::pow(pos.y - y1, roundingPower) > rPow;
-        if (pos.x > x1 && pos.y > y1)
-            return std::pow(pos.x - x1, roundingPower) + std::pow(pos.y - y1, roundingPower) > rPow;
+        if (rounding.topLeft > 0.F && pos.x < box.x + rounding.topLeft && pos.y < box.y + rounding.topLeft)
+            return inCorner(rounding.topLeft, box.x + rounding.topLeft, box.y + rounding.topLeft);
+        if (rounding.topRight > 0.F && pos.x > box.x + box.width - rounding.topRight && pos.y < box.y + rounding.topRight)
+            return inCorner(rounding.topRight, box.x + box.width - rounding.topRight, box.y + rounding.topRight);
+        if (rounding.bottomLeft > 0.F && pos.x < box.x + rounding.bottomLeft && pos.y > box.y + box.height - rounding.bottomLeft)
+            return inCorner(rounding.bottomLeft, box.x + rounding.bottomLeft, box.y + box.height - rounding.bottomLeft);
+        if (rounding.bottomRight > 0.F && pos.x > box.x + box.width - rounding.bottomRight && pos.y > box.y + box.height - rounding.bottomRight)
+            return inCorner(rounding.bottomRight, box.x + box.width - rounding.bottomRight, box.y + box.height - rounding.bottomRight);
 
         return false;
     }
@@ -57,10 +54,10 @@ namespace Input::BorderResize {
             return BORDERICON_NONE;
 
         static auto PEXTENDBORDERGRAB = CConfigValue<Config::INTEGER>("general:extend_border_grab_area");
-        const int   BORDERSIZE        = w->presentation().borderSize();
-        const int   ROUNDING          = w->presentation().rounding();
-        const float ROUNDINGPOWER     = w->presentation().roundingPower();
-        const auto  CORNER            = ROUNDING + BORDERSIZE + 10;
+        const int                BORDERSIZE    = w->presentation().borderSize();
+        const Math::SCornerRadii ROUNDING      = w->presentation().rounding();
+        const float              ROUNDINGPOWER = w->presentation().roundingPower();
+        const double             CORNER        = ROUNDING.max() + BORDERSIZE + 10;
         const CBox  box               = windowBorderFrameBox(w);
         const CBox  boxFullGrabInput  = {box.x - *PEXTENDBORDERGRAB - BORDERSIZE, box.y - *PEXTENDBORDERGRAB - BORDERSIZE, box.width + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE),
                                          box.height + 2 * (*PEXTENDBORDERGRAB + BORDERSIZE)};

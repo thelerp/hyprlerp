@@ -203,9 +203,9 @@ namespace {
             m_window = Desktop::View::CWindow::create(makeUnique<Desktop::View::CWaylandBackend>(m_xdgSurface));
             Desktop::windowState()->removeSafe(m_window);
 
-            *CConfigValue<Config::INTEGER>("animations:enabled").ptr() = 1;
+            *CConfigValue<Config::BOOL>("animations:enabled").ptr() = true;
             Config::animationTree()->setConfigForNode("windowsMove", true, 10.F, "default");
-            *CConfigValue<Hyprlang::INT>("render:expand_undersized_textures").ptr() = 1;
+            *CConfigValue<Config::BOOL>("render:expand_undersized_textures").ptr() = true;
         }
 
         void TearDown() override {

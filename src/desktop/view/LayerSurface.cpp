@@ -176,7 +176,8 @@ void CLayerSurface::onDestroy() {
 
 // Monitor only recognises a window as FS if it is FSMODE_FULLSCREEN so that's guaranteed here
 bool CLayerSurface::isHiddenByFullscreen(const PHLMONITOR& monitor) const {
-    return m_layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP && !(m_flags & LAYER_FLAG_ABOVE_FULLSCREEN) && Fullscreen::controller()->hasFullscreen(monitor, true);
+    return monitor && m_layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP && !(m_flags & LAYER_FLAG_ABOVE_FULLSCREEN) &&
+        Fullscreen::controller()->getPresentedFullscreenModes(monitor->getCurrentWorkspace()).internal == Fullscreen::FSMODE_FULLSCREEN;
 }
 
 void CLayerSurface::onMap() {
@@ -197,7 +198,7 @@ void CLayerSurface::onMap() {
     if (!PMONITOR)
         return;
 
-    static auto PALLOWNEWTOPOVERFULLSCREEN = CConfigValue<Config::INTEGER>("layers:allow_new_top_layers_over_existing_fullscreen");
+    static auto PALLOWNEWTOPOVERFULLSCREEN = CConfigValue<Config::BOOL>("layers:allow_new_top_layers_over_existing_fullscreen");
 
     // if PALLOWNEWTOPOVERFULLSCREEN = true: guard against making top layer elements, like bars, visible ontop of fullscreen
     // Monitor only recognises a window as FS if it is FSMODE_FULLSCREEN so that's guaranteed here
@@ -465,7 +466,7 @@ void CLayerSurface::onCommit() {
 
             m_layer = NEW_LAYER;
 
-            static auto PALLOWNEWTOPOVERFULLSCREEN = CConfigValue<Config::INTEGER>("layers:allow_new_top_layers_over_existing_fullscreen");
+            static auto PALLOWNEWTOPOVERFULLSCREEN = CConfigValue<Config::BOOL>("layers:allow_new_top_layers_over_existing_fullscreen");
 
             // if PALLOWNEWTOPOVERFULLSCREEN = true: guard against making top layer elements, like bars, visible ontop of fullscreen
             // Monitor only recognises a window as FS if it is FSMODE_FULLSCREEN so that's guaranteed here
@@ -631,7 +632,7 @@ std::optional<uint8_t> CLayerSurface::alphaGenericToKey(eAlphaModifiableProp p) 
 }
 
 bool CLayerSurface::shouldBlur() const {
-    static auto PBLUR = CConfigValue<Config::INTEGER>("decoration:blur:enabled");
+    static auto PBLUR = CConfigValue<Config::BOOL>("decoration:blur:enabled");
     if (!*PBLUR)
         return false;
 

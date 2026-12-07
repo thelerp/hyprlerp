@@ -89,6 +89,8 @@ CPointerManager::CPointerManager() {
         onMonitorLayoutChange();
 
         monitor->m_events.modeChanged.listenStatic([this] { g_pEventLoopManager->doLater([this]() { onMonitorLayoutChange(); }); });
+        // the hw cursor buffer is encoded for the old description
+        monitor->m_events.imageDescriptionChanged.listenStatic([this] { g_pEventLoopManager->doLater([this]() { updateCursorBackend(); }); });
         monitor->m_events.disconnect.listenStatic([this] { g_pEventLoopManager->doLater([this]() { onMonitorLayoutChange(); }); });
         monitor->m_events.destroy.listenStatic([this] {
             if (g_pCompositor && !g_pCompositor->m_isShuttingDown)
@@ -556,6 +558,12 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
 
     const bool  shouldUseCpuBuffer = *PCPUBUFFER == 1 || (*PCPUBUFFER != 0 && g_pHyprRenderer->isNvidia());
 
+    // CPU buffers aren't color managed, and sRGB values are blinding on a PQ output
+    if (shouldUseCpuBuffer && state->monitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ) {
+        LOG(Log::TRACE, "CPU cursor buffers can't be used in HDR, falling back to sw");
+        return nullptr;
+    }
+
     if (maxSize == Vector2D{} || cursorSize.x <= 0 || cursorSize.y <= 0) {
         LOG(Log::TRACE, "hardware cursor has zero max size {}, current {}", maxSize, cursorSize);
         return nullptr;
@@ -734,6 +742,11 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
     finishing = true;
     g_pHyprRenderer->endRender();
 
+    // a nested backend hands the buffer to its host right away, which samples it only once.
+    // without submitting, the host finds no fence to wait on and is left with the previous image.
+    if (state->monitor->m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_WAYLAND)
+        g_pHyprRenderer->submitImplicitSync();
+
     return buf;
 }
 
@@ -776,7 +789,7 @@ void CPointerManager::renderSoftwareCursorsFor(Render::CRenderContext& ctx, PHLM
     data.tex = texture;
     data.box = box.round();
 
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
+    Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 
     // to erase the leftover in updateCursorBackend()
     if (!screencopy) {
@@ -1076,7 +1089,7 @@ static void wakeDpmsOnPointer(bool enabled = true) {
     if (!enabled)
         return;
 
-    static auto PMOUSEDPMS = CConfigValue<Config::INTEGER>("misc:mouse_move_enables_dpms");
+    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
     PROTO::idle->onActivity();
     if (*PMOUSEDPMS) // NOLINTNEXTLINE
         Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);

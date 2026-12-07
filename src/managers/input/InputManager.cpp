@@ -131,7 +131,7 @@ CInputManager::~CInputManager() {
 }
 
 void CInputManager::onMouseMoved(IPointer::SMotionEvent e) {
-    static auto PNOACCEL = CConfigValue<Config::INTEGER>("input:force_no_accel");
+    static auto PNOACCEL = CConfigValue<Config::BOOL>("input:force_no_accel");
 
     Vector2D    delta   = e.delta;
     Vector2D    unaccel = e.unaccel;
@@ -274,12 +274,12 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 
     static auto PFOLLOWMOUSE          = CConfigValue<Config::INTEGER>("input:follow_mouse");
     static auto PFOLLOWMOUSETHRESHOLD = CConfigValue<Config::FLOAT>("input:follow_mouse_threshold");
-    static auto PMOUSEREFOCUS         = CConfigValue<Config::INTEGER>("input:mouse_refocus");
-    static auto PFOLLOWONDND          = CConfigValue<Config::INTEGER>("misc:always_follow_on_dnd");
+    static auto PMOUSEREFOCUS         = CConfigValue<Config::BOOL>("input:mouse_refocus");
+    static auto PFOLLOWONDND          = CConfigValue<Config::BOOL>("misc:always_follow_on_dnd");
     static auto PFLOATBEHAVIOR        = CConfigValue<Config::INTEGER>("input:float_switch_override_focus");
-    static auto PMOUSEFOCUSMON        = CConfigValue<Config::INTEGER>("misc:mouse_move_focuses_monitor");
-    static auto PRESIZEONBORDER       = CConfigValue<Config::INTEGER>("general:resize_on_border");
-    static auto PRESIZECURSORICON     = CConfigValue<Config::INTEGER>("general:hover_icon_on_border");
+    static auto PMOUSEFOCUSMON        = CConfigValue<Config::BOOL>("misc:mouse_move_focuses_monitor");
+    static auto PRESIZEONBORDER       = CConfigValue<Config::BOOL>("general:resize_on_border");
+    static auto PRESIZECURSORICON     = CConfigValue<Config::BOOL>("general:hover_icon_on_border");
 
     const auto  FOLLOWMOUSE = *PFOLLOWONDND && PROTO::data->dndActive() ? 1 : *PFOLLOWMOUSE;
 
@@ -296,6 +296,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     SP<CWLSurfaceResource> foundSurface;
     Vector2D               surfaceCoords;
     Vector2D               surfacePos = Vector2D(-1337, -1337);
+    std::optional<CBox>    heldSurfaceBox;
     PHLWINDOW              pFoundWindow;
     PHLLS                  pFoundLayerSurface;
     const auto             FOCUS_REASON = refocus ? Desktop::FOCUS_REASON_CLICK : Desktop::FOCUS_REASON_FFM;
@@ -424,6 +425,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
                     const auto PWINDOW = Desktop::View::CWindow::fromView(HLSurface->view());
                     const auto LS      = Desktop::View::CLayerSurface::fromView(HLSurface->view());
                     surfacePos         = PWINDOW ? PWINDOW->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_CURRENT) : BOX->pos();
+                    heldSurfaceBox     = BOX;
 
                     if (PWINDOW && PWINDOW->acceptsInput())
                         pFoundWindow = PWINDOW;
@@ -641,8 +643,14 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 
     Vector2D surfaceLocal = surfacePos == Vector2D(-1337, -1337) ? surfaceCoords : mouseCoords - surfacePos;
 
-    if (pFoundWindow && pFoundWindow->backend().isX11()) // for x11 force scale zero
-        surfaceLocal = pFoundWindow->backend().surfaceLocalToBuffer(surfaceLocal);
+    if (pFoundWindow && pFoundWindow->backend().isX11()) {
+        // a held button keeps the focus on this surface while the cursor may already be on another monitor (e.g. dragging),
+        // and X11 lays monitors out differently, so map the cursor where it really is instead of extrapolating from the surface
+        if (heldSurfaceBox && !heldSurfaceBox->containsPoint(mouseCoords))
+            surfaceLocal = pFoundWindow->backend().globalToBuffer(mouseCoords, surfacePos);
+        else // for x11 force scale zero
+            surfaceLocal = pFoundWindow->backend().surfaceLocalToBuffer(surfaceLocal);
+    }
 
     if (pointerOnly) {
         g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
@@ -919,11 +927,11 @@ void CInputManager::setClickMode(eClickBehaviorMode mode) {
 void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<IPointer> mouse) {
 
     // notify the keybind manager
-    static auto PPASSMOUSE         = CConfigValue<Config::INTEGER>("binds:pass_mouse_when_bound");
+    static auto PPASSMOUSE         = CConfigValue<Config::BOOL>("binds:pass_mouse_when_bound");
     const auto  PASS               = Keybinds::mgr()->onMouseEvent(e, mouse);
     static auto PFOLLOWMOUSE       = CConfigValue<Config::INTEGER>("input:follow_mouse");
     static auto PSWALLOWFOCUSCLICK = CConfigValue<Config::BOOL>("input:swallow_focus_click");
-    static auto PRESIZEONBORDER    = CConfigValue<Config::INTEGER>("general:resize_on_border");
+    static auto PRESIZEONBORDER    = CConfigValue<Config::BOOL>("general:resize_on_border");
 
     if (!PASS && !*PPASSMOUSE)
         return;
@@ -1043,7 +1051,7 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
     if (e.source == WL_POINTER_AXIS_SOURCE_WHEEL && e.deltaDiscrete == 0 && e.delta != 0)
         e.deltaDiscrete = std::round(e.delta * 8.0);
 
-    const bool ISTOUCHPADSCROLL = *PTOUCHPADSCROLLFACTOR <= 0.f || e.source == WL_POINTER_AXIS_SOURCE_FINGER;
+    const bool ISTOUCHPADSCROLL = e.source == WL_POINTER_AXIS_SOURCE_FINGER;
     auto       factor           = ISTOUCHPADSCROLL ? *PTOUCHPADSCROLLFACTOR : *PINPUTSCROLLFACTOR;
 
     if (pointer && pointer->m_scrollFactor.has_value())
@@ -1062,11 +1070,13 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
         return;
     }
 
-    PROTO::inputCapture->axis(e.axis, e.delta);
-    if (e.source == 0)
-        PROTO::inputCapture->axisValue120(e.axis, e.delta);
-    else if (e.delta == 0)
-        PROTO::inputCapture->axisStop(e.axis);
+    if (e.source == WL_POINTER_AXIS_SOURCE_WHEEL)
+        PROTO::inputCapture->axisValue120(e.axis, e.deltaDiscrete);
+    else {
+        PROTO::inputCapture->axis(e.axis, e.delta);
+        if (e.delta == 0)
+            PROTO::inputCapture->axisStop(e.axis);
+    }
     PROTO::inputCapture->frame();
 
     Hotkeys::mgr()->onAxis();
@@ -1120,7 +1130,7 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
     double discrete = (e.deltaDiscrete != 0) ? (factor * e.deltaDiscrete / std::abs(e.deltaDiscrete)) : 0;
     double delta    = e.delta * factor;
 
-    if (e.source == 0) {
+    if (e.source == 0 && factor != 0) {
         // if an application supports v120, it should ignore discrete anyways
         if ((*PEMULATEDISCRETE >= 1 && std::abs(e.deltaDiscrete) != 120) || *PEMULATEDISCRETE >= 2) {
 
@@ -1231,7 +1241,7 @@ static bool isDpmsPassthroughKeysym(xkb_keysym_t sym) {
 }
 
 void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
-    static auto PDPMS = CConfigValue<Config::INTEGER>("misc:key_press_enables_dpms");
+    static auto PDPMS = CConfigValue<Config::BOOL>("misc:key_press_enables_dpms");
 
     m_hids.emplace_back(keeb);
 
@@ -1352,6 +1362,7 @@ void CInputManager::applyConfigToKeyboard(SP<IKeyboard> pKeyboard) {
     const auto ENABLED    = HASCONFIG && Config::mgr()->deviceConfigExplicitlySet(devname, "enabled") ? Config::mgr()->getDeviceInt(devname, "enabled") : true;
     const auto ALLOWBINDS = HASCONFIG && Config::mgr()->deviceConfigExplicitlySet(devname, "keybinds") ? Config::mgr()->getDeviceInt(devname, "keybinds") : true;
 
+    pKeyboard->m_deviceTags.clear();
     for (const auto& tagString : CVarList2(Config::mgr()->getDeviceString(devname, "tags"))) {
         pKeyboard->m_deviceTags.emplace(std::string_view(tagString));
     }
@@ -1474,6 +1485,7 @@ void CInputManager::setPointerConfigs() {
         const auto HASCONFIG = Config::mgr()->deviceConfigExists(devname);
         bool       deviceEnabled = true;
 
+        m->m_deviceTags.clear();
         if (HASCONFIG) {
             deviceEnabled = Config::mgr()->deviceConfigExplicitlySet(devname, "enabled") ? Config::mgr()->getDeviceInt(devname, "enabled") : true;
             if (deviceEnabled && !m->m_connected) {
@@ -1905,7 +1917,7 @@ void CInputManager::onKeyboardKey(const IKeyboard::SKeyEvent& event, SP<IKeyboar
 }
 
 void CInputManager::onKeyboardMod(SP<IKeyboard> pKeyboard) {
-    static auto PSENDMOD = CConfigValue<Hyprlang::INT>("input-capture:capture_modifiers");
+    static auto PSENDMOD = CConfigValue<Config::INTEGER>("input-capture:capture_modifiers");
     if (!pKeyboard->m_enabled)
         return;
 
@@ -2369,7 +2381,7 @@ void CInputManager::setCursorIconOnBorder(PHLWINDOW w) {
 }
 
 void CInputManager::recheckMouseWarpOnMouseInput() {
-    static auto PWARPFORNONMOUSE = CConfigValue<Config::INTEGER>("cursor:warp_back_after_non_mouse_input");
+    static auto PWARPFORNONMOUSE = CConfigValue<Config::BOOL>("cursor:warp_back_after_non_mouse_input");
 
     if (!m_lastInputMouse && *PWARPFORNONMOUSE)
         Pointer::mgr()->warpTo(m_lastMousePos);

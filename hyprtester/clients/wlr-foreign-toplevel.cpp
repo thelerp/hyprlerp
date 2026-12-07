@@ -143,12 +143,12 @@ static bool mapDock(SState& state) {
 
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 7) {
-        std::println(stderr, "usage: wlr-foreign-toplevel APP_ID minimize|restore | APP_ID minimize-to X Y W H");
+        std::println(stderr, "usage: wlr-foreign-toplevel APP_ID minimize|restore|maximize|unmaximize | APP_ID minimize-to X Y W H");
         return 1;
     }
 
     const std::string_view ACTION = argv[2];
-    if (ACTION != "minimize" && ACTION != "restore" && !(ACTION == "minimize-to" && argc == 7)) {
+    if (ACTION != "minimize" && ACTION != "restore" && ACTION != "maximize" && ACTION != "unmaximize" && !(ACTION == "minimize-to" && argc == 7)) {
         std::println(stderr, "unknown action: {}", ACTION);
         return 1;
     }
@@ -185,8 +185,12 @@ int main(int argc, char** argv) {
 
     if (ACTION == "minimize" || ACTION == "minimize-to")
         state.target->sendSetMinimized();
-    else
+    else if (ACTION == "restore")
         state.target->sendUnsetMinimized();
+    else if (ACTION == "maximize")
+        state.target->sendSetMaximized();
+    else
+        state.target->sendUnsetMaximized();
 
     bool ROUNDTRIP_OK = wl_display_roundtrip(state.display) >= 0;
 
@@ -200,7 +204,7 @@ int main(int argc, char** argv) {
     disconnect(state);
 
     if (!ROUNDTRIP_OK) {
-        std::println(stderr, "failed to synchronize minimize request");
+        std::println(stderr, "failed to synchronize {} request", ACTION);
         return 1;
     }
 

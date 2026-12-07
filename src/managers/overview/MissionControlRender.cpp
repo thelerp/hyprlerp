@@ -364,18 +364,18 @@ SP<Render::ITexture> CMissionControl::findWallpaperTexture(const PHLMONITOR& mon
 
 void CMissionControl::renderCardHighlight(Render::CRenderContext& ctx, const PHLWINDOW& w, const SWindowCard& card, const CBox& borderPx, float cardScale, float monScale,
                                           double p) {
-    const int    borderSize       = 2;
-    const double roundingBase     = static_cast<double>(w->presentation().rounding()) * static_cast<double>(cardScale);
-    const float  roundingPower    = w->presentation().roundingPower();
-    const double correctionOffset = borderSize * (M_SQRT2 - 1.0) * std::max(2.0 - static_cast<double>(roundingPower), 0.0);
-    const double outerRound       = roundingBase > 0.0 ? ((roundingBase + borderSize) - correctionOffset) * monScale : 0.0;
+    const int   borderSize       = 2;
+    const auto  roundingBase     = w->presentation().rounding() * cardScale;
+    const float roundingPower    = w->presentation().roundingPower();
+    const float correctionOffset = static_cast<float>(borderSize * (M_SQRT2 - 1.0) * std::max(2.0 - static_cast<double>(roundingPower), 0.0));
+    const auto  outerRound       = roundingBase.expanded(borderSize - correctionOffset) * monScale;
 
     CBorderPassElement::SBorderData border;
     border.box           = borderPx;
     border.grad1         = Config::CGradientValueData(ACCENT_HOVER.modifyA(0.92 * p));
     border.a             = static_cast<float>(p);
-    border.round         = static_cast<int>(std::lround(roundingBase * monScale));
-    border.outerRound    = static_cast<int>(std::lround(outerRound));
+    border.round         = roundingBase * monScale;
+    border.outerRound    = outerRound;
     border.roundingPower = roundingPower;
     border.borderSize    = borderSize;
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CBorderPassElement>(border));

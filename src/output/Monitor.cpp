@@ -55,6 +55,7 @@
 #include "../helpers/Drm.hpp"
 #include "MonitorFrameScheduler.hpp"
 #include "OutputCommitCoordinator.hpp"
+#include "MonitorWindowTransaction.hpp"
 #include <aquamarine/output/Output.hpp>
 #include "debug/log/Logger.hpp"
 #include "notification/NotificationOverlay.hpp"
@@ -262,6 +263,7 @@ void CMonitor::onConnect(bool noRule) {
 
     m_frameScheduler         = makeUnique<CMonitorFrameScheduler>(m_self.lock());
     m_frameScheduler->m_self = WP<CMonitorFrameScheduler>(m_frameScheduler);
+    m_windowTransaction      = makeUnique<CMonitorWindowTransaction>(m_self.lock());
 
     m_tearingState.canTear = m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM;
 
@@ -344,8 +346,7 @@ void CMonitor::onConnect(bool noRule) {
     if (!isMirror())
         State::Workspace::monitorConnected(m_self.lock());
 
-    m_forceFullFrames = 3; // force 3 full frames to make sure there is no blinking due to double-buffering.
-    //
+    m_forceFullFrames = std::max(m_forceFullFrames, 3); // force at least 3 full frames to make sure there is no blinking due to double-buffering.
 
     if (!m_activeMonitorRule.m_mirrorOf.empty())
         setMirror(m_activeMonitorRule.m_mirrorOf);
@@ -394,6 +395,7 @@ void CMonitor::onDisconnect(bool destroy) {
     }};
 
     m_frameScheduler.reset();
+    m_windowTransaction.reset();
     m_commitCoordinator->cancelPending();
     clearModeRetry();
 
@@ -526,6 +528,7 @@ void CMonitor::applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdr
     switch (cmType) {
         case NCMType::CM_SRGB:
             m_imageDescription = CImageDescription::from({.transferFunction = chosenSdrEotf,
+                                                          .primariesNameSet = true,
                                                           .primariesNamed   = NColorManagement::CM_PRIMARIES_SRGB,
                                                           .primaries        = NColorManagement::getPrimaries(NColorManagement::CM_PRIMARIES_SRGB)});
             break; // assumes SImageDescription defaults to sRGB
@@ -584,13 +587,17 @@ void CMonitor::applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdr
         default: UNREACHABLE();
     }
 
-    if (oldImageDescription != m_imageDescription) {
-        if (PROTO::colorManagement)
-            PROTO::colorManagement->onMonitorImageDescriptionChanged(m_self);
-        m_blurFBDirty = true;
-        // the output's colour transform changed, so everything already composited is stale
-        g_pHyprRenderer->damageMonitor(m_self.lock());
-    }
+    if (oldImageDescription != m_imageDescription)
+        onImageDescriptionChanged();
+}
+
+void CMonitor::onImageDescriptionChanged() {
+    if (PROTO::colorManagement)
+        PROTO::colorManagement->onMonitorImageDescriptionChanged(m_self);
+    m_blurFBDirty = true;
+    // the output's colour transform changed, so everything already composited is stale
+    g_pHyprRenderer->damageMonitor(m_self.lock());
+    m_events.imageDescriptionChanged.emit();
 }
 
 bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
@@ -637,8 +644,14 @@ bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
                 ErrorOverlay::overlay()->queueError(std::format("failed to apply icc {} to {}: {}", m_activeMonitorRule.m_iccFile, m_name, image.error()));
                 m_imageDescription = CImageDescription::from(SImageDescription{});
             }
+
+            // an ICC overrides the preset
+            m_cmType = NCMType::CM_SRGB;
+            onImageDescriptionChanged();
         }
     }
+
+    updateVCGTRamps();
 
     Vector2D xfmd     = m_transform % 2 == 1 ? Vector2D{m_pixelSize.y, m_pixelSize.x} : m_pixelSize;
     m_size            = (xfmd / m_scale).round();
@@ -657,12 +670,14 @@ bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
 
     setMirror(m_activeMonitorRule.m_mirrorOf);
 
+    m_events.modeChanged.emit();
+
     return true;
 }
 
 bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
-    static auto PDISABLESCALECHECKS = CConfigValue<Config::INTEGER>("debug:disable_scale_checks");
+    static auto PDISABLESCALECHECKS = CConfigValue<Config::BOOL>("debug:disable_scale_checks");
 
     LOG(Log::DEBUG, "Applying monitor rule for {}", m_name);
 
@@ -983,7 +998,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
             } else {
                 if (!autoScale) {
                     LOG(Log::ERR, "Invalid scale passed to monitor, {} found suggestion {}", m_scale, searchScale);
-                    static auto PDISABLENOTIFICATION = CConfigValue<Config::INTEGER>("misc:disable_scale_notification");
+                    static auto PDISABLENOTIFICATION = CConfigValue<Config::BOOL>("misc:disable_scale_notification");
                     if (!*PDISABLENOTIFICATION) {
                         Notification::overlay()->addNotification(
                             I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_MONITOR_AUTO_SCALE,
@@ -1018,8 +1033,6 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
         m_background.reset();
         m_splash.reset();
     }
-
-    updateVCGTRamps();
 
     LOG(Log::DEBUG, "Monitor {} data dump: res {:X}@{:.2f}Hz, scale {:.2f}, transform {}, pos {:X}, 10b {}", m_name, m_pixelSize, m_refreshRate, m_scale, sc<int>(m_transform),
         m_position, sc<int>(m_enabled10bit));
@@ -1308,7 +1321,7 @@ float CMonitor::getDefaultScale() {
 }
 
 static bool shouldWraparound(const Workspace::WorkspaceIDContainer id1, const Workspace::WorkspaceIDContainer id2) {
-    static auto PWORKSPACEWRAPAROUND = CConfigValue<Config::INTEGER>("animations:workspace_wraparound");
+    static auto PWORKSPACEWRAPAROUND = CConfigValue<Config::BOOL>("animations:workspace_wraparound");
 
     if (!*PWORKSPACEWRAPAROUND)
         return false;
@@ -1327,14 +1340,14 @@ static bool shouldWraparound(const Workspace::WorkspaceIDContainer id1, const Wo
     return std::min(id1, id2) == lowestID && std::max(id1, id2) == highestID;
 }
 
-void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal, bool noMouseMove, bool noFocus) {
+void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag) {
     if (!pWorkspace)
         return;
 
     if (pWorkspace->type() == Workspace::eWorkspaceType::SPECIAL) {
         if (m_activeSpecialWorkspace != pWorkspace) {
             LOG(Log::DEBUG, "changeworkspace on special, togglespecialworkspace to {}", pWorkspace->addressableName());
-            setSpecialWorkspace(pWorkspace, noFocus);
+            setSpecialWorkspace(pWorkspace, flag);
         }
         return;
     }
@@ -1344,7 +1357,7 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal, bo
 
     auto constraintGuard = g_pInputManager->pointerConstraints().suspend();
 
-    if (!internal) {
+    if (!(flag & WORKSPACE_CHANGE_INTERNAL)) {
         g_pInputManager->m_emptyFocusCursorSet = false;
         g_pInputManager->releaseAllMouseButtons();
     }
@@ -1359,7 +1372,7 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal, bo
 
     pWorkspace->setVisible(true);
 
-    if (!internal) {
+    if (!(flag & WORKSPACE_CHANGE_INTERNAL)) {
         const auto NEW_ID     = pWorkspace->numberedID();
         const auto OLD_ID     = POLDWORKSPACE ? POLDWORKSPACE->numberedID() : std::nullopt;
         const auto ANIMTOLEFT = NEW_ID && OLD_ID && (shouldWraparound(*NEW_ID, *OLD_ID) ^ (*NEW_ID > *OLD_ID));
@@ -1374,7 +1387,7 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal, bo
                 w->layoutTarget()->assignToSpace(pWorkspace->space());
         }
 
-        if (!noFocus && !Desktop::focusState()->monitor()->m_activeSpecialWorkspace &&
+        if (!(flag & WORKSPACE_CHANGE_NO_FOCUS) && !Desktop::focusState()->monitor()->m_activeSpecialWorkspace &&
             !(Desktop::focusState()->window() && (Desktop::focusState()->window()->m_state & WINDOW_STATE_PINNED) && Desktop::focusState()->window()->m_monitor == m_self)) {
             static auto PFOLLOWMOUSE = CConfigValue<Config::INTEGER>("input:follow_mouse");
 
@@ -1389,15 +1402,18 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal, bo
                     pWindow = pWorkspace->getFocusCandidate();
             }
 
-            Desktop::focusState()->fullWindowFocus(pWindow, Desktop::FOCUS_REASON_WORKSPACE_CHANGE);
+            Desktop::focusState()->fullWindowFocus(pWindow,
+                                                   (flag & WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE) ?
+                                                       static_cast<Desktop::eFocusReason>(Desktop::FOCUS_REASON_WORKSPACE_CHANGE | Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD) :
+                                                       Desktop::FOCUS_REASON_WORKSPACE_CHANGE);
         }
 
-        if (!noMouseMove)
+        if (!(flag & WORKSPACE_CHANGE_NO_MOUSE_MOVE))
             g_pInputManager->simulateMouseMovement();
 
         g_layoutManager->recalculateMonitor(m_self.lock(), Layout::CLayoutManager::RECALCULATE_MONITOR_REASON_WORKSPACE_CHANGE);
 
-        if (!noFocus) {
+        if (!(flag & WORKSPACE_CHANGE_NO_FOCUS)) {
             IPC::Socket2::sock()->postEvent({"workspace", pWorkspace->addressableName()});
             IPC::Socket2::sock()->postEvent({"workspacev2", std::format("{},{}", pWorkspace->addressableName(), pWorkspace->displayName())});
             Event::bus()->m_events.workspace.active.emit(pWorkspace);
@@ -1429,8 +1445,8 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, bool internal, bo
 
 void CMonitor::setSpecialWorkspaceVisualState(bool active) {
     static auto PDIMSPECIAL  = CConfigValue<Config::FLOAT>("decoration:dim_special");
-    static auto PBLURSPECIAL = CConfigValue<Config::INTEGER>("decoration:blur:special");
-    static auto PBLUR        = CConfigValue<Config::INTEGER>("decoration:blur:enabled");
+    static auto PBLURSPECIAL = CConfigValue<Config::BOOL>("decoration:blur:special");
+    static auto PBLUR        = CConfigValue<Config::BOOL>("decoration:blur:enabled");
 
     const auto  ANIM = active ? "specialWorkspaceIn" : "specialWorkspaceOut";
 
@@ -1442,7 +1458,7 @@ void CMonitor::setSpecialWorkspaceVisualState(bool active) {
     *m_specialBlur = active && *PBLURSPECIAL && *PBLUR ? 1.F : 0.F;
 }
 
-void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, bool noFocus) {
+void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag) {
     if (m_activeSpecialWorkspace == pWorkspace)
         return;
 
@@ -1475,10 +1491,14 @@ void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, bool noFocus)
 
         g_layoutManager->recalculateMonitor(m_self.lock(), Layout::CLayoutManager::RECALCULATE_MONITOR_REASON_TOGGLE_SPECIAL_WORKSPACE);
 
-        if (!(noFocus && Desktop::focusState()->monitor() != m_self) &&
+        if (!((flag & WORKSPACE_CHANGE_NO_FOCUS) && Desktop::focusState()->monitor() != m_self) &&
             !(Desktop::focusState()->window() && (Desktop::focusState()->window()->m_state & WINDOW_STATE_PINNED) && Desktop::focusState()->window()->m_monitor == m_self)) {
             if (const auto PLAST = m_activeWorkspace->getLastFocusedWindow(); PLAST)
-                Desktop::focusState()->fullWindowFocus(PLAST, Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE);
+                Desktop::focusState()->fullWindowFocus(
+                    PLAST,
+                    (flag & WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE) ?
+                        static_cast<Desktop::eFocusReason>(Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE | Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD) :
+                        Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE);
             else
                 g_pInputManager->refocus();
         }
@@ -1509,7 +1529,7 @@ void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, bool noFocus)
         PMONITOR->m_activeSpecialWorkspace.reset();
         g_layoutManager->recalculateMonitor(PMONITOR, Layout::CLayoutManager::RECALCULATE_MONITOR_REASON_TOGGLE_SPECIAL_WORKSPACE);
         g_pHyprRenderer->damageMonitor(PMONITOR);
-        if (noFocus &&
+        if ((flag & WORKSPACE_CHANGE_NO_FOCUS) &&
             (Desktop::focusState()->monitor() == PMONITOR &&
              !(Desktop::focusState()->window() && (Desktop::focusState()->window()->m_state & WINDOW_STATE_PINNED) && Desktop::focusState()->window()->m_monitor == PMONITOR))) {
             // leave focus behind
@@ -1583,12 +1603,16 @@ void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, bool noFocus)
 
     g_layoutManager->recalculateMonitor(m_self.lock(), Layout::CLayoutManager::RECALCULATE_MONITOR_REASON_TOGGLE_SPECIAL_WORKSPACE);
 
-    if (!noFocus ||
+    if (!(flag & WORKSPACE_CHANGE_NO_FOCUS) ||
         (Desktop::focusState()->monitor() == m_self &&
          !(Desktop::focusState()->window() && (Desktop::focusState()->window()->m_state & WINDOW_STATE_PINNED) && Desktop::focusState()->window()->m_monitor == m_self))) {
         // focus the workspace we just moved
         if (const auto PLAST = pWorkspace->getLastFocusedWindow(); PLAST)
-            Desktop::focusState()->fullWindowFocus(PLAST, Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE);
+            Desktop::focusState()->fullWindowFocus(
+                PLAST,
+                (flag & WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE) ?
+                    static_cast<Desktop::eFocusReason>(Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE | Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD) :
+                    Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE);
         else
             g_pInputManager->refocus();
     }
@@ -1694,7 +1718,13 @@ void CMonitor::setCTM(const Mat3x3& ctm_) {
 }
 
 uint32_t CMonitor::isSolitaryBlocked(bool full) {
-    uint32_t   reasons = 0;
+    uint32_t reasons = 0;
+
+    if (m_windowTransaction && m_windowTransaction->hasPendingPresentation()) {
+        reasons |= SC_TRANSFORM;
+        if (!full)
+            return reasons;
+    }
 
     const auto PWORKSPACE = m_activeWorkspace;
     if (!PWORKSPACE) {
@@ -1831,7 +1861,7 @@ void CMonitor::recheckSolitary() {
 uint8_t CMonitor::isTearingBlocked(bool full) {
     uint8_t     reasons = 0;
 
-    static auto PTEARINGENABLED = CConfigValue<Config::INTEGER>("general:allow_tearing");
+    static auto PTEARINGENABLED = CConfigValue<Config::BOOL>("general:allow_tearing");
 
     if (!m_tearingState.nextRenderTorn) {
         reasons |= TC_NOT_TORN;
@@ -1903,6 +1933,12 @@ uint16_t CMonitor::isDSBlocked(bool full) {
     static auto PDIRECTSCANOUT = CConfigValue<Config::INTEGER>("render:direct_scanout");
     static auto PNONSHADER     = CConfigValue<Config::INTEGER>("render:non_shader_cm");
     const auto  PWORKSPACE     = m_activeWorkspace;
+
+    if (m_windowTransaction && m_windowTransaction->hasPendingPresentation()) {
+        reasons |= DS_BLOCK_TRANSFORM;
+        if (!full)
+            return reasons;
+    }
 
     // Fast reject for the hot render path; full=true callers still collect
     // the remaining blockers for hyprctl/debug output below.
@@ -1982,24 +2018,26 @@ uint16_t CMonitor::isDSBlocked(bool full) {
             return reasons;
     }
 
-    const bool surfaceIsHDR   = PSURFACE->m_colorManagement.valid() && PSURFACE->m_colorManagement->isHDR();
-    const bool surfaceIsScRGB = surfaceIsHDR && PSURFACE->m_colorManagement->isWindowsScRGB();
+    const auto& CM           = PSURFACE->m_colorManagement;
+    const bool  surfaceIsHDR = CM.valid() && CM->isHDR();
 
-    if (surfaceIsScRGB)
-        reasons |= DS_BLOCK_CM; // block scRGB
+    if (CM.valid() && !CM->isScanoutable())
+        reasons |= DS_BLOCK_CM; // block content the display can't decode
     else if (surfaceIsHDR != inHDR())
         reasons |= DS_BLOCK_CM; // block content that doesn't match the monitor's mode
     else if (*PNONSHADER != CM_NS_IGNORE) {
         if (!surfaceIsHDR && needsCM() && !canNoShaderCM(true))
             reasons |= DS_BLOCK_CM; // block SDR that needs CM while non-shader CM isn't available
+        else if (surfaceIsHDR && CM->imageDescription().getPrimaries() != NColorPrimaries::BT2020)
+            reasons |= DS_BLOCK_CM; // block HDR with primaries other than the signalled ones
     }
 
     return reasons;
 }
 
 bool CMonitor::attemptDirectScanout() {
-    static const auto PSAME     = CConfigValue<Config::INTEGER>("debug:ds_handle_same_buffer");
-    static const auto PSAMEFIFO = CConfigValue<Config::INTEGER>("debug:ds_handle_same_buffer_fifo");
+    static const auto PSAME     = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer");
+    static const auto PSAMEFIFO = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer_fifo");
 
     const auto        blockedReason = isDSBlocked();
     if (blockedReason)
@@ -2124,6 +2162,9 @@ bool CMonitor::attemptDirectScanout() {
 
     scanoutCommitted = true;
 
+    if (m_tearingState.activelyTearing)
+        m_tearingState.busy = true;
+
     m_scanoutNeedsCursorUpdate = false;
 
     if (!PBUFFER->lockedByBackend || PBUFFER->m_hlEvents.backendRelease)
@@ -2202,7 +2243,7 @@ bool CMonitor::isMultiGPU() {
 
 bool CMonitor::shouldUseSoftwareCursors() {
     static auto PNOHW      = CConfigValue<Config::INTEGER>("cursor:no_hardware_cursors");
-    static auto PINVISIBLE = CConfigValue<Config::INTEGER>("cursor:invisible");
+    static auto PINVISIBLE = CConfigValue<Config::BOOL>("cursor:invisible");
 
     if (m_tearingState.activelyTearing)
         return true;
@@ -2352,7 +2393,8 @@ float CMonitor::maxCLL() {
 }
 
 bool CMonitor::wantsWideColor() {
-    return supportsWideColor() && (wantsHDR() || m_imageDescription->value().primariesNamed == CM_PRIMARIES_BT2020);
+    const auto& DESC = m_imageDescription->value();
+    return supportsWideColor() && (wantsHDR() || (DESC.primariesNameSet && DESC.primariesNamed == CM_PRIMARIES_BT2020));
 }
 
 bool CMonitor::wantsHDR() {
@@ -2366,12 +2408,12 @@ bool CMonitor::inHDR() {
 std::optional<NColorManagement::PImageDescription> CMonitor::getFSImageDescription() {
 
     const auto FS_WINDOW = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
+    const auto ROOT_SURF = FS_WINDOW ? FS_WINDOW->wlSurface()->resource() : nullptr;
 
-    if (!FS_WINDOW)
+    if (!ROOT_SURF)
         return {};
 
-    const auto ROOT_SURF = FS_WINDOW->wlSurface()->resource();
-    const auto SURF      = ROOT_SURF->findWithCM();
+    const auto SURF = ROOT_SURF->findWithCM();
     return SURF ? NColorManagement::CImageDescription::from(SURF->m_colorManagement->imageDescription()) : getDefaultImageDescription();
 }
 
@@ -2430,7 +2472,7 @@ NColorManagement::PImageDescription CMonitor::getHDRImageDescription(NCMType::eC
 }
 
 uint32_t CMonitor::getPreferredReadFormat() {
-    static const auto PFORCE8BIT = CConfigValue<Config::INTEGER>("misc:screencopy_force_8b");
+    static const auto PFORCE8BIT = CConfigValue<Config::BOOL>("misc:screencopy_force_8b");
 
     auto              monFmt = m_output->state->state().drmFormat;
 
@@ -2448,7 +2490,7 @@ bool CMonitor::needsCM() {
 }
 
 static bool isCompatibleTF(eTransferFunction sourceTF, eTransferFunction targetTF) {
-    static auto PNONSHADER = CConfigValue<Hyprlang::INT>("render:non_shader_cm");
+    static auto PNONSHADER = CConfigValue<Config::INTEGER>("render:non_shader_cm");
     const auto  sdrEOTF    = NTransferFunction::fromConfig();
     return sourceTF == targetTF                                                                                                         // same
         || (sdrEOTF == NTransferFunction::TF_FORCED_GAMMA22 && sourceTF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB                  // forced source gamma22 to output gamma22
@@ -2666,9 +2708,9 @@ bool CMonitor::needsACopyFB() {
 }
 
 bool CMonitor::needsUnmodifiedCopy() {
-    static const auto PKEEP = CConfigValue<Hyprlang::INT>("render:keep_unmodified_copy");
-    if (*PKEEP == 1)
-        return true;
+    static const auto PKEEP = CConfigValue<Config::INTEGER>("render:keep_unmodified_copy");
+    if (*PKEEP != 2)
+        return *PKEEP == 1;
 
     const bool HAS_MODS = m_sdrMinLuminance != SDR_MIN_LUMINANCE || m_sdrMaxLuminance != SDR_MAX_LUMINANCE || (m_sdrBrightness > 0 && m_sdrBrightness != 1.0) ||
         (m_sdrSaturation > 0 && m_sdrSaturation != 1.0);
@@ -2677,14 +2719,11 @@ bool CMonitor::needsUnmodifiedCopy() {
         return false;
 
     // TODO handle some FP16 cases
-    if (m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_ST2084_PQ && m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_HLG)
-        return false;
-
-    return *PKEEP == 2 ? true : needsACopyFB();
+    return m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ || m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_HLG;
 }
 
 bool CMonitor::useFP16() {
-    static const auto PFP16 = CConfigValue<Hyprlang::INT>("render:use_fp16");
+    static const auto PFP16 = CConfigValue<Config::INTEGER>("render:use_fp16");
 
     auto              isSRGB = [this] {
         if (m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_SRGB && m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_GAMMA22)
@@ -2701,7 +2740,7 @@ bool CMonitor::useFP16() {
 }
 
 PImageDescription CMonitor::workBufferImageDescription() {
-    static const auto PFP16TF = CConfigValue<Hyprlang::INT>("render:fp16_sdr_tf");
+    static const auto PFP16TF = CConfigValue<Config::INTEGER>("render:fp16_sdr_tf");
 
     if (!useFP16() && !m_imageDescription->value().icc.present)
         return m_imageDescription;

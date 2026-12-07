@@ -13,6 +13,9 @@ namespace Desktop {
         void                          cancel();
         void                          damageFadeoutBox();
 
+        void                          startAnimation();
+        void                          discard();
+
         virtual PHLMONITORREF         monitor() const override;
         virtual eFadeoutPlane         plane() const override;
         virtual int                   zIndex() const override;
@@ -31,10 +34,13 @@ namespace Desktop {
         Vector2D                  m_sourcePos;
         Vector2D                  m_sourceSize;
         PHLANIMVAR<float>         m_alpha;
+        std::optional<CBox>       m_animationGoal;
+        bool                      m_noAnim         = false;
+        bool                      m_noGeometryAnim = false;
 
-        bool                      m_blur          = false;
-        bool                      m_blurXray      = false;
-        int                       m_rounding      = 0;
+        bool                      m_blur     = false;
+        bool                      m_blurXray = false;
+        Math::SCornerRadii        m_rounding;
         float                     m_roundingPower = 2.F;
 
         static SP<CWindowFadeout> createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot,

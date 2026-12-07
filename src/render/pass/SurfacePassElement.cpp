@@ -8,10 +8,12 @@
 #include "../../managers/input/InputManager.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../Renderer.hpp"
+#include "../SurfaceGeometry.hpp"
 
 #include <hyprutils/math/Box.hpp>
 #include <hyprutils/math/Vector2D.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
+#include <cmath>
 using namespace Hyprutils::Utils;
 
 static bool isInteractiveResize(const PHLWINDOW& window) {
@@ -61,6 +63,7 @@ CBox CSurfacePassElement::getTexBox() {
     const auto   STRETCH_CROP                = activeStretchCrop(m_data);
 
     CBox         windowBox;
+    auto         localPos = m_data.localPos;
     if (m_data.surface && m_data.mainSurface) {
         windowBox = {sc<int>(outputX) + m_data.pos.x + m_data.localPos.x, sc<int>(outputY) + m_data.pos.y + m_data.localPos.y, m_data.w, m_data.h};
 
@@ -95,29 +98,27 @@ CBox CSurfacePassElement::getTexBox() {
         if (STRETCH_CROP.has_value()) {
             const Vector2D K             = {m_data.w / STRETCH_CROP->w, m_data.h / STRETCH_CROP->h};
             const Vector2D SCALED_ORIGIN = stretchedSubsurfaceOrigin(m_data, *STRETCH_CROP);
+            localPos                     = SCALED_ORIGIN;
             windowBox = {sc<int>(outputX) + m_data.pos.x + SCALED_ORIGIN.x, sc<int>(outputY) + m_data.pos.y + SCALED_ORIGIN.y, std::max(sc<double>(SURFSIZE.x) * K.x, 2.0),
                          std::max(sc<double>(SURFSIZE.y) * K.y, 2.0)};
         } else {
             windowBox = {sc<int>(outputX) + m_data.pos.x + m_data.localPos.x, sc<int>(outputY) + m_data.pos.y + m_data.localPos.y, std::max(sc<float>(SURFSIZE.x), 2.F),
                          std::max(sc<float>(SURFSIZE.y), 2.F)};
-            if (m_data.pWindow && m_data.pWindow->sizeAnimation() && m_data.pWindow->sizeAnimation()->isBeingAnimated() && m_data.surface && !m_data.mainSurface &&
-                m_data.squishOversized /* subsurface */) {
-                // adjust subsurfaces to the window
-                const auto REPORTED = m_data.pWindow->backend().reportedSize();
-                if (REPORTED.x != 0 && REPORTED.y != 0) {
-                    const auto REALSIZE = m_data.pWindow->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-                    windowBox.width     = (windowBox.width / REPORTED.x) * REALSIZE.x;
-                    windowBox.height    = (windowBox.height / REPORTED.y) * REALSIZE.y;
-                }
+            if (m_data.pWindow && m_data.squishOversized && !m_data.popup) {
+                const auto SCALE = Render::windowSubsurfaceScale(m_data.pWindow);
+                localPos         = m_data.localPos * SCALE;
+                windowBox.translate(localPos - m_data.localPos);
+                windowBox.w *= SCALE.x;
+                windowBox.h *= SCALE.y;
             }
         }
     }
 
     if (m_data.squishOversized) {
-        if (m_data.localPos.x + windowBox.width > m_data.w)
-            windowBox.width = m_data.w - m_data.localPos.x;
-        if (m_data.localPos.y + windowBox.height > m_data.h)
-            windowBox.height = m_data.h - m_data.localPos.y;
+        if (localPos.x + windowBox.width > m_data.w)
+            windowBox.width = m_data.w - localPos.x;
+        if (localPos.y + windowBox.height > m_data.h)
+            windowBox.height = m_data.h - localPos.y;
     }
 
     m_cachedTexBox = windowBox;
@@ -255,25 +256,60 @@ CRegion CSurfacePassElement::opaqueRegion(Render::CRenderContext& ctx) {
     if (ALPHA < 1.F)
         return {};
 
-    const float  SCALE         = m_data.pMonitor && m_data.pMonitor->m_scale > 0.F ? m_data.pMonitor->m_scale : 1.F;
-    const double LOGICAL_ROUND = (!m_data.dontRound && m_data.rounding > 0) ? std::ceil(m_data.rounding / SCALE) : 0.0;
-    const auto   TEX_BOX       = getTexBox();
+    const auto opaqueBox = [this](CBox box) -> CBox {
+        box.expand(-std::max(0.F, m_data.rounding.max()));
+
+        // Only claim fully covered logical pixels, after all fractional transforms.
+        const double left = std::ceil(box.x), top = std::ceil(box.y);
+        const double right = std::floor(box.x + box.w), bottom = std::floor(box.y + box.h);
+        if (right > left && bottom > top)
+            return {left, top, right - left, bottom - top};
+        return {};
+    };
+
+    const auto projectOpaqueRects = [&](const CBox& srcBox) -> CRegion {
+        if (srcBox.w <= 0 || srcBox.h <= 0)
+            return {};
+
+        const auto texBox = getTexBox();
+        const auto scale  = texBox.size() / srcBox.size();
+        auto       rects  = m_data.surface->m_current.opaque.getRects();
+        size_t     count  = 0;
+        for (const auto& rect : rects) {
+            auto box = CBox(rect.x1, rect.y1, rect.x2 - rect.x1, rect.y2 - rect.y1).intersection(srcBox);
+            if (box.empty())
+                continue;
+
+            box = opaqueBox(box.translate(-srcBox.pos()).scale(scale).translate(texBox.pos()));
+            if (box.empty())
+                continue;
+
+            rects[count++] = {
+                .x1 = sc<int32_t>(box.x),
+                .y1 = sc<int32_t>(box.y),
+                .x2 = sc<int32_t>(box.x + box.w),
+                .y2 = sc<int32_t>(box.y + box.h),
+            };
+        }
+
+        if (count == 0)
+            return {};
+
+        pixman_region32_t opaque = {};
+        const bool        valid  = pixman_region32_init_rects(&opaque, rects.data(), sc<int>(count));
+        CScopeGuard       cleanup{[&opaque] { pixman_region32_fini(&opaque); }};
+        return valid ? CRegion{&opaque} : CRegion{};
+    };
 
     if (m_data.surface && m_data.mainSurface && m_data.pWindow) {
-        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->width > 0 && CROP->height > 0) {
-            CRegion opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(*CROP).translate(-CROP->pos());
-            opaqueSurf.scale(TEX_BOX.size() / CROP->size());
-            return opaqueSurf.translate(TEX_BOX.pos()).expand(-LOGICAL_ROUND);
-        }
+        if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP.has_value() && CROP->w > 0 && CROP->h > 0)
+            return projectOpaqueRects(*CROP);
     }
 
-    if (m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
-        CRegion opaqueSurf = m_data.surface->m_current.opaque.copy().intersect(CBox{{}, m_data.surface->m_current.size});
-        opaqueSurf.scale(TEX_BOX.size() / m_data.surface->m_current.size);
-        return opaqueSurf.translate(TEX_BOX.pos()).expand(-LOGICAL_ROUND);
-    }
+    if (m_data.surface && m_data.surface->m_current.size == Vector2D{m_data.w, m_data.h})
+        return projectOpaqueRects(CBox{{}, {m_data.w, m_data.h}});
 
-    return m_data.texture && m_data.texture->m_opaque ? CRegion{TEX_BOX}.expand(-LOGICAL_ROUND) : CRegion{};
+    return m_data.texture && m_data.texture->m_opaque ? CRegion{opaqueBox(*boundingBox(ctx))} : CRegion{};
 }
 
 CRegion CSurfacePassElement::visibleRegion(Render::CRenderContext& ctx, bool& cancel) {
@@ -313,13 +349,7 @@ CRegion CSurfacePassElement::visibleRegion(Render::CRenderContext& ctx, bool& ca
     texBox.round();
 
     visibleRegion.scale((Vector2D(1, 1) / (uvBR - uvTL)) * (texBox.size() / bufferSize));
-
-    Vector2D surfaceOrigin = m_data.localPos;
-    if (!m_data.mainSurface) {
-        if (const auto STRETCH_CROP = activeStretchCrop(m_data); STRETCH_CROP.has_value())
-            surfaceOrigin = stretchedSubsurfaceOrigin(m_data, *STRETCH_CROP);
-    }
-    visibleRegion.translate((m_data.pos + surfaceOrigin - m_data.pMonitor->m_position) * m_data.pMonitor->m_scale);
+    visibleRegion.translate(texBox.pos());
 
     return visibleRegion;
 }

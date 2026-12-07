@@ -12,7 +12,7 @@
 
 namespace {
     std::map<std::string, std::string> defines(bool cm, bool blur = false, bool blurAlphaMask = false, bool blurMatte = false, bool discard = true, bool mirror = false,
-                                               bool blurMask = false, bool liquidFinish = false) {
+                                               bool blurMask = false, bool liquidFinish = false, bool external = false) {
         return {
             {"USE_RGBA", "1"},
             {"USE_DISCARD", discard ? "1" : "0"},
@@ -29,6 +29,7 @@ namespace {
             {"USE_MOTION_BLUR", "0"},
             {"USE_BLUR_ALPHA_MASK", blurAlphaMask ? "1" : "0"},
             {"USE_BLUR_PROPORTIONAL", "0"},
+            {"USE_EXTERNAL", external ? "1" : "0"},
             {"USE_BLUR_MASK", blurMask ? "1" : "0"},
             {"USE_LIQUID_FINISH", liquidFinish ? "1" : "0"},
             {"SOURCE_TF", "9"},
@@ -104,6 +105,15 @@ TEST(LiquidGlass, ShadersCompileWithAndWithoutColorManagement) {
                 const auto            source = loader.process(name, defines(CM, true, true, false, DISCARD, MIRROR, false, true));
                 parseFragment(source, std::format("{} CM={} BLUR=1 LIQUID_FINISH=1 DISCARD={} MIRROR={}", name, CM ? 1 : 0, DISCARD ? 1 : 0, MIRROR ? 1 : 0));
             }
+        }
+    }
+
+    for (const bool CM : {false, true}) {
+        for (const bool EXTERNAL : {false, true}) {
+            Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
+            const auto            name   = std::string{Render::FRAG_SHADERS[Render::SH_FRAG_SURFACE]};
+            const auto            source = loader.process(name, defines(CM, false, false, false, true, false, false, false, EXTERNAL));
+            parseFragment(source, std::format("{} CM={} EXTERNAL={}", name, CM ? 1 : 0, EXTERNAL ? 1 : 0));
         }
     }
 

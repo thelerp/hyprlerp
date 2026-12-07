@@ -8,6 +8,7 @@
 
 #include "../../../../Compositor.hpp"
 #include "../../../../animation/AnimationManager.hpp"
+#include "../../../../config/ConfigManager.hpp"
 #include "../../../../config/ConfigValue.hpp"
 #include "../../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
@@ -29,21 +30,25 @@ using namespace Layout::Floating;
 using namespace Layout::Floating::Detail;
 
 CDefaultFloatingAlgorithm::CDefaultFloatingAlgorithm() {
-    m_windowCloseListener = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) { recordTargetSize(window); });
+    if (Event::bus()) {
+        m_windowCloseListener = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) { recordTargetSize(window); });
 
-    m_exitListener = Event::bus()->m_events.exit.listen([this] {
-        flushSpaceTargets();
-        flushRememberedSizes();
-    });
+        m_exitListener = Event::bus()->m_events.exit.listen([this] {
+            flushSpaceTargets();
+            flushRememberedSizes();
+        });
+    }
 
-    Animation::mgr()->createAnimation(Vector2D{}, m_previewPos, Config::animationTree()->getAnimationPropertyConfig("windowsMove"), AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(Vector2D{}, m_previewSize, Config::animationTree()->getAnimationPropertyConfig("windowsMove"), AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(0.F, m_previewAlpha, Config::animationTree()->getAnimationPropertyConfig("fadeIn"), AVARDAMAGE_NONE);
+    if (Animation::mgr() && Config::animationTree()) {
+        Animation::mgr()->createAnimation(Vector2D{}, m_previewPos, Config::animationTree()->getAnimationPropertyConfig("windowsMove"), AVARDAMAGE_NONE);
+        Animation::mgr()->createAnimation(Vector2D{}, m_previewSize, Config::animationTree()->getAnimationPropertyConfig("windowsMove"), AVARDAMAGE_NONE);
+        Animation::mgr()->createAnimation(0.F, m_previewAlpha, Config::animationTree()->getAnimationPropertyConfig("fadeIn"), AVARDAMAGE_NONE);
 
-    const auto DAMAGE_CB = [this](auto) { damagePreview(); };
-    m_previewPos->setUpdateCallback(DAMAGE_CB);
-    m_previewSize->setUpdateCallback(DAMAGE_CB);
-    m_previewAlpha->setUpdateCallback(DAMAGE_CB);
+        const auto DAMAGE_CB = [this](auto) { damagePreview(); };
+        m_previewPos->setUpdateCallback(DAMAGE_CB);
+        m_previewSize->setUpdateCallback(DAMAGE_CB);
+        m_previewAlpha->setUpdateCallback(DAMAGE_CB);
+    }
 }
 
 CDefaultFloatingAlgorithm::~CDefaultFloatingAlgorithm() {
@@ -215,6 +220,7 @@ void CDefaultFloatingAlgorithm::newTarget(SP<ITarget> target) {
             PWINDOW->acknowledgeClientGeometry(PWINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL));
     }
 
+    // Ensure that the target is in the datas map in case setting geometry didn't trigger an update
     updateTarget(target);
 }
 
@@ -232,6 +238,7 @@ void CDefaultFloatingAlgorithm::movedTarget(SP<ITarget> target, std::optional<Ve
         const auto THIS_BOX = m_parent->space()->workspace()->m_monitor->logicalBox();
 
         if (!THIS_BOX.intersection(BOX).empty()) {
+            // Update the m_datas cache without repositioning
             updateTarget(target);
             return;
         }
@@ -278,6 +285,7 @@ void CDefaultFloatingAlgorithm::movedTarget(SP<ITarget> target, std::optional<Ve
 
     setPositionGlobal(target, wantPos);
 
+    // Update the m_datas cache even if the geometry didn't change
     updateTarget(target);
 }
 
@@ -327,32 +335,33 @@ void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> tar
     pos.w += Δ.x;
     pos.h += Δ.y;
     pos.translate(-Δ / 2.F);
+    if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
+        IT->second.savedLocalBox.reset();
+        IT->second.fullSize.reset();
+    }
     setPositionGlobal(target, pos);
 
     if (g_layoutManager->dragController()->target() == target)
         target->warpPositionSize();
-
-    updateTarget(target);
 }
 
 void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> target) {
     auto pos = target->position();
     pos.translate(Δ);
+    if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
+        IT->second.savedLocalBox.reset();
+        IT->second.fullSize.reset();
+    }
     setPositionGlobal(target, pos);
 
     if (g_layoutManager->dragController()->target() == target)
         target->warpPositionSize();
-
-    updateTarget(target);
 }
 
 void CDefaultFloatingAlgorithm::swapTargets(SP<ITarget> a, SP<ITarget> b) {
     auto posABackup = a->position();
-    setPositionGlobal(a, b->position());
-    setPositionGlobal(b, posABackup);
-
-    updateTarget(a);
-    updateTarget(b);
+    setPositionGlobal(a, b->position(), TARGET_UPDATE_NO_UPDATE_RESTORE_CACHE);
+    setPositionGlobal(b, posABackup, TARGET_UPDATE_NO_UPDATE_RESTORE_CACHE);
 }
 
 void CDefaultFloatingAlgorithm::moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent) {
@@ -369,9 +378,11 @@ void CDefaultFloatingAlgorithm::moveTargetInDirection(SP<ITarget> t, Math::eDire
         default: LOG(Log::ERR, "Invalid direction in CDefaultFloatingAlgorithm::moveTargetInDirection"); break;
     }
 
+    if (const auto IT = m_datas.find(t); IT != m_datas.end()) {
+        IT->second.savedLocalBox.reset();
+        IT->second.fullSize.reset();
+    }
     setPositionGlobal(t, pos);
-
-    updateTarget(t);
     postWindowGeom(t);
 }
 
@@ -451,7 +462,7 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
         b.round();
 
         if (b != POS)
-            setPositionGlobal(TARGET, b);
+            setPositionGlobal(TARGET, b, TARGET_UPDATE_NO_UPDATE_RESTORE_CACHE);
 
         if (DATA != m_datas.end()) {
             const CBox DESIRED_ROUNDED = DESIRED.copy().round();
@@ -471,20 +482,22 @@ void CDefaultFloatingAlgorithm::pruneExpiredTargets() {
 
 void CDefaultFloatingAlgorithm::setTargetGeom(const CBox& geom, SP<ITarget> target) {
     const CBox PREV = target ? target->position() : CBox{};
+    if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
+        IT->second.savedLocalBox.reset();
+        IT->second.fullSize.reset();
+    }
     setPositionGlobal(target, geom);
-
-    updateTarget(target);
 
     if (target && target->position() != PREV && !g_layoutManager->dragController()->target())
         postWindowGeom(target);
 }
 
 void CDefaultFloatingAlgorithm::updateTarget(SP<ITarget> t) {
-    m_datas[t] = {.lastBox = t->position()};
+    m_datas[t].lastBox = t->position();
 }
 
-CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box) {
-    CBox       b = box.copy();
+CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box, uint8_t flags) {
+    CBox b = box.copy();
 
     const auto MIN_HINT = t->minSize();
     const auto MAX_HINT = t->maxSize();
@@ -496,7 +509,7 @@ CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box
             b = CBox{b.middle() - SIZE / 2.0, SIZE};
     }
 
-    if (!t->window() || !(t->window()->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
+    if (State::monitorState() && (!t->window() || !(t->window()->m_state & Desktop::View::WINDOW_STATE_PINNED))) {
         const auto   RESERVED = reservedExtents(t);
         const CBox   OUTER_B  = b.copy().addExtents(RESERVED);
         const double KX       = std::min(KEEP_ON_SCREEN_X, OUTER_B.w);
@@ -517,10 +530,16 @@ CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box
         }
     }
 
-    CBox        adjustedBox;
+    CBox       adjustedBox;
 
-    static auto PFORCEONSCREEN = CConfigValue<Config::INTEGER>("misc:float_force_onscreen");
-    switch (g_layoutManager->dragController()->target() == t ? 0 : *PFORCEONSCREEN) {
+    const bool DRAGGING       = g_layoutManager && g_layoutManager->dragController() && g_layoutManager->dragController()->target() == t;
+    int        forceOnScreen  = 0;
+    if (!DRAGGING && Config::mgr()) {
+        static auto PFORCEONSCREEN = CConfigValue<Config::INTEGER>("misc:float_force_onscreen");
+        forceOnScreen              = *PFORCEONSCREEN;
+    }
+
+    switch (forceOnScreen) {
         // No no limits, we'll reach for the sky
         default:
         case 0: adjustedBox = b.copy(); break;
@@ -532,6 +551,12 @@ CBox CDefaultFloatingAlgorithm::setPositionGlobal(SP<ITarget> t, const CBox& box
         case 2: adjustedBox = fitBoxInWorkArea(b, t, true); break;
     }
 
-    t->setPositionGlobal(adjustedBox);
+    t->setPositionGlobal(adjustedBox, flags);
     return adjustedBox;
+}
+
+std::optional<CBox> CDefaultFloatingAlgorithm::getFloatingRestoreBox(SP<ITarget> target) const {
+    if (!m_datas.contains(target))
+        return std::nullopt;
+    return m_datas.at(target).lastBox;
 }

@@ -192,7 +192,7 @@ int Render::GL::uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape>
         extents[i * 4 + 1] = sc<float>(sh.box.y);
         extents[i * 4 + 2] = sc<float>(sh.box.width);
         extents[i * 4 + 3] = sc<float>(sh.box.height);
-        params[i * 2 + 0]  = std::max(sh.radius, 0.F);
+        params[i * 2 + 0]  = std::max(sh.radius.max(), 0.F);
         params[i * 2 + 1]  = std::clamp(sh.alpha, 0.F, 1.F);
         if (outBounds) {
             minX = std::min(minX, sh.box.x);
@@ -699,7 +699,7 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, sc<float>(sh.box.x), sc<float>(sh.box.y), sc<float>(sh.box.width), sc<float>(sh.box.height));
-        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, std::max(sh.radius, 0.0F));
+        shader->setUniformFloat(SHADER_LIQUID_SHAPE_RADIUS, std::max(sh.radius.max(), 0.0F));
         shapeRect = sh.box;
     }
 

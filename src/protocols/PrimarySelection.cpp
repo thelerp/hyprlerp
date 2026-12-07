@@ -112,7 +112,7 @@ CPrimarySelectionDevice::CPrimarySelectionDevice(SP<CZwpPrimarySelectionDeviceV1
     m_resource->setOnDestroy([this](CZwpPrimarySelectionDeviceV1* r) { PROTO::primarySelection->destroyResource(this); });
 
     m_resource->setSetSelection([](CZwpPrimarySelectionDeviceV1* r, wl_resource* sourceR, uint32_t serial) {
-        static auto PPRIMARYSEL = CConfigValue<Config::INTEGER>("misc:middle_click_paste");
+        static auto PPRIMARYSEL = CConfigValue<Config::BOOL>("misc:middle_click_paste");
         auto        source      = sourceR ? CPrimarySelectionSource::fromResource(sourceR) : CSharedPointer<CPrimarySelectionSource>{};
         const auto  SEATRES     = g_pSeatManager->seatResourceForClient(r->client());
 

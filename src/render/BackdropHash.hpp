@@ -2,6 +2,7 @@
 
 #include "../config/shared/complex/ComplexDataTypes.hpp"
 #include "../helpers/Color.hpp"
+#include "../helpers/math/CornerRadii.hpp"
 #include "decorations/AnimatedDecorationGradient.hpp"
 
 #include <cstdint>
@@ -32,6 +33,13 @@ namespace Render::BackdropHash {
         mixDouble(h, b.y);
         mixDouble(h, b.width);
         mixDouble(h, b.height);
+    }
+
+    inline void mixRadii(uint64_t& h, const Math::SCornerRadii& r) {
+        mixFloat(h, r.topLeft);
+        mixFloat(h, r.topRight);
+        mixFloat(h, r.bottomRight);
+        mixFloat(h, r.bottomLeft);
     }
 
     inline void mixColor(uint64_t& h, const CHyprColor& c) {

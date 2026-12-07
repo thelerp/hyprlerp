@@ -2,11 +2,13 @@
 #include <gtest/gtest.h>
 
 #define private public
+#define protected public
 #include <desktop/view/window/Window.hpp>
 #include <layout/algorithm/Algorithm.hpp>
 #include <layout/algorithm/floating/default/DefaultFloatingAlgorithm.hpp>
 #include <layout/space/Space.hpp>
 #include <state/MonitorState.hpp>
+#undef protected
 #undef private
 #include "../helpers/LerpTestMocks.hpp"
 
@@ -217,7 +219,7 @@ namespace {
             w->m_monitor   = m_monitor1;
             w->layoutTarget()->setFloating(floating);
             if (inSpace) {
-                w->layoutTarget()->setSpaceGhost(m_space);
+                w->layoutTarget()->m_space = m_space;
                 m_space->m_targets.emplace_back(w->layoutTarget());
                 if (floating)
                     m_algo->m_floatingTargets.emplace_back(w->layoutTarget());

@@ -1,6 +1,7 @@
 #include "Pass.hpp"
 #include "../SceneResources.hpp"
 #include "../OpenGL.hpp"
+#include "../transformer/Transformer.hpp"
 #include <algorithm>
 #include <ranges>
 #include "../../Compositor.hpp"
@@ -39,6 +40,18 @@ namespace {
         return BB ? CRegion{*BB} : CRegion{};
     }
 
+    CRegion elementLiveBlurPixelRegion(IPassElement* el, CRenderContext& ctx, double scale) {
+        if (el->type() == EK_SURFACE) {
+            const auto REG = static_cast<CSurfacePassElement*>(el)->liveBlurRegion(ctx);
+            CRegion    out;
+            REG.forEachRect([&](const auto& rect) { out.add(pixelBoxForLogical(CBox(rect.x1, rect.y1, rect.x2 - rect.x1, rect.y2 - rect.y1), scale)); });
+            return out;
+        }
+        const auto BB = el->boundingBox(ctx);
+        RASSERT(BB, "No bounding box for an element with live blur is illegal");
+        return CRegion{pixelBoxForLogical(*BB, scale)};
+    }
+
     bool hasActiveRenderModif(const SRenderModifData& modif) {
         return modif.enabled && !modif.modifs.empty();
     }
@@ -54,8 +67,8 @@ namespace {
                 BH::mix(h, sc<uint64_t>(EK_BORDER));
                 BH::mixBox(h, border->m_data.box);
                 BH::mix(h, sc<uint64_t>(border->m_data.borderSize));
-                BH::mix(h, sc<uint64_t>(border->m_data.round));
-                BH::mix(h, sc<uint64_t>(border->m_data.outerRound));
+                BH::mixRadii(h, border->m_data.round);
+                BH::mixRadii(h, border->m_data.outerRound);
                 BH::mixFloat(h, border->m_data.roundingPower);
                 BH::mixFloat(h, border->m_data.a);
                 BH::mixGradient(h, border->m_data.grad1);
@@ -108,7 +121,7 @@ namespace {
                 BH::mixBox(h, rect->m_data.box);
                 BH::mixBox(h, rect->m_data.clipBox);
                 BH::mixColor(h, rect->m_data.color);
-                BH::mix(h, sc<uint64_t>(rect->m_data.round));
+                BH::mixRadii(h, rect->m_data.round);
                 BH::mix(h, rect->m_data.blur ? 1ULL : 0ULL);
                 if (rect->m_data.blur) {
                     if (selfBackdropHash == 0)
@@ -126,7 +139,7 @@ namespace {
                 BH::mixBox(h, tex->m_data.clipBox);
                 BH::mixFloat(h, tex->m_data.a);
                 BH::mixFloat(h, tex->m_data.overallA);
-                BH::mix(h, sc<uint64_t>(tex->m_data.round));
+                BH::mixRadii(h, tex->m_data.round);
                 BH::mix(h, tex->m_data.blur ? 1ULL : 0ULL);
                 if (tex->m_data.blur) {
                     if (selfBackdropHash == 0)
@@ -150,14 +163,14 @@ namespace {
                     BH::mixFloat(h, ps->m_alphaModifier);
                     BH::mixFloat(h, ps->m_overallOpacity);
                 }
-                BH::mix(h, sc<uint64_t>(d.rounding));
+                BH::mixRadii(h, d.rounding);
                 BH::mix(h, (d.blur ? 1ULL : 0ULL) | (d.liquid ? 2ULL : 0ULL) | (d.useBlurShapes ? 4ULL : 0ULL));
                 BH::mixFloat(h, d.blurMask);
                 if (d.useBlurShapes) {
                     BH::mix(h, sc<uint64_t>(d.blurShapes.size()));
                     for (const auto& sh : d.blurShapes) {
                         BH::mixBox(h, sh.box);
-                        BH::mixFloat(h, sh.radius);
+                        BH::mixRadii(h, sh.radius);
                         BH::mixFloat(h, sh.alpha);
                     }
                 }
@@ -195,7 +208,7 @@ void CRenderPass::add(UP<IPassElement>&& el) {
 
 void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& liveBlurRegion) {
     const auto  pMonitor   = ctx.m_data.pMonitor;
-    static auto PDEBUGPASS = CConfigValue<Config::INTEGER>("debug:pass");
+    static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
 
     // TODO: use precompute blur for instances where there is nothing in between
 
@@ -213,7 +226,7 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& li
             continue;
         }
 
-        auto bb = bb1->scale(pMonitor->m_scale);
+        const auto bb = pixelBoxForLogical(*bb1, pMonitor->m_scale);
 
         // drop if empty
         if (CRegion copy = newDamage.copy(); copy.intersect(bb).empty()) {
@@ -257,9 +270,9 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const CRegion& li
             if (!el2.element->needsLiveBlurCached)
                 continue;
 
-            auto blurReg = elementLiveBlurRegion(el2.element.get(), ctx);
+            auto blurReg = elementLiveBlurPixelRegion(el2.element.get(), ctx, pMonitor->m_scale);
             if (!blurReg.empty())
-                m_totalLiveBlurRegion.add(blurReg.scale(pMonitor->m_scale));
+                m_totalLiveBlurRegion.add(blurReg);
         }
     }
 }
@@ -328,7 +341,7 @@ void CRenderPass::planBackdropScopes(CRenderContext& ctx) {
 
 CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     const auto  pMonitor   = ctx.m_data.pMonitor;
-    static auto PDEBUGPASS = CConfigValue<Config::INTEGER>("debug:pass");
+    static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
 
     // single pass: cache blur results and gather aggregate info
     bool    willBlur = false, willDisableSimplification = false, willPrecomputeBlur = false, requiresFullDamage = false, conditionalPreBlur = false;
@@ -338,7 +351,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         el.element->needsPrecomputeBlurCached = el.element->needsPrecomputeBlur(ctx);
 
         if (el.element->needsLiveBlurCached) {
-            auto blurReg = elementLiveBlurRegion(el.element.get(), ctx);
+            auto blurReg = elementLiveBlurPixelRegion(el.element.get(), ctx, pMonitor->m_scale);
             if (!blurReg.empty()) {
                 willBlur = true;
                 blurRegion.add(blurReg);
@@ -391,8 +404,6 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     // precompute the expanded live blur region for simplify() to use
     CRegion liveBlurRegion;
     if (willBlur && !*PDEBUGPASS) {
-        blurRegion.scale(pMonitor->m_scale);
-
         // save a copy for simplify's occlusion test before we mutate for damage expansion
         liveBlurRegion = blurRegion.copy();
         g_pHyprRenderer->expandBlurDamage(liveBlurRegion, 2.F);
@@ -505,7 +516,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         else {
             auto box = BB->copy().scale(pMonitor->m_scale);
             ctx.m_data.renderModif.applyToBox(box);
-            animatedBlurDamage.add(box);
+            animatedBlurDamage.add(pixelBoxForLogical(box, 1.0));
         }
 
         usesPrecomputedBlur = usesPrecomputedBlur || el.element->needsPrecomputeBlurCached;

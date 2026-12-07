@@ -111,6 +111,7 @@ namespace LerpTest {
         Render::SRenderResult endRender(const std::function<void()>&) override {
             return {};
         }
+        void submitImplicitSync() override {}
         SP<Render::ITexture> renderText(const std::string&, CHyprColor, int, bool, const std::string&, int, int) override {
             return nullptr;
         }
@@ -129,7 +130,7 @@ namespace LerpTest {
         SP<Render::ITexture> createTexture(uint32_t, uint8_t*, uint32_t, const Vector2D&, bool, bool) override {
             return nullptr;
         }
-        SP<Render::ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool) override {
+        SP<Render::ITexture> createTexture(const Aquamarine::SDMABUFAttrs&, bool, const NColorManagement::SColorRepresentation&) override {
             return nullptr;
         }
         SP<Render::ITexture> createTexture(int, int, unsigned char*) override {
@@ -158,12 +159,13 @@ namespace LerpTest {
         }
         void                     disableScissor() override {}
         void                     blend(bool) override {}
-        void                     drawShadow(Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float,
+        void                     drawShadow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float,
                                             const Render::SWindowRenderPresentation&) override {}
-        void                     drawShadow(Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float,
-                                            const Render::SWindowRenderPresentation&) override {}
-        void                     drawGlow(Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float) override {}
-        void                     drawGlow(Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, float) override {}
+        void                     drawShadow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&,
+                                            float, float, const Render::SWindowRenderPresentation&) override {}
+        void                     drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float) override {}
+        void                     drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&,
+                                          float, float) override {}
         void                     setViewport(int, int, int, int) override {}
         SP<Render::IFramebuffer> blurFramebuffer(Render::CRenderContext&, SP<Render::IFramebuffer>, float, const CRegion&, const Render::SBlurContext&) override {
             return nullptr;

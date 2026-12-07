@@ -232,7 +232,12 @@ bool CMissionControl::begin(eMode mode) {
 }
 
 void CMissionControl::setProgress(float progress) {
-    if (!m_scrubbing)
+    if (CSessionLockManager::locked()) {
+        close(false);
+        return;
+    }
+
+    if (!m_scrubbing || m_mode == eMode::NONE || m_monitor.expired())
         return;
 
     ensureProgressVar();
@@ -246,14 +251,25 @@ void CMissionControl::setProgress(float progress) {
 }
 
 void CMissionControl::finish(bool openNow) {
-    ensureProgressVar();
-    m_scrubbing = false;
+    if (CSessionLockManager::locked()) {
+        close(false);
+        return;
+    }
+
+    const bool hasPreparedSession = (m_active || m_scrubbing) && m_mode != eMode::NONE && !m_monitor.expired();
+    m_scrubbing                   = false;
 
     if (openNow) {
+        if (!hasPreparedSession) {
+            close(false);
+            return;
+        }
+        ensureProgressVar();
         m_active    = true;
         *m_progress = 1.F;
         installListeners();
-        g_pSeatManager->setPointerFocus(nullptr, {});
+        if (g_pSeatManager)
+            g_pSeatManager->setPointerFocus(nullptr, {});
         damageActiveMonitor();
         if (!m_postedActive)
             postState(true, m_mode);
@@ -280,10 +296,10 @@ void CMissionControl::open(eMode mode) {
 }
 
 void CMissionControl::close(bool refocus) {
-    if (!m_active && !m_scrubbing && (!m_progress || m_progress->value() <= VISIBLE_EPS))
+    const bool locked = CSessionLockManager::locked();
+    if (!m_active && !m_scrubbing && m_mode == eMode::NONE && m_cards.empty() && m_spaces.empty() && (!m_progress || m_progress->value() <= VISIBLE_EPS))
         return;
 
-    ensureProgressVar();
     m_active       = false;
     m_scrubbing    = false;
     m_dragging     = false;
@@ -296,23 +312,34 @@ void CMissionControl::close(bool refocus) {
 
     if (!m_lastCursorShape.empty()) {
         m_lastCursorShape.clear();
-        g_pHyprRenderer->setCursorFromName("default");
+        if (g_pHyprRenderer)
+            g_pHyprRenderer->setCursorFromName("default");
     }
 
-    *m_progress = 0.F;
+    if (m_progress) {
+        if (locked)
+            m_progress->setValueAndWarp(0.F);
+        else
+            *m_progress = 0.F;
+    }
     damageActiveMonitor();
 
-    if (refocus) {
+    if (refocus && !locked) {
         const auto prev = m_prevFocus.lock();
-        if (prev && prev->mapped() && !prev->isMinimized())
+        if (prev && prev->mapped() && !prev->isMinimized() && Desktop::focusState())
             Desktop::focusState()->fullWindowFocus(prev, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
     }
 
-    if (m_progress->value() <= VISIBLE_EPS)
+    if (!m_progress || m_progress->value() <= VISIBLE_EPS)
         cleanupAfterClose();
 }
 
 void CMissionControl::toggle(eMode mode) {
+    if (CSessionLockManager::locked()) {
+        close(false);
+        return;
+    }
+
     if (m_active && m_mode == mode) {
         close(true);
         return;
@@ -334,7 +361,7 @@ void CMissionControl::cleanupAfterClose() {
     m_exposeAppLabel.clear();
     if (m_postedActive)
         postState(false, eMode::NONE);
-    if (g_pInputManager)
+    if (g_pInputManager && !CSessionLockManager::locked())
         g_pInputManager->refocusPointer();
 }
 
@@ -361,7 +388,7 @@ void CMissionControl::activateCard(size_t idx) {
         win->setMinimized(false);
 
     if (mon && win->m_workspace && win->m_workspace != mon->m_activeWorkspace) {
-        mon->changeWorkspace(win->m_workspace, false, true, false);
+        mon->changeWorkspace(win->m_workspace, Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
         m_workspace = win->m_workspace;
     }
 
@@ -381,7 +408,7 @@ void CMissionControl::switchToSpace(size_t spaceIdx, bool closeAfter) {
         return;
 
     if (ws != mon->m_activeWorkspace) {
-        mon->changeWorkspace(ws, false, true, false);
+        mon->changeWorkspace(ws, Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
         m_workspace = ws;
     }
 
@@ -405,7 +432,7 @@ void CMissionControl::addNewSpace() {
     if (!newWs)
         return;
 
-    mon->changeWorkspace(newWs, false, true, false);
+    mon->changeWorkspace(newWs, Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
     m_workspace = newWs;
     rebuildScene(mon, m_mode);
     damageActiveMonitor();
@@ -426,6 +453,8 @@ void CMissionControl::moveCardToSpace(size_t cardIdx, const PHLWORKSPACE& ws) {
 }
 
 void CMissionControl::damageActiveMonitor() const {
+    if (!g_pHyprRenderer)
+        return;
     if (const auto mon = m_monitor.lock())
         g_pHyprRenderer->damageMonitor(mon);
 }
@@ -465,6 +494,7 @@ void CMissionControl::installListeners() {
     });
 
     m_listeners.removeMonitor = Event::bus()->m_events.monitor.removed.listen([this](PHLMONITOR mon) {
+        clearRenderedFrame(mon);
         if (mon && mon == m_monitor.lock())
             close(false);
     });

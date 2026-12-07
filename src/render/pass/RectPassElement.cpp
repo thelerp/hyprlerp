@@ -1,5 +1,6 @@
 #include "RectPassElement.hpp"
 #include "../Renderer.hpp"
+#include <cmath>
 
 CRectPassElement::CRectPassElement(const CRectPassElement::SRectData& data_) : m_data(data_) {
     ;
@@ -22,7 +23,7 @@ CRegion CRectPassElement::opaqueRegion(Render::CRenderContext& ctx) {
         return CRegion{};
 
     const float  scale        = ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale > 0.F ? ctx.m_data.pMonitor->m_scale : 1.F;
-    const double logicalRound = m_data.round > 0 ? std::ceil(m_data.round / scale) : 0.0;
+    const double logicalRound = std::ceil(std::max(0.F, m_data.round.max()) / scale);
     CRegion      rg           = boundingBox(ctx)->expand(-logicalRound);
 
     if (!m_data.clipBox.empty())

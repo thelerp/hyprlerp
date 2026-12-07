@@ -18,7 +18,6 @@ namespace Render {
         "quad.frag",
         "passthru.frag",
         "rgbamatte.frag",
-        "ext.frag",
         "blur1.frag",
         "blur2.frag",
         "blurprepare.frag",

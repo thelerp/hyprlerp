@@ -17,20 +17,23 @@ namespace Layout::Floating {
         CDefaultFloatingAlgorithm();
         virtual ~CDefaultFloatingAlgorithm();
 
-        virtual void                             newTarget(SP<ITarget> target);
-        virtual void                             movedTarget(SP<ITarget> target, std::optional<Vector2D> focalPoint = std::nullopt);
-        virtual void                             removeTarget(SP<ITarget> target);
+        virtual void                             newTarget(SP<ITarget> target) override;
+        virtual void                             movedTarget(SP<ITarget> target, std::optional<Vector2D> focalPoint = std::nullopt) override;
+        virtual void                             removeTarget(SP<ITarget> target) override;
 
-        virtual void                             resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner = CORNER_NONE);
-        virtual void                             moveTarget(const Vector2D& Δ, SP<ITarget> target);
+        virtual void                             resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectCorner corner = CORNER_NONE) override;
+        virtual void                             moveTarget(const Vector2D& Δ, SP<ITarget> target) override;
 
-        virtual void                             setTargetGeom(const CBox& geom, SP<ITarget> target);
+        virtual void                             setTargetGeom(const CBox& geom, SP<ITarget> target) override;
 
-        virtual void                             swapTargets(SP<ITarget> a, SP<ITarget> b);
-        virtual void                             moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent);
+        virtual void                             swapTargets(SP<ITarget> a, SP<ITarget> b) override;
+        virtual void                             moveTargetInDirection(SP<ITarget> t, Math::eDirection dir, bool silent) override;
 
-        virtual void                             recenter(SP<ITarget> t);
+        virtual void                             updateTarget(SP<ITarget> target) override;
+
+        virtual void                             recenter(SP<ITarget> t) override;
         virtual void                             recalculate(eRecalculateReason reason = RECALCULATE_REASON_UNKNOWN);
+        virtual std::optional<CBox>              getFloatingRestoreBox(SP<ITarget> target) const override;
 
         virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
@@ -96,9 +99,7 @@ namespace Layout::Floating {
         void                                 resetPreview();
         void                                 damagePreview();
 
-        void                                 updateTarget(SP<ITarget>);
-
-        CBox                                 setPositionGlobal(SP<ITarget> t, const CBox& box);
+        CBox                                 setPositionGlobal(SP<ITarget> t, const CBox& box, uint8_t flags = TARGET_UPDATE_NONE);
 
         std::map<WP<ITarget>, SWindowData>   m_datas;
         std::map<WP<ITarget>, SEdgeTileData> m_tiledTargets;

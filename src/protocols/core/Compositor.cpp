@@ -665,6 +665,9 @@ void CWLSurfaceResource::commitState(SSurfaceState& state) {
     if (!state.updated.all && m_mapped)
         return;
 
+    if (m_mapped && m_current.texture && state.updated.bits.buffer && !state.buffer)
+        m_events.preUnmap.emit();
+
     auto lastTexture = m_current.texture;
     m_current.updateFrom(state);
     if (state.updated.bits.buffer || state.updated.bits.damage || state.updated.bits.viewport || state.updated.bits.scale || state.updated.bits.transform ||
@@ -674,6 +677,8 @@ void CWLSurfaceResource::commitState(SSurfaceState& state) {
     if (m_current.buffer) {
         if (m_current.buffer->isSynchronous())
             m_current.updateSynchronousTexture(lastTexture);
+        else if (state.updated.bits.buffer || state.updated.bits.colorRepresentation)
+            m_current.texture = m_current.buffer->textureFor(m_current.colorRepresentation);
 
         // if the surface is a cursor, update the shm buffer
         // TODO: don't update the entire texture

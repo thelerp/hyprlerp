@@ -6,11 +6,13 @@
 #include "WindowRuleEffectContainer.hpp"
 #include "../../DesktopTypes.hpp"
 #include "../Rule.hpp"
+#include "../RuleWithEffects.hpp"
 #include "../../types/OverridableVar.hpp"
 #include "../../../helpers/math/Math.hpp"
 #include "../../../helpers/math/Expression.hpp"
 #include "../../../helpers/TagKeeper.hpp"
 #include "../../../config/shared/complex/ComplexDataTypes.hpp"
+#include "../../../config/shared/complex/CornersData.hpp"
 
 namespace Desktop::Rule {
     class CWindowRule;
@@ -36,6 +38,8 @@ namespace Desktop::Rule {
                                                                                Types::eOverridePriority              prio = Types::PRIORITY_WINDOW_RULE);
         bool                                                        readStaticRules(bool preRead = false);
         void                                                        recheckStaticRules();
+        Config::CCornersData                                        roundingValue() const;
+        void                                                        removeCustomProp(CWindowRuleEffectContainer::storageType effect);
 
         // static props
         struct {
@@ -63,7 +67,7 @@ namespace Desktop::Rule {
         struct SCustomPropContainer {
             CWindowRuleEffectContainer::storageType idx      = WINDOW_RULE_EFFECT_NONE;
             std::underlying_type_t<eRuleProperty>   propMask = RULE_PROP_NONE;
-            std::string                             effect;
+            STypedRuleValue                         value;
         };
 
         // This struct holds props that were dynamically registered. Plugins may read this.
@@ -125,7 +129,7 @@ namespace Desktop::Rule {
         DEFINE_PROP(int, idleInhibitMode, false, WINDOW_RULE_EFFECT_IDLE_INHIBIT)
 
         DEFINE_PROP(Config::INTEGER, borderSize, {std::string("general:border_size") COMMA sc<Config::INTEGER>(0) COMMA std::nullopt}, WINDOW_RULE_EFFECT_BORDER_SIZE)
-        DEFINE_PROP(Config::INTEGER, rounding, {std::string("decoration:rounding") COMMA sc<Config::INTEGER>(0) COMMA std::nullopt}, WINDOW_RULE_EFFECT_ROUNDING)
+        DEFINE_PROP(Config::CCornersData, rounding, {}, WINDOW_RULE_EFFECT_ROUNDING)
         DEFINE_PROP(Config::INTEGER, tonemap, 1, WINDOW_RULE_EFFECT_TONEMAP)
 
         DEFINE_PROP(Config::FLOAT, roundingPower, {std::string("decoration:rounding_power")}, WINDOW_RULE_EFFECT_ROUNDING_POWER)
