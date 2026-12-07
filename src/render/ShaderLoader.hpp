@@ -28,8 +28,10 @@ namespace Render {
         SH_FEAT_BLUR_MATTE        = (1u << 12), // condition: transformed-window blur matte
         SH_FEAT_ALT_TONEMAP       = (1u << 13), // condition: tonemapMode == 3
         SH_FEAT_BLUR_PROPORTIONAL = (1u << 14), // condition: decoration:blur:proportional
-        SH_FEAT_BLUR_MASK         = (1u << 15), // condition: blur_mask rule or mask mode
-        SH_FEAT_LIQUID_FINISH     = (1u << 16), // condition: single-pass Liquid Glass directly in surface.frag
+
+        // hyprlerp (high bit range reserved to avoid upstream collisions)
+        SH_FEAT_BLUR_MASK         = (1u << 24), // condition: blur_mask rule or mask mode
+        SH_FEAT_LIQUID_FINISH     = (1u << 25), // condition: single-pass Liquid Glass directly in surface.frag
 
         // uniforms: targetPrimariesXYZ; condition: SH_FEAT_TONEMAP || SH_FEAT_SDR_MOD
     };
@@ -78,6 +80,8 @@ namespace Render {
         SH_FRAG_ACRYLICFINISH,
         SH_FRAG_AURORAFINISH,
         SH_FRAG_HAZEFINISH,
+
+        // hyprlerp
         SH_FRAG_LIQUIDFINISH,
         SH_FRAG_LIQUIDMASK,
         SH_FRAG_LIQUIDJFA,

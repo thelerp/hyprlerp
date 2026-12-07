@@ -199,81 +199,59 @@ namespace Desktop::View {
         bool operator==(const CWindow& rhs) const;
 
         // methods
-        CBox                        getFullWindowBoundingBox() const;
-        CBox                        layoutBox() const;
-        SBoxExtents                 getFullWindowExtents() const;
-        CBox                        getWindowBoxUnified(uint64_t props);
-        SBoxExtents                 getWindowExtentsUnified(uint64_t props);
-        CBox                        getWindowIdealBoundingBoxIgnoreReserved();
-        void                        updateToplevel();
-        void                        updateSurfaceScaleTransformDetails(bool force = false);
-        void                        moveToWorkspace(PHLWORKSPACE);
-        void                        syncInitialWorkspaceToken(PHLWORKSPACE);
-        void                        onUnmap();
-        void                        onMap();
-        void                        setHidden(bool hidden);
-        bool                        isHidden() const;
-
-        void                        setMinimized(bool minimized);
-        bool                        isMinimized() const;
-        std::vector<PHLWINDOW>      attachedModalChildren() const;
-        PHLWINDOW                   activeModalChild() const;
-        void                        setMinimizeRectangle(SP<CWLSurfaceResource> surface, const CBox& localBox);
-        CBox                        minimizeTargetBox() const;
-        SP<Render::IFramebuffer>    minimizeSnapshot() const;
-        void                        takeOverMinimizeVisual();
-        SP<Desktop::CWindowFadeout> minimizeGhost() const;
-        struct SSizeChangeSnapshot {
-            CBox                     oldBox;
-            SP<Render::IFramebuffer> snapshot;
-        };
-        bool                               canAnimateSizeChange() const;
-        std::optional<SSizeChangeSnapshot> captureSizeChangeSnapshot();
-        void                               beginSizeChangeTransition(SSizeChangeSnapshot capture);
-        void                               abortSizeChangeAnimation();
-        bool                               isSizeChangePending() const;
-        SP<Desktop::CWindowFadeout>        sizeChangeGhost() const;
-        bool                               sizeChangeAnimationActive() const;
-
-        bool                               shouldBlur() const;
-        bool                               shouldBlur(const Render::SWindowRenderPresentation& presentation) const;
-        bool                               isAllowedOverFullscreen() const;
-        bool                               isBlockedByFullscreen() const;
-        bool                               isFadingOutUnderFullscreen() const;
-        bool                               shouldRenderOverFullscreen() const;
-        void                               updateFullscreenInputState();
-        SBoxExtents                        getFullWindowReservedArea();
-        Vector2D                           middle();
-        bool                               canBeTorn();
-        void                               setSuspended(bool suspend);
-        MONITORID                          monitorID();
-        bool                               onSpecialWorkspace();
-        const std::string&                 workspaceAddress() const;
-        void                               activate(bool force = false);
-        void                               markUrgent();
-        bool                               clampWindowSize(const std::optional<Vector2D> minSize, const std::optional<Vector2D> maxSize);
-        float                              getScrollMouse();
-        float                              getScrollTouchpad();
-        bool                               isScrollMouseOverridden();
-        bool                               isScrollTouchpadOverridden();
-        void                               updateWindowData();
-        void                               updateWindowData(const Config::CWorkspaceRule&);
-        void                               warpCursor(bool force = false);
-        bool                               shouldntFocus() const;
-        bool                               suggestsFloat(bool pending = false) const;
-        void                               acknowledgeClientGeometry(const CBox& logicalBox);
-        void                               sendWindowSize(bool force = false);
-        NContentType::eContentType         getContentType();
-        void                               setContentType(NContentType::eContentType contentType);
-        void                               deactivateGroupMembers();
-        bool                               isNotResponding();
-        bool                               priorityFocus();
-        SP<CWLSurfaceResource>             getSolitaryResource() const;
-        std::optional<Vector2D>            calculateExpression(const Math::SExpressionVec2& expr);
-        std::optional<Vector2D>            minSize();
-        std::optional<Vector2D>            maxSize();
-        SP<Layout::CWindowTarget>          windowTarget();
-        SP<Layout::CWindowTarget>          windowTarget() const;
+        CBox                       getFullWindowBoundingBox() const;
+        CBox                       layoutBox() const;
+        SBoxExtents                getFullWindowExtents() const;
+        CBox                       getWindowBoxUnified(uint64_t props);
+        SBoxExtents                getWindowExtentsUnified(uint64_t props);
+        CBox                       getWindowIdealBoundingBoxIgnoreReserved();
+        void                       updateToplevel();
+        void                       updateSurfaceScaleTransformDetails(bool force = false);
+        void                       moveToWorkspace(PHLWORKSPACE);
+        void                       syncInitialWorkspaceToken(PHLWORKSPACE);
+        void                       onUnmap();
+        void                       onMap();
+        void                       setHidden(bool hidden);
+        bool                       isHidden() const;
+        bool                       shouldBlur() const;
+        bool                       shouldBlur(const Render::SWindowRenderPresentation& presentation) const;
+        bool                       isAllowedOverFullscreen() const;
+        bool                       isBlockedByFullscreen() const;
+        bool                       isFadingOutUnderFullscreen() const;
+        bool                       shouldRenderOverFullscreen() const;
+        void                       updateFullscreenInputState();
+        SBoxExtents                getFullWindowReservedArea();
+        Vector2D                   middle();
+        bool                       canBeTorn();
+        void                       setSuspended(bool suspend);
+        MONITORID                  monitorID();
+        bool                       onSpecialWorkspace();
+        const std::string&         workspaceAddress() const;
+        void                       activate(bool force = false);
+        void                       markUrgent();
+        bool                       clampWindowSize(const std::optional<Vector2D> minSize, const std::optional<Vector2D> maxSize);
+        float                      getScrollMouse();
+        float                      getScrollTouchpad();
+        bool                       isScrollMouseOverridden();
+        bool                       isScrollTouchpadOverridden();
+        void                       updateWindowData();
+        void                       updateWindowData(const Config::CWorkspaceRule&);
+        void                       warpCursor(bool force = false);
+        bool                       shouldntFocus() const;
+        bool                       suggestsFloat(bool pending = false) const;
+        void                       acknowledgeClientGeometry(const CBox& logicalBox);
+        void                       sendWindowSize(bool force = false);
+        NContentType::eContentType getContentType();
+        void                       setContentType(NContentType::eContentType contentType);
+        void                       deactivateGroupMembers();
+        bool                       isNotResponding();
+        bool                       priorityFocus();
+        SP<CWLSurfaceResource>     getSolitaryResource() const;
+        std::optional<Vector2D>    calculateExpression(const Math::SExpressionVec2& expr);
+        std::optional<Vector2D>    minSize();
+        std::optional<Vector2D>    maxSize();
+        SP<Layout::CWindowTarget>  windowTarget();
+        SP<Layout::CWindowTarget>  windowTarget() const;
         // Returns the effective target, e.g. the group target for a grouped window.
         SP<Layout::ITarget> layoutTarget();
         SP<Layout::ITarget> layoutTarget() const;
@@ -285,10 +263,31 @@ namespace Desktop::View {
             return geometricBox(GEOMETRIC_CURRENT);
         }
 
-        Vector2D                                     surfaceOrigin(eGeometricValueType type = GEOMETRIC_CURRENT) const;
-        std::optional<CBox>                          clientGeometryCrop() const;
-
         std::unordered_map<std::string, std::string> getEnv();
+
+        // hyprlerp
+        Vector2D                           surfaceOrigin(eGeometricValueType type = GEOMETRIC_CURRENT) const;
+        std::optional<CBox>                clientGeometryCrop() const;
+        void                               setMinimized(bool minimized);
+        bool                               isMinimized() const;
+        std::vector<PHLWINDOW>             attachedModalChildren() const;
+        PHLWINDOW                          activeModalChild() const;
+        void                               setMinimizeRectangle(SP<CWLSurfaceResource> surface, const CBox& localBox);
+        CBox                               minimizeTargetBox() const;
+        SP<Render::IFramebuffer>           minimizeSnapshot() const;
+        void                               takeOverMinimizeVisual();
+        SP<Desktop::CWindowFadeout>        minimizeGhost() const;
+        struct SSizeChangeSnapshot {
+            CBox                     oldBox;
+            SP<Render::IFramebuffer> snapshot;
+        };
+        bool                               canAnimateSizeChange() const;
+        std::optional<SSizeChangeSnapshot> captureSizeChangeSnapshot();
+        void                               beginSizeChangeTransition(SSizeChangeSnapshot capture);
+        void                               abortSizeChangeAnimation();
+        bool                               isSizeChangePending() const;
+        SP<Desktop::CWindowFadeout>        sizeChangeGhost() const;
+        bool                               sizeChangeAnimationActive() const;
 
         //
         PHLWINDOWREF m_self;
@@ -309,18 +308,21 @@ namespace Desktop::View {
         void         onMoveRequest();
         void         onResizeRequest(eBackendResizeEdge edge);
         void         unmanagedSetGeometry(const CBox& box);
-        bool         canAnimateMinimize() const;
-        void         minimizeWindow(const PHLWINDOW& self);
-        void         restoreMinimizedWindow(const PHLWINDOW& self);
-        void         onSizeChangeResizeSettled();
-        void         startSizeChangeCrossFade();
-        void         cancelSizeChangeTimer();
         virtual void onInputBlockStateUpdated(bool blocked) override;
         // For hidden windows and stuff
-        bool                        m_hidden    = false;
-        bool                        m_suspended = false;
-        bool                        m_isMapped  = false;
+        bool        m_hidden    = false;
+        bool        m_suspended = false;
+        bool        m_isMapped  = false;
+        std::string m_lastWorkspaceAddress;
+        bool        m_lastWorkspaceSpecial = false;
 
+        // hyprlerp
+        bool                        canAnimateMinimize() const;
+        void                        minimizeWindow(const PHLWINDOW& self);
+        void                        restoreMinimizedWindow(const PHLWINDOW& self);
+        void                        onSizeChangeResizeSettled();
+        void                        startSizeChangeCrossFade();
+        void                        cancelSizeChangeTimer();
         bool                        m_minimized               = false;
         bool                        m_minimizeVisualTakenOver = false;
         bool                        m_unmapping               = false;
@@ -336,9 +338,6 @@ namespace Desktop::View {
             CBox                   local;
             mutable CBox           cachedGlobal;
         } m_minimizeRect;
-
-        std::string m_lastWorkspaceAddress;
-        bool        m_lastWorkspaceSpecial = false;
 
         struct {
             bool activate            = false;
