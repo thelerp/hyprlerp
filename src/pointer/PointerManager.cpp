@@ -23,6 +23,7 @@
 #include "../helpers/Drm.hpp"
 #include "../event/EventBus.hpp"
 #include "../state/MonitorState.hpp"
+#include "../xwayland/XWayland.hpp"
 #include <climits>
 #include <cstring>
 #include <gbm.h>
@@ -261,13 +262,21 @@ void CPointerManager::setCursorBuffers(const std::vector<SCursorImageData>& imag
     m_events.cursorChanged.emit();
 }
 
+static float xwaylandScaleFor(const SP<Desktop::View::CWLSurface>& surf) {
+    return surf && surf->resource() && g_pXWayland && g_pXWayland->isXWaylandClient(surf->resource()->client()) ? g_pXWayland->scale() : 1.F;
+}
+
 void CPointerManager::setCursorSurface(SP<Desktop::View::CWLSurface> surf, const Vector2D& hotspot) {
     damageIfSoftware();
 
+    const float    xwlScale   = xwaylandScaleFor(surf);
+    const float    effScale   = (surf && surf->resource() ? surf->resource()->m_current.scale : 1.F) * xwlScale;
+    const Vector2D effHotspot = hotspot / xwlScale;
+
     if (m_cursorImages.empty() && !m_currentCursorImage.pBuffer && surf == m_currentCursorImage.surface) {
-        if (hotspot != m_currentCursorImage.hotspot || (surf && surf->resource() ? surf->resource()->m_current.scale : 1.F) != m_currentCursorImage.scale) {
-            m_currentCursorImage.hotspot = hotspot;
-            m_currentCursorImage.scale   = surf && surf->resource() ? surf->resource()->m_current.scale : 1.F;
+        if (effHotspot != m_currentCursorImage.hotspot || effScale != m_currentCursorImage.scale) {
+            m_currentCursorImage.hotspot = effHotspot;
+            m_currentCursorImage.scale   = effScale;
             recheckEnteredOutputs();
             updateCursorBackend();
             damageIfSoftware();
@@ -281,7 +290,7 @@ void CPointerManager::setCursorSurface(SP<Desktop::View::CWLSurface> surf, const
 
     if (surf) {
         m_currentCursorImage.surface = surf;
-        m_currentCursorImage.scale   = surf->resource()->m_current.scale;
+        m_currentCursorImage.scale   = effScale;
 
         surf->resource()->m_pending.updated.bits.cursor = true;
 
@@ -290,8 +299,10 @@ void CPointerManager::setCursorSurface(SP<Desktop::View::CWLSurface> surf, const
         m_currentCursorImage.destroySurface = surf->m_events.destroy.listen([this] { resetCursorImage(); });
         m_currentCursorImage.commitSurface  = surf->resource()->m_events.commit.listen([this] {
             damageIfSoftware();
-            m_currentCursorImage.size  = m_currentCursorImage.surface->resource()->m_current.texture ? m_currentCursorImage.surface->resource()->m_current.bufferSize : Vector2D{};
-            m_currentCursorImage.scale = m_currentCursorImage.surface ? m_currentCursorImage.surface->resource()->m_current.scale : 1.F;
+            const auto locked = m_currentCursorImage.surface.lock();
+            const auto res    = locked ? locked->resource() : nullptr;
+            m_currentCursorImage.size  = res && res->m_current.texture ? res->m_current.bufferSize : Vector2D{};
+            m_currentCursorImage.scale = res ? res->m_current.scale * xwaylandScaleFor(locked) : 1.F;
             recheckEnteredOutputs();
             updateCursorBackend();
             damageIfSoftware();
@@ -304,7 +315,7 @@ void CPointerManager::setCursorSurface(SP<Desktop::View::CWLSurface> surf, const
         }
     }
 
-    m_currentCursorImage.hotspot = hotspot;
+    m_currentCursorImage.hotspot = effHotspot;
 
     recheckEnteredOutputs();
     updateCursorBackend();

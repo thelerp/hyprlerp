@@ -1,7 +1,11 @@
 #include "XWayland.hpp"
 #include "../Compositor.hpp"
+#include "../config/ConfigValue.hpp"
 #include "../debug/log/Logger.hpp"
 #include "../helpers/fs/FsUtils.hpp"
+#include "../output/Monitor.hpp"
+#include "../state/MonitorState.hpp"
+#include <cmath>
 
 CXWayland::CXWayland(const bool wantsEnabled) {
 #ifndef NO_XWAYLAND
@@ -52,4 +56,29 @@ void CXWayland::setCursor(unsigned char* pixData, uint32_t stride, const Vector2
 
 bool CXWayland::enabled() {
     return m_enabled;
+}
+
+float CXWayland::scale() const {
+#ifndef NO_XWAYLAND
+    static auto PXWLFORCESCALEZERO = CConfigValue<Config::INTEGER>("xwayland:force_zero_scaling");
+    if (!*PXWLFORCESCALEZERO || !State::monitorState())
+        return 1.F;
+
+    float maxScale = 1.F;
+    for (const auto& m : State::monitorState()->monitors()) {
+        if (m && std::isfinite(m->m_scale) && m->m_scale > maxScale)
+            maxScale = m->m_scale;
+    }
+    return maxScale;
+#else
+    return 1.F;
+#endif
+}
+
+bool CXWayland::isXWaylandClient(const wl_client* client) const {
+#ifndef NO_XWAYLAND
+    return m_server && client && client == m_server->m_xwaylandClient;
+#else
+    return false;
+#endif
 }

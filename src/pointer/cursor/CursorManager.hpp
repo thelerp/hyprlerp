@@ -61,6 +61,8 @@ namespace Pointer::Cursor {
         void                    tickAnimatedCursor();
 
         float                   getScaledSize() const;
+        int                     baseSize() const;
+        std::string             activeTheme() const;
 
       private:
         struct SScaledShape {

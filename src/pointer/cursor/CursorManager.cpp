@@ -312,8 +312,10 @@ void CCursorManager::setXWaylandCursor() {
         g_pXWayland->setCursor(cairo_image_surface_get_data(CURSOR.surface), cairo_image_surface_get_stride(CURSOR.surface), {CURSOR.size, CURSOR.size},
                                {CURSOR.hotspotX, CURSOR.hotspotY});
     else {
-        auto  xcursor = m_xcursor->getShape("left_ptr", m_size, 1);
-        auto& icon    = xcursor->images.front();
+        const float xwlScale   = g_pXWayland ? g_pXWayland->scale() : 1.F;
+        const int   targetSize = std::max(1, sc<int>(std::lround(baseSize() * xwlScale)));
+        auto        xcursor    = m_xcursor->getShape("left_ptr", targetSize, 1);
+        auto&       icon       = xcursor->images.front();
 
         g_pXWayland->setCursor(rc<uint8_t*>(icon.pixels.data()), icon.size.x * 4, icon.size, icon.hotspot);
     }
@@ -371,6 +373,12 @@ void CCursorManager::updateTheme() {
     }
     if (RESTORE_CURSOR)
         setCursorFromName(m_lastCursorName);
+#ifndef NO_XWAYLAND
+    if (g_pXWayland && g_pXWayland->m_wm) {
+        setXWaylandCursor();
+        g_pXWayland->m_wm->updateXResources();
+    }
+#endif
 }
 
 bool CCursorManager::changeTheme(const std::string& name, const int size) {
@@ -405,4 +413,15 @@ void CCursorManager::syncGsettings() {
 
 float CCursorManager::getScaledSize() const {
     return m_size * m_cursorScale;
+}
+
+int CCursorManager::baseSize() const {
+    return m_size > 0 ? m_size : 24;
+}
+
+std::string CCursorManager::activeTheme() const {
+    if (!m_theme.empty())
+        return m_theme;
+    const char* env = getenv("XCURSOR_THEME");
+    return env ? env : "";
 }

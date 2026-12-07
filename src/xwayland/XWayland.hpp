@@ -14,6 +14,8 @@ class CXWaylandServer;
 class CXWM;
 #endif
 
+struct wl_client;
+
 class CXWayland {
   public:
     CXWayland(const bool wantsEnabled);
@@ -22,9 +24,11 @@ class CXWayland {
     UP<CXWaylandServer> m_server;
     UP<CXWM>            m_wm;
 #endif
-    bool enabled();
+    bool  enabled();
+    float scale() const;
+    bool  isXWaylandClient(const wl_client* client) const;
 
-    void setCursor(unsigned char* pixData, uint32_t stride, const Vector2D& size, const Vector2D& hotspot);
+    void  setCursor(unsigned char* pixData, uint32_t stride, const Vector2D& size, const Vector2D& hotspot);
 
   private:
     bool m_enabled = false;

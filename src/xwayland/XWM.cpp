@@ -7,13 +7,17 @@
 #ifndef NO_XWAYLAND
 
 #include <fcntl.h>
+#include <cmath>
 #include <cstring>
+#include <format>
 #include <algorithm>
 #include <unordered_map>
 #include <xcb/xcb_icccm.h>
 
 #include "XWayland.hpp"
 #include "../Compositor.hpp"
+#include "../event/EventBus.hpp"
+#include "../pointer/cursor/CursorManager.hpp"
 #include "../protocols/core/Seat.hpp"
 #include "../managers/eventLoop/EventLoopManager.hpp"
 #include "../managers/SeatManager.hpp"
@@ -1093,8 +1097,11 @@ CXWM::CXWM() : m_connection(makeUnique<CXCBConnection>(g_pXWayland->m_server->m_
 
     m_listeners.newWLSurface     = PROTO::compositor->m_events.newSurface.listen([this](const auto& surface) { onNewSurface(surface); });
     m_listeners.newXShellSurface = PROTO::xwaylandShell->m_events.newSurface.listen([this](const auto& surface) { onNewResource(surface); });
+    m_listeners.monitorLayout    = Event::bus()->m_events.monitor.layoutChanged.listen([this] { updateXResources(); });
+    m_listeners.configReload     = Event::bus()->m_events.config.reloaded.listen([this] { updateXResources(); });
 
     createWMWindow();
+    updateXResources();
 
     xcb_flush(getConnection());
 }
@@ -1304,6 +1311,75 @@ void CXWM::updateWorkArea(int x, int y, int w, int h) {
     uint32_t values[4] = {sc<uint32_t>(x), sc<uint32_t>(y), sc<uint32_t>(w), sc<uint32_t>(h)};
     xcb_change_property(connection, XCB_PROP_MODE_REPLACE, m_screen->root, HYPRATOMS["_NET_WORKAREA"], XCB_ATOM_CARDINAL, 32, 4, values);
     xcb_flush(connection);
+}
+
+static std::string_view trimSpaces(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
+        s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
+        s.remove_suffix(1);
+    return s;
+}
+
+static std::string mergeXResources(std::string_view existing, int dpi, int cursorSize, std::string_view cursorTheme) {
+    while (!existing.empty() && existing.back() == '\0')
+        existing.remove_suffix(1);
+
+    std::string out;
+    out.reserve(existing.size() + 96);
+
+    for (size_t pos = 0; pos < existing.size();) {
+        const size_t           nl   = existing.find('\n', pos);
+        const std::string_view line = nl == std::string_view::npos ? existing.substr(pos) : existing.substr(pos, nl - pos);
+        pos                         = nl == std::string_view::npos ? existing.size() : nl + 1;
+
+        if (line.empty())
+            continue;
+
+        if (const size_t colon = line.find(':'); colon != std::string_view::npos) {
+            const auto key = trimSpaces(line.substr(0, colon));
+            if (key == "Xft.dpi" || key == "Xcursor.size" || (!cursorTheme.empty() && key == "Xcursor.theme"))
+                continue;
+        }
+
+        out += line;
+        out += '\n';
+    }
+
+    out += std::format("Xft.dpi: {}\nXcursor.size: {}\n", dpi, cursorSize);
+    if (!cursorTheme.empty())
+        out += std::format("Xcursor.theme: {}\n", cursorTheme);
+    return out;
+}
+
+void CXWM::updateXResources() {
+    auto* connection = getConnection();
+    if (!connection || !m_screen || !m_screen->root || !g_pXWayland)
+        return;
+
+    const float       scale       = g_pXWayland->scale();
+    const int         dpi         = std::max(96, sc<int>(std::lround(scale * 96.0)));
+    const auto&       cursorMgr   = Pointer::Cursor::mgr();
+    const int         baseCursor  = cursorMgr ? cursorMgr->baseSize() : 24;
+    const int         cursorSize  = std::max(1, sc<int>(std::lround(baseCursor * scale)));
+    const std::string cursorTheme = cursorMgr ? cursorMgr->activeTheme() : "";
+
+    std::string                           existing;
+    const auto                            cookie = xcb_get_property(connection, 0, m_screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 0, 16384);
+    XCBReplyPtr<xcb_get_property_reply_t> reply(xcb_get_property_reply(connection, cookie, nullptr));
+    if (reply && reply->format == 8) {
+        const int len = xcb_get_property_value_length(reply.get());
+        if (len > 0)
+            existing.assign(rc<const char*>(xcb_get_property_value(reply.get())), sc<size_t>(len));
+    }
+
+    const std::string merged = mergeXResources(existing, dpi, cursorSize, cursorTheme);
+    if (merged == existing)
+        return;
+
+    xcb_change_property(connection, XCB_PROP_MODE_REPLACE, m_screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 8, sc<uint32_t>(merged.size()), merged.data());
+    xcb_flush(connection);
+    LOG(Log::DEBUG, "[xwm] Updated RESOURCE_MANAGER (scale={}, Xft.dpi={}, Xcursor.size={})", scale, dpi, cursorSize);
 }
 
 bool CXWM::isWMWindow(xcb_window_t w) {
