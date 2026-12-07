@@ -9,6 +9,7 @@
 #include "../../shared/actions/ConfigActions.hpp"
 
 #include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../layout/algorithm/FloatingAlgorithm.hpp"
 #include "../../../state/MonitorState.hpp"
 #include "../../../state/WorkspaceState.hpp"
 #include "../../../state/workspace/Resolver.hpp"
@@ -593,6 +594,10 @@ static int dsp_center(lua_State* L) {
     return Internal::checkResult(L, CA::center(Internal::windowFromUpval(L, 1)));
 }
 
+static int dsp_snapWindow(lua_State* L) {
+    return Internal::checkResult(L, CA::snapWindow(sc<Layout::eFloatingSnap>(lua_tonumber(L, lua_upvalueindex(1))), Internal::windowFromUpval(L, 2)));
+}
+
 static int dsp_cycleNext(lua_State* L) {
     bool                next        = lua_toboolean(L, lua_upvalueindex(1));
     int                 tiledRaw    = (int)lua_tonumber(L, lua_upvalueindex(2));
@@ -994,6 +999,45 @@ static int hlWindowSwap(lua_State* L) {
 static int hlWindowCenter(lua_State* L) {
     Internal::pushWindowUpval(L, 1);
     lua_pushcclosure(L, dsp_center, 1);
+    return 1;
+}
+
+static int hlWindowSnap(lua_State* L) {
+    std::string edge;
+    int         tableIdx = 0;
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        edge = lua_tostring(L, 1);
+    } else if (lua_istable(L, 1)) {
+        tableIdx = 1;
+        auto e   = Internal::tableOptStr(L, 1, "edge");
+        if (!e)
+            return Internal::configError(L, "hl.window.snap: 'edge' is required");
+        edge = *e;
+    } else {
+        return Internal::configError(L, "hl.window.snap: expected a string or table { edge, window? }");
+    }
+
+    static constexpr std::pair<std::string_view, Layout::eFloatingSnap> EDGES[] = {
+        {"left", Layout::FLOATING_SNAP_LEFT},          {"l", Layout::FLOATING_SNAP_LEFT},
+        {"right", Layout::FLOATING_SNAP_RIGHT},        {"r", Layout::FLOATING_SNAP_RIGHT},
+        {"up", Layout::FLOATING_SNAP_UP},              {"u", Layout::FLOATING_SNAP_UP},
+        {"maximize", Layout::FLOATING_SNAP_UP},        {"down", Layout::FLOATING_SNAP_DOWN},
+        {"d", Layout::FLOATING_SNAP_DOWN},             {"restore", Layout::FLOATING_SNAP_DOWN},
+        {"top_left", Layout::FLOATING_SNAP_TOP_LEFT},  {"tl", Layout::FLOATING_SNAP_TOP_LEFT},
+        {"top_right", Layout::FLOATING_SNAP_TOP_RIGHT},{"tr", Layout::FLOATING_SNAP_TOP_RIGHT},
+        {"bottom_left", Layout::FLOATING_SNAP_BOTTOM_LEFT},   {"bl", Layout::FLOATING_SNAP_BOTTOM_LEFT},
+        {"bottom_right", Layout::FLOATING_SNAP_BOTTOM_RIGHT}, {"br", Layout::FLOATING_SNAP_BOTTOM_RIGHT},
+    };
+    const auto IT = std::ranges::find(EDGES, edge, &std::pair<std::string_view, Layout::eFloatingSnap>::first);
+    if (IT == std::end(EDGES))
+        return Internal::configError(L, "hl.window.snap: invalid edge \"{}\" (expected left/right/up/down/top_left/top_right/bottom_left/bottom_right)", edge);
+
+    lua_pushnumber(L, sc<int>(IT->second));
+    if (tableIdx > 0)
+        Internal::pushWindowUpval(L, tableIdx);
+    else
+        lua_pushnil(L);
+    lua_pushcclosure(L, dsp_snapWindow, 2);
     return 1;
 }
 
@@ -1413,6 +1457,7 @@ void Internal::registerDispatcherBindings(lua_State* L) {
         Internal::setDispatcherFn(L, "move", hlWindowMove, 1);
         Internal::setDispatcherFn(L, "swap", hlWindowSwap, 1);
         Internal::setDispatcherFn(L, "center", hlWindowCenter, 1);
+        Internal::setDispatcherFn(L, "snap", hlWindowSnap, 1);
         Internal::setDispatcherFn(L, "cycle_next", hlWindowCycleNext, 1);
         Internal::setDispatcherFn(L, "tag", hlWindowTag, 1);
         Internal::setDispatcherFn(L, "clear_tags", hlWindowClearTags, 1);

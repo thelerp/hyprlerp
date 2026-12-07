@@ -944,3 +944,135 @@ TEST_F(FloatingEdgeTilingUnit, ManualDropClampsTitlebarBelowTopBar) {
     EXPECT_DOUBLE_EQ(T->position().y, 36.0 + RES.topLeft.y);
     m_monitor->m_reservedArea = {};
 }
+
+TEST_F(FloatingEdgeTilingUnit, SnapOverMaximizedSplitsAvailableSpace) {
+    auto       wMax   = makeWindow({200, 150, 600, 450});
+    auto       wOther = makeWindow({350, 220, 500, 400});
+    const auto TMAX   = wMax->layoutTarget();
+    const auto TOTHER = wOther->layoutTarget();
+
+    Fullscreen::controller()->setFullscreenMode(wMax, FSMODE_MAXIMIZED);
+    ASSERT_TRUE(Fullscreen::controller()->isFullscreen(wMax, FSMODE_MAXIMIZED));
+
+    // Snapping a second window to the left half unmaximizes the maximized sibling into the right half.
+    tileTargetAt(TOTHER, {2, 540});
+    EXPECT_FALSE(Fullscreen::controller()->isFullscreen(wMax));
+    EXPECT_EQ(TOTHER->position(), CBox(0, 0, 960, 1080));
+    EXPECT_EQ(TMAX->position(), CBox(960, 0, 960, 1080));
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(TMAX));
+    EXPECT_EQ(m_floating->m_tiledTargets.at(TMAX).preTileBox, CBox(200, 150, 600, 450));
+
+    // Both halves share a live resizable split seam immediately.
+    EXPECT_EQ(m_floating->resizeDragBegan(TOTHER, CORNER_RIGHT, {960, 540}, true), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TOTHER, {140, 0}, CORNER_RIGHT));
+    EXPECT_EQ(TOTHER->position(), CBox(0, 0, 1100, 1080));
+    EXPECT_EQ(TMAX->position(), CBox(1100, 0, 820, 1080));
+    m_floating->resizeDragEnded(TOTHER);
+
+    // True fullscreen (FSMODE_FULLSCREEN) must not be disturbed when another window snaps.
+    auto       wFull = makeWindow({100, 100, 400, 300});
+    Fullscreen::controller()->setFullscreenMode(wFull, FSMODE_FULLSCREEN);
+    EXPECT_TRUE(m_floating->snapTarget(TOTHER, FLOATING_SNAP_RIGHT));
+    EXPECT_TRUE(Fullscreen::controller()->isFullscreen(wFull, FSMODE_FULLSCREEN));
+}
+
+TEST_F(FloatingEdgeTilingUnit, KeyboardSnapActions) {
+    auto       w = makeWindow({300, 200, 500, 400});
+    const auto T = w->layoutTarget();
+
+    // Up maximizes; Left unmaximizes self and snaps left while preserving original preTileBox.
+    EXPECT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_UP));
+    EXPECT_TRUE(Fullscreen::controller()->isFullscreen(w, FSMODE_MAXIMIZED));
+
+    EXPECT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_LEFT));
+    EXPECT_FALSE(Fullscreen::controller()->isFullscreen(w));
+    EXPECT_EQ(T->position(), CBox(0, 0, 960, 1080));
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(m_floating->m_tiledTargets.at(T).preTileBox, CBox(300, 200, 500, 400));
+
+    // Right moves straight to the right half without losing original preTileBox.
+    EXPECT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_RIGHT));
+    EXPECT_EQ(T->position(), CBox(960, 0, 960, 1080));
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(m_floating->m_tiledTargets.at(T).preTileBox, CBox(300, 200, 500, 400));
+
+    // First Down restores from snapped half back to preTileBox; second Down minimizes.
+    EXPECT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_DOWN));
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(T->position(), CBox(300, 200, 500, 400));
+    EXPECT_FALSE(w->isMinimized());
+
+    EXPECT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_DOWN));
+    EXPECT_TRUE(w->isMinimized());
+}
+
+TEST_F(FloatingEdgeTilingUnit, KeyboardSnapSwapsOppositeHalfAndLeavesThirdWindowIndependent) {
+    auto       wLeft  = makeWindow({100, 120, 500, 400});
+    auto       wRight = makeWindow({700, 160, 450, 380});
+    const auto TL     = wLeft->layoutTarget();
+    const auto TR     = wRight->layoutTarget();
+
+    ASSERT_TRUE(m_floating->snapTarget(TL, FLOATING_SNAP_LEFT));
+    ASSERT_TRUE(m_floating->snapTarget(TR, FLOATING_SNAP_RIGHT));
+    EXPECT_EQ(TL->position(), CBox(0, 0, 960, 1080));
+    EXPECT_EQ(TR->position(), CBox(960, 0, 960, 1080));
+
+    // Resize split to 1200 / 720, then press Super+Right on the left window -> swaps sides and mirrors widths.
+    EXPECT_EQ(m_floating->resizeDragBegan(TL, CORNER_RIGHT, {960, 540}, true), 1);
+    EXPECT_TRUE(m_floating->resizeDragMoved(TL, {240, 0}, CORNER_RIGHT));
+    m_floating->resizeDragEnded(TL);
+    ASSERT_EQ(TL->position(), CBox(0, 0, 1200, 1080));
+    ASSERT_EQ(TR->position(), CBox(1200, 0, 720, 1080));
+
+    EXPECT_TRUE(m_floating->snapTarget(TL, FLOATING_SNAP_RIGHT));
+    EXPECT_EQ(TL->position(), CBox(720, 0, 1200, 1080));
+    EXPECT_EQ(TR->position(), CBox(0, 0, 720, 1080));
+    EXPECT_EQ(m_floating->m_tiledTargets.at(TL).preTileBox, CBox(100, 120, 500, 400));
+    EXPECT_EQ(m_floating->m_tiledTargets.at(TR).preTileBox, CBox(700, 160, 450, 380));
+
+    // Swap back with Super+Left on TL -> returns to 1200 / 720.
+    EXPECT_TRUE(m_floating->snapTarget(TL, FLOATING_SNAP_LEFT));
+    EXPECT_EQ(TL->position(), CBox(0, 0, 1200, 1080));
+    EXPECT_EQ(TR->position(), CBox(1200, 0, 720, 1080));
+
+    // A 3rd un-snapped floating window snapping Left claims the Left half on top without moving the Right sibling.
+    auto       wThird = makeWindow({400, 300, 500, 400});
+    const auto T3     = wThird->layoutTarget();
+    EXPECT_TRUE(m_floating->snapTarget(T3, FLOATING_SNAP_LEFT));
+    EXPECT_EQ(T3->position(), CBox(0, 0, 960, 1080));
+    EXPECT_EQ(TR->position(), CBox(1200, 0, 720, 1080));
+}
+
+TEST_F(FloatingEdgeTilingUnit, SwapRaisesPartnerAboveBuriedSibling) {
+    auto       wA = makeWindow({100, 100, 500, 400});
+    auto       wB = makeWindow({200, 100, 500, 400});
+    auto       wC = makeWindow({300, 100, 500, 400});
+    const auto TA = wA->layoutTarget();
+    const auto TB = wB->layoutTarget();
+    const auto TC = wC->layoutTarget();
+
+    // CWindow::create registers windows in stacking order: A (bottom), B (middle), C (top).
+    const auto& wins = Desktop::windowState()->windows();
+
+    // A | B, then C snaps Right over B -> visually A | C.
+    ASSERT_TRUE(m_floating->snapTarget(TA, FLOATING_SNAP_LEFT));
+    ASSERT_TRUE(m_floating->snapTarget(TB, FLOATING_SNAP_RIGHT));
+    ASSERT_TRUE(m_floating->snapTarget(TC, FLOATING_SNAP_RIGHT));
+
+    // Swap C (Right) -> Left: C swaps with A, and A must be raised above buried B.
+    ASSERT_TRUE(m_floating->snapTarget(TC, FLOATING_SNAP_LEFT));
+    EXPECT_EQ(TC->position(), CBox(0, 0, 960, 1080));
+    EXPECT_EQ(TA->position(), CBox(960, 0, 960, 1080));
+    EXPECT_EQ(TB->position(), CBox(960, 0, 960, 1080));
+    const auto posA = std::ranges::find(wins, wA) - wins.begin();
+    const auto posB = std::ranges::find(wins, wB) - wins.begin();
+    const auto posC = std::ranges::find(wins, wC) - wins.begin();
+    EXPECT_GT(posA, posB);
+    EXPECT_GT(posC, posA);
+
+    // Next swap on C (Left -> Right) must keep swapping with A, not B.
+    ASSERT_TRUE(m_floating->snapTarget(TC, FLOATING_SNAP_RIGHT));
+    EXPECT_EQ(TC->position(), CBox(960, 0, 960, 1080));
+    EXPECT_EQ(TA->position(), CBox(0, 0, 960, 1080));
+    EXPECT_EQ(TB->position(), CBox(960, 0, 960, 1080));
+}

@@ -44,6 +44,10 @@ void IFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& pointer) 
     ;
 }
 
+bool IFloatingAlgorithm::snapTarget(SP<ITarget> target, eFloatingSnap snap) {
+    return false;
+}
+
 uint8_t IFloatingAlgorithm::resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge) {
     return 0;
 }

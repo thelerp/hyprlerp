@@ -21,6 +21,17 @@ namespace Layout {
         float goalAlpha = 0;
     };
 
+    enum eFloatingSnap : uint8_t {
+        FLOATING_SNAP_LEFT = 0,
+        FLOATING_SNAP_RIGHT,
+        FLOATING_SNAP_UP,
+        FLOATING_SNAP_DOWN,
+        FLOATING_SNAP_TOP_LEFT,
+        FLOATING_SNAP_TOP_RIGHT,
+        FLOATING_SNAP_BOTTOM_LEFT,
+        FLOATING_SNAP_BOTTOM_RIGHT,
+    };
+
     class IFloatingAlgorithm : public IModeAlgorithm {
       public:
         virtual ~IFloatingAlgorithm() = default;
@@ -43,6 +54,7 @@ namespace Layout {
         virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragEnded(SP<ITarget> target, const Vector2D& pointer);
+        virtual bool                             snapTarget(SP<ITarget> target, eFloatingSnap snap);
         virtual uint8_t                          resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge);
         virtual bool                             resizeDragMoved(SP<ITarget> target, const Vector2D& delta, eRectCorner corner);
         virtual void                             resizeDragEnded(SP<ITarget> target);

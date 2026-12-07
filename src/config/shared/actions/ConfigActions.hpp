@@ -14,6 +14,10 @@ namespace Fullscreen {
     enum eFullscreenMode : int8_t;
 }
 
+namespace Layout {
+    enum eFloatingSnap : uint8_t;
+}
+
 namespace Config::Actions {
     struct SActionResult {
         bool passEvent = false;
@@ -56,6 +60,7 @@ namespace Config::Actions {
     ActionResult focusCurrentOrLast();
     ActionResult focusUrgentOrLast();
     ActionResult center(std::optional<PHLWINDOW> window = std::nullopt /* Active */);
+    ActionResult snapWindow(Layout::eFloatingSnap snap, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult moveCursorToCorner(int corner, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult resize(const Vector2D& size, bool relative = false, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
     ActionResult move(const Vector2D& pos, bool relative = false, std::optional<PHLWINDOW> window = std::nullopt /* Active */);

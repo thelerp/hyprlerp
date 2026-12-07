@@ -35,6 +35,7 @@
 #include "../../../helpers/MiscFunctions.hpp"
 #include "../../../managers/XWaylandManager.hpp"
 #include "../../../layout/algorithm/Algorithm.hpp"
+#include "../../../layout/algorithm/FloatingAlgorithm.hpp"
 #include "../../../layout/algorithm/tiled/master/MasterAlgorithm.hpp"
 #include "../../../layout/algorithm/tiled/monocle/MonocleAlgorithm.hpp"
 #include "../../../state/MonitorState.hpp"
@@ -675,6 +676,45 @@ ActionResult Actions::center(std::optional<PHLWINDOW> w) {
     g_layoutManager->setTargetGeom(
         CBox{PMONITOR->logicalBoxMinusReserved().middle() - window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) / 2.F, window->layoutTarget()->position().size()},
         window->layoutTarget());
+
+    return {};
+}
+
+ActionResult Actions::snapWindow(Layout::eFloatingSnap snap, std::optional<PHLWINDOW> w) {
+    auto window = xtract(w);
+    if (!window)
+        return {};
+
+    const auto TARGET = window->layoutTarget();
+    const auto SPACE  = TARGET ? TARGET->space() : nullptr;
+
+    if (window->isFloating()) {
+        if (SPACE && SPACE->algorithm() && SPACE->algorithm()->floatingAlgo())
+            SPACE->algorithm()->floatingAlgo()->snapTarget(TARGET, snap);
+        return {};
+    }
+
+    switch (snap) {
+        case Layout::FLOATING_SNAP_UP:
+            if (Fullscreen::controller()->getFullscreenModes(window).internal != Fullscreen::FSMODE_MAXIMIZED)
+                Fullscreen::controller()->setFullscreenMode(window, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
+            break;
+        case Layout::FLOATING_SNAP_DOWN:
+            if (Fullscreen::controller()->isFullscreen(window))
+                Fullscreen::controller()->setFullscreenMode(window, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
+            else
+                window->setMinimized(true);
+            break;
+        case Layout::FLOATING_SNAP_LEFT:
+            if (TARGET)
+                g_layoutManager->moveInDirection(TARGET, "l");
+            break;
+        case Layout::FLOATING_SNAP_RIGHT:
+            if (TARGET)
+                g_layoutManager->moveInDirection(TARGET, "r");
+            break;
+        default: break;
+    }
 
     return {};
 }

@@ -19,6 +19,39 @@ using namespace Layout;
 using namespace Layout::Floating;
 using namespace Layout::Floating::Detail;
 
+namespace {
+    bool isFixedSize(const SP<ITarget>& target) {
+        const auto MIN_HINT = target->minSize();
+        const auto MAX_HINT = target->maxSize();
+        return MIN_HINT && MAX_HINT && MIN_HINT->x == MAX_HINT->x && MIN_HINT->y == MAX_HINT->y;
+    }
+
+    bool isFullHeightColumn(const CBox& outer, const CBox& area) {
+        return std::abs(outer.y - area.y) <= SPLIT_SEAM_TOLERANCE && std::abs(outer.h - area.h) <= SPLIT_SEAM_TOLERANCE &&
+            outer.w >= SPLIT_MIN_CLIENT_SIZE && outer.w <= area.w - SPLIT_MIN_CLIENT_SIZE;
+    }
+
+    bool touchesEdge(const CBox& outer, const CBox& area, bool leftEdge) {
+        return leftEdge ? std::abs(outer.x - area.x) <= SPLIT_SEAM_TOLERANCE
+                        : std::abs((outer.x + outer.w) - (area.x + area.w)) <= SPLIT_SEAM_TOLERANCE;
+    }
+
+    void raisePair(const PHLWINDOW& partner, const PHLWINDOW& focused) {
+        if (!Desktop::windowState())
+            return;
+        Desktop::windowState()->raise(partner);
+        Desktop::windowState()->raise(focused);
+    }
+
+    ptrdiff_t windowZOrder(const PHLWINDOW& win) {
+        if (!Desktop::windowState())
+            return -1;
+        const auto& wins = Desktop::windowState()->windows();
+        const auto  IT   = std::ranges::find(wins, win);
+        return IT == wins.end() ? -1 : std::distance(wins.begin(), IT);
+    }
+}
+
 void CDefaultFloatingAlgorithm::damagePreview() {
     if (!m_previewDamagedBox.empty())
         g_pHyprRenderer->damageBox(m_previewDamagedBox);
@@ -92,12 +125,87 @@ void CDefaultFloatingAlgorithm::setPreviewGoal(const std::optional<CBox>& box, c
     damagePreview();
 }
 
+CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::zoneForSnap(const SP<CSpace>& space, const SP<ITarget>& target, const CBox& area,
+                                                                                  eFloatingSnap snap) const {
+    const double HW           = std::round(area.w / 2.0);
+    const double HH           = std::round(area.h / 2.0);
+    double       leftColW     = HW;
+    double       rightColX    = area.x + HW;
+    double       rightColW    = area.w - HW;
+    bool         haveLeftCol  = false;
+    bool         haveRightCol = false;
+    ptrdiff_t    bestLeftZ    = -2;
+    ptrdiff_t    bestRightZ   = -2;
+
+    for (const auto& weakT : space->targets()) {
+        const auto T = weakT.lock();
+        if (!isActiveTiledSibling(T, target))
+            continue;
+        const CBox OUTER = T->position().addExtents(reservedExtents(T));
+        if (!isFullHeightColumn(OUTER, area))
+            continue;
+        const ptrdiff_t Z = windowZOrder(T->window());
+        if (touchesEdge(OUTER, area, true) && (!haveLeftCol || Z >= bestLeftZ)) {
+            leftColW    = OUTER.w;
+            haveLeftCol = true;
+            bestLeftZ   = Z;
+        } else if (touchesEdge(OUTER, area, false) && (!haveRightCol || Z >= bestRightZ)) {
+            rightColX    = OUTER.x;
+            rightColW    = OUTER.w;
+            haveRightCol = true;
+            bestRightZ   = Z;
+        }
+    }
+
+    SEdgeZoneResult result;
+    switch (snap) {
+        case FLOATING_SNAP_LEFT: {
+            const double W    = (!haveLeftCol && haveRightCol) ? std::max(SPLIT_MIN_CLIENT_SIZE, rightColX - area.x) : HW;
+            result.box        = CBox{area.x, area.y, W, area.h};
+            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_TOP | Desktop::View::TILED_EDGE_BOTTOM;
+            break;
+        }
+        case FLOATING_SNAP_RIGHT: {
+            const double X    = (!haveRightCol && haveLeftCol) ? (area.x + leftColW) : (area.x + HW);
+            result.box        = CBox{X, area.y, (area.x + area.w) - X, area.h};
+            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_TOP | Desktop::View::TILED_EDGE_BOTTOM;
+            break;
+        }
+        case FLOATING_SNAP_TOP_LEFT:
+            result.box        = CBox{area.x, area.y, haveLeftCol ? leftColW : HW, HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_TOP;
+            break;
+        case FLOATING_SNAP_BOTTOM_LEFT:
+            result.box        = CBox{area.x, area.y + HH, haveLeftCol ? leftColW : HW, area.h - HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_BOTTOM;
+            break;
+        case FLOATING_SNAP_TOP_RIGHT:
+            result.box        = CBox{haveRightCol ? rightColX : (area.x + HW), area.y, haveRightCol ? rightColW : (area.w - HW), HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_TOP;
+            break;
+        case FLOATING_SNAP_BOTTOM_RIGHT:
+            result.box        = CBox{haveRightCol ? rightColX : (area.x + HW), area.y + HH, haveRightCol ? rightColW : (area.w - HW), area.h - HH};
+            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_BOTTOM;
+            break;
+        case FLOATING_SNAP_UP:
+            result.box      = area;
+            result.maximize = true;
+            break;
+        default: break;
+    }
+
+    if (result.box && !fitsSizeHints(target, insetForReserved(*result.box, reservedExtents(target))))
+        return {};
+
+    return result;
+}
+
 CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEdgeZone(const SP<ITarget>& target, const Vector2D& pointer) const {
     static auto PENABLED            = CConfigValue<Config::BOOL>("general:floating_edge_tiling");
     static auto PTHRESHOLD          = CConfigValue<Config::INTEGER>("general:floating_edge_threshold");
     static auto PALLOWPINFULLSCREEN = CConfigValue<Config::BOOL>("binds:allow_pin_fullscreen");
 
-    if (!*PENABLED || !target || !target->window())
+    if (!*PENABLED || !target || !target->window() || isFixedSize(target))
         return {};
 
     const auto TARGET_SPACE = target->space() ? target->space() : m_parent->space();
@@ -108,11 +216,6 @@ CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEd
     if (!monitor)
         return {};
 
-    const auto MIN_HINT = target->minSize();
-    const auto MAX_HINT = target->maxSize();
-    if (MIN_HINT && MAX_HINT && MIN_HINT->x == MAX_HINT->x && MIN_HINT->y == MAX_HINT->y)
-        return {};
-
     const CBox MON = monitor->logicalBox();
     if (!MON.containsPoint(pointer))
         return {};
@@ -121,80 +224,26 @@ CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEd
     if (AREA.empty())
         return {};
 
-    const double    THR    = std::max(sc<int>(*PTHRESHOLD), 1);
-    const double    CORNER = THR * EDGE_TILE_CORNER_MULT;
-    const double    HW     = std::round(AREA.w / 2.0);
-    const double    HH     = std::round(AREA.h / 2.0);
+    const double THR        = std::max(sc<int>(*PTHRESHOLD), 1);
+    const double CORNER     = THR * EDGE_TILE_CORNER_MULT;
+    const bool   LEFT_EDGE  = pointer.x <= MON.x + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_LEFT).run();
+    const bool   RIGHT_EDGE = pointer.x >= MON.x + MON.w - THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_RIGHT).run();
 
-    // Match an existing full-height column width when the user has already split-resized.
-    double leftColW     = HW;
-    double rightColX    = AREA.x + HW;
-    double rightColW    = AREA.w - HW;
-    bool   haveLeftCol  = false;
-    bool   haveRightCol = false;
-    for (const auto& weakT : TARGET_SPACE->targets()) {
-        const auto T = weakT.lock();
-        if (!isActiveTiledSibling(T, target))
-            continue;
-        const CBox OUTER = T->position().addExtents(reservedExtents(T));
-        if (std::abs(OUTER.y - AREA.y) > SPLIT_SEAM_TOLERANCE || std::abs(OUTER.h - AREA.h) > SPLIT_SEAM_TOLERANCE)
-            continue;
-        if (OUTER.w < SPLIT_MIN_CLIENT_SIZE || OUTER.w > AREA.w - SPLIT_MIN_CLIENT_SIZE)
-            continue;
-        if (std::abs(OUTER.x - AREA.x) <= SPLIT_SEAM_TOLERANCE) {
-            leftColW    = OUTER.w;
-            haveLeftCol = true;
-        } else if (std::abs((OUTER.x + OUTER.w) - (AREA.x + AREA.w)) <= SPLIT_SEAM_TOLERANCE) {
-            rightColX    = OUTER.x;
-            rightColW    = OUTER.w;
-            haveRightCol = true;
-        }
-    }
-
-    const bool      LEFT_EDGE  = pointer.x <= MON.x + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_LEFT).run();
-    const bool      RIGHT_EDGE = pointer.x >= MON.x + MON.w - THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_RIGHT).run();
-
-    SEdgeZoneResult result;
     if (LEFT_EDGE) {
-        if (pointer.y <= MON.y + CORNER) {
-            result.box        = CBox{AREA.x, AREA.y, haveLeftCol ? leftColW : HW, HH};
-            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_TOP;
-        } else if (pointer.y >= MON.y + MON.h - CORNER) {
-            result.box        = CBox{AREA.x, AREA.y + HH, haveLeftCol ? leftColW : HW, AREA.h - HH};
-            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_BOTTOM;
-        } else {
-            const double W    = (!haveLeftCol && haveRightCol) ? std::max(SPLIT_MIN_CLIENT_SIZE, rightColX - AREA.x) : HW;
-            result.box        = CBox{AREA.x, AREA.y, W, AREA.h};
-            result.tiledEdges = Desktop::View::TILED_EDGE_LEFT | Desktop::View::TILED_EDGE_TOP | Desktop::View::TILED_EDGE_BOTTOM;
-        }
-    } else if (RIGHT_EDGE) {
-        if (pointer.y <= MON.y + CORNER) {
-            result.box        = CBox{haveRightCol ? rightColX : (AREA.x + HW), AREA.y, haveRightCol ? rightColW : (AREA.w - HW), HH};
-            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_TOP;
-        } else if (pointer.y >= MON.y + MON.h - CORNER) {
-            result.box        = CBox{haveRightCol ? rightColX : (AREA.x + HW), AREA.y + HH, haveRightCol ? rightColW : (AREA.w - HW), AREA.h - HH};
-            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_BOTTOM;
-        } else {
-            const double X    = (!haveRightCol && haveLeftCol) ? (AREA.x + leftColW) : (AREA.x + HW);
-            const double W    = (AREA.x + AREA.w) - X;
-            result.box        = CBox{X, AREA.y, W, AREA.h};
-            result.tiledEdges = Desktop::View::TILED_EDGE_RIGHT | Desktop::View::TILED_EDGE_TOP | Desktop::View::TILED_EDGE_BOTTOM;
-        }
-    } else if (pointer.y <= MON.y + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_UP).run()) {
+        const auto SNAP = pointer.y <= MON.y + CORNER ? FLOATING_SNAP_TOP_LEFT : (pointer.y >= MON.y + MON.h - CORNER ? FLOATING_SNAP_BOTTOM_LEFT : FLOATING_SNAP_LEFT);
+        return zoneForSnap(TARGET_SPACE, target, AREA, SNAP);
+    }
+    if (RIGHT_EDGE) {
+        const auto SNAP = pointer.y <= MON.y + CORNER ? FLOATING_SNAP_TOP_RIGHT : (pointer.y >= MON.y + MON.h - CORNER ? FLOATING_SNAP_BOTTOM_RIGHT : FLOATING_SNAP_RIGHT);
+        return zoneForSnap(TARGET_SPACE, target, AREA, SNAP);
+    }
+    if (pointer.y <= MON.y + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_UP).run()) {
         if ((target->window()->m_state & Desktop::View::WINDOW_STATE_PINNED) && !*PALLOWPINFULLSCREEN)
             return {};
-
-        result.box      = AREA;
-        result.maximize = true;
+        return zoneForSnap(TARGET_SPACE, target, AREA, FLOATING_SNAP_UP);
     }
 
-    if (!result.box)
-        return {};
-
-    if (!fitsSizeHints(target, insetForReserved(*result.box, reservedExtents(target))))
-        return {};
-
-    return result;
+    return {};
 }
 
 void CDefaultFloatingAlgorithm::dragBegan(SP<ITarget> target, const Vector2D& pointer) {
@@ -247,78 +296,258 @@ void CDefaultFloatingAlgorithm::dragEnded(SP<ITarget> target, const Vector2D& po
     if (!ZONE.box || !target || !target->window())
         return;
 
-    if (ZONE.maximize) {
-        m_tiledTargets.erase(target);
-        target->window()->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
-        setTargetGeom(PRE_DRAG_BOX, target);
-        Fullscreen::controller()->setFullscreenMode(target->window(), Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
+    applyEdgeSnap(target, ZONE, PRE_DRAG_BOX);
+}
+
+void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const SEdgeZoneResult& zone, const CBox& preTileBox) {
+    if (!zone.box || !target || !target->window())
+        return;
+
+    const auto WIN = target->window();
+    if (zone.maximize) {
+        CBox restoreBox = preTileBox;
+        if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
+            if (boxMatchesWithin(target->position(), IT->second.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && IT->second.preTileBox.w > 0 && IT->second.preTileBox.h > 0) {
+                restoreBox = IT->second.preTileBox;
+                reclaimSubdividedColumn(target, target->position().copy().addExtents(reservedExtents(target)));
+            }
+            m_tiledTargets.erase(IT);
+        }
+        WIN->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
+        if (!restoreBox.empty())
+            setTargetGeom(restoreBox, target);
+        Fullscreen::controller()->setFullscreenMode(WIN, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
         return;
     }
 
     initAreaIfUnset();
+
+    CBox effectivePreTile = preTileBox;
+    if (Fullscreen::controller()->isFullscreen(WIN)) {
+        Fullscreen::controller()->setFullscreenMode(WIN, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
+        effectivePreTile = target->position();
+    } else if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
+        if (boxMatchesWithin(target->position(), IT->second.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && IT->second.preTileBox.w > 0 && IT->second.preTileBox.h > 0)
+            effectivePreTile = IT->second.preTileBox;
+    }
+
     const auto RESERVED = reservedExtents(target);
-    setTargetGeom(insetForReserved(*ZONE.box, RESERVED), target);
-    target->window()->backend().setTiledEdges(ZONE.tiledEdges);
+    setTargetGeom(insetForReserved(*zone.box, RESERVED), target);
+    WIN->backend().setTiledEdges(zone.tiledEdges);
 
     const CBox TILED_BOX = target->position();
     const CBox OUTER_BOX = TILED_BOX.copy().addExtents(RESERVED);
-    const CBox AREA      = m_parent->space()->workArea(true);
+    const auto SPACE     = m_parent ? m_parent->space() : nullptr;
+    const CBox AREA      = SPACE ? SPACE->workArea(true) : CBox{};
 
     m_tiledTargets[target] = {
-        .preTileBox = PRE_DRAG_BOX,
+        .preTileBox = effectivePreTile,
         .tiledBox   = TILED_BOX,
         .relArea    = relativeToArea(OUTER_BOX, AREA),
     };
 
-    // Shrink any snapped sibling that strictly contains this zone into the remaining half.
-    const auto SPACE = m_parent ? m_parent->space() : nullptr;
+    // Shrink any snapped or maximized sibling that strictly contains this zone into the remaining half.
     if (!SPACE || AREA.empty())
         return;
 
+    auto computeComplement = [&](const CBox& otherOuter, bool allowQuarterHalfSplit) -> std::optional<CBox> {
+        const bool SAME_COL = std::abs(otherOuter.x - OUTER_BOX.x) <= SPLIT_SEAM_TOLERANCE && std::abs(otherOuter.w - OUTER_BOX.w) <= SPLIT_SEAM_TOLERANCE;
+        const bool SAME_ROW = std::abs(otherOuter.y - OUTER_BOX.y) <= SPLIT_SEAM_TOLERANCE && std::abs(otherOuter.h - OUTER_BOX.h) <= SPLIT_SEAM_TOLERANCE;
+
+        if (SAME_COL && otherOuter.h > OUTER_BOX.h + SPLIT_MIN_CLIENT_SIZE) {
+            if (OUTER_BOX.y > otherOuter.y + SPLIT_MIN_CLIENT_SIZE &&
+                std::abs((OUTER_BOX.y + OUTER_BOX.h) - (otherOuter.y + otherOuter.h)) <= SPLIT_SEAM_TOLERANCE)
+                return CBox{otherOuter.x, otherOuter.y, otherOuter.w, OUTER_BOX.y - otherOuter.y};
+            if (std::abs(OUTER_BOX.y - otherOuter.y) <= SPLIT_SEAM_TOLERANCE &&
+                OUTER_BOX.y + OUTER_BOX.h < otherOuter.y + otherOuter.h - SPLIT_MIN_CLIENT_SIZE) {
+                const double NEW_Y = OUTER_BOX.y + OUTER_BOX.h;
+                return CBox{otherOuter.x, NEW_Y, otherOuter.w, (otherOuter.y + otherOuter.h) - NEW_Y};
+            }
+        } else if (SAME_ROW && otherOuter.w > OUTER_BOX.w + SPLIT_MIN_CLIENT_SIZE) {
+            if (OUTER_BOX.x > otherOuter.x + SPLIT_MIN_CLIENT_SIZE &&
+                std::abs((OUTER_BOX.x + OUTER_BOX.w) - (otherOuter.x + otherOuter.w)) <= SPLIT_SEAM_TOLERANCE)
+                return CBox{otherOuter.x, otherOuter.y, OUTER_BOX.x - otherOuter.x, otherOuter.h};
+            if (std::abs(OUTER_BOX.x - otherOuter.x) <= SPLIT_SEAM_TOLERANCE &&
+                OUTER_BOX.x + OUTER_BOX.w < otherOuter.x + otherOuter.w - SPLIT_MIN_CLIENT_SIZE) {
+                const double NEW_X = OUTER_BOX.x + OUTER_BOX.w;
+                return CBox{NEW_X, otherOuter.y, (otherOuter.x + otherOuter.w) - NEW_X, otherOuter.h};
+            }
+        } else if (allowQuarterHalfSplit && otherOuter.w > OUTER_BOX.w + SPLIT_MIN_CLIENT_SIZE) {
+            if (std::abs(OUTER_BOX.x - otherOuter.x) <= SPLIT_SEAM_TOLERANCE) {
+                const double NEW_X = OUTER_BOX.x + OUTER_BOX.w;
+                return CBox{NEW_X, otherOuter.y, (otherOuter.x + otherOuter.w) - NEW_X, otherOuter.h};
+            }
+            if (std::abs((OUTER_BOX.x + OUTER_BOX.w) - (otherOuter.x + otherOuter.w)) <= SPLIT_SEAM_TOLERANCE)
+                return CBox{otherOuter.x, otherOuter.y, OUTER_BOX.x - otherOuter.x, otherOuter.h};
+        }
+        return std::nullopt;
+    };
+
     for (const auto& weakOther : SPACE->targets()) {
         const auto OTHER = weakOther.lock();
-        if (!isActiveTiledSibling(OTHER, target))
+        if (!OTHER || OTHER == target || !OTHER->floating())
+            continue;
+        const auto OW = OTHER->window();
+        if (!OW || !OW->mapped() || OW->isHidden() || (OW->m_state & Desktop::View::WINDOW_STATE_PINNED))
             continue;
 
-        const auto OTHER_RES   = reservedExtents(OTHER);
-        const CBox OTHER_OUTER = OTHER->position().addExtents(OTHER_RES);
+        const bool IS_MAXIMIZED = Fullscreen::controller()->getFullscreenModes(OW).internal == Fullscreen::FSMODE_MAXIMIZED;
+        const bool IS_TILED     = !IS_MAXIMIZED && isActiveTiledSibling(OTHER, target);
+        if (!IS_MAXIMIZED && !IS_TILED)
+            continue;
 
-        std::optional<CBox> compOuter;
-        const bool          SAME_COL = std::abs(OTHER_OUTER.x - OUTER_BOX.x) <= SPLIT_SEAM_TOLERANCE && std::abs(OTHER_OUTER.w - OUTER_BOX.w) <= SPLIT_SEAM_TOLERANCE;
-        const bool          SAME_ROW = std::abs(OTHER_OUTER.y - OUTER_BOX.y) <= SPLIT_SEAM_TOLERANCE && std::abs(OTHER_OUTER.h - OUTER_BOX.h) <= SPLIT_SEAM_TOLERANCE;
+        const auto INITIAL_RES = reservedExtents(OTHER);
+        const CBox OTHER_OUTER = IS_MAXIMIZED ? AREA : OTHER->position().addExtents(INITIAL_RES);
+        const auto COMP_OUTER  = computeComplement(OTHER_OUTER, IS_MAXIMIZED);
+        if (!COMP_OUTER)
+            continue;
 
-        if (SAME_COL && OTHER_OUTER.h > OUTER_BOX.h + SPLIT_MIN_CLIENT_SIZE) {
-            if (OUTER_BOX.y > OTHER_OUTER.y + SPLIT_MIN_CLIENT_SIZE &&
-                std::abs((OUTER_BOX.y + OUTER_BOX.h) - (OTHER_OUTER.y + OTHER_OUTER.h)) <= SPLIT_SEAM_TOLERANCE) {
-                compOuter = CBox{OTHER_OUTER.x, OTHER_OUTER.y, OTHER_OUTER.w, OUTER_BOX.y - OTHER_OUTER.y};
-            } else if (std::abs(OUTER_BOX.y - OTHER_OUTER.y) <= SPLIT_SEAM_TOLERANCE &&
-                       OUTER_BOX.y + OUTER_BOX.h < OTHER_OUTER.y + OTHER_OUTER.h - SPLIT_MIN_CLIENT_SIZE) {
-                const double NEW_Y = OUTER_BOX.y + OUTER_BOX.h;
-                compOuter          = CBox{OTHER_OUTER.x, NEW_Y, OTHER_OUTER.w, (OTHER_OUTER.y + OTHER_OUTER.h) - NEW_Y};
+        if (!fitsSizeHints(OTHER, insetForReserved(*COMP_OUTER, INITIAL_RES)))
+            continue;
+
+        if (IS_MAXIMIZED) {
+            Fullscreen::controller()->setFullscreenMode(OW, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
+            const CBox OTHER_PRE   = OTHER->position();
+            const auto OTHER_RES   = reservedExtents(OTHER);
+            const CBox COMP_CLIENT = insetForReserved(*COMP_OUTER, OTHER_RES);
+            if (!fitsSizeHints(OTHER, COMP_CLIENT)) {
+                Fullscreen::controller()->setFullscreenMode(OW, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
+                continue;
             }
-        } else if (SAME_ROW && OTHER_OUTER.w > OUTER_BOX.w + SPLIT_MIN_CLIENT_SIZE) {
-            if (OUTER_BOX.x > OTHER_OUTER.x + SPLIT_MIN_CLIENT_SIZE &&
-                std::abs((OUTER_BOX.x + OUTER_BOX.w) - (OTHER_OUTER.x + OTHER_OUTER.w)) <= SPLIT_SEAM_TOLERANCE) {
-                compOuter = CBox{OTHER_OUTER.x, OTHER_OUTER.y, OUTER_BOX.x - OTHER_OUTER.x, OTHER_OUTER.h};
-            } else if (std::abs(OUTER_BOX.x - OTHER_OUTER.x) <= SPLIT_SEAM_TOLERANCE &&
-                       OUTER_BOX.x + OUTER_BOX.w < OTHER_OUTER.x + OTHER_OUTER.w - SPLIT_MIN_CLIENT_SIZE) {
-                const double NEW_X = OUTER_BOX.x + OUTER_BOX.w;
-                compOuter          = CBox{NEW_X, OTHER_OUTER.y, (OTHER_OUTER.x + OTHER_OUTER.w) - NEW_X, OTHER_OUTER.h};
+            setTargetGeom(COMP_CLIENT, OTHER);
+            OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
+            OTHER->damageEntire();
+            m_tiledTargets[OTHER] = {
+                .preTileBox = OTHER_PRE,
+                .tiledBox   = OTHER->position(),
+                .relArea    = relativeToArea(OTHER->position().copy().addExtents(OTHER_RES), AREA),
+            };
+            raisePair(OW, WIN);
+        } else {
+            const CBox COMP_CLIENT = insetForReserved(*COMP_OUTER, INITIAL_RES);
+            setTargetGeom(COMP_CLIENT, OTHER);
+            OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
+            OTHER->damageEntire();
+            syncTiledRecord(OTHER, INITIAL_RES, AREA);
+        }
+    }
+}
+
+bool CDefaultFloatingAlgorithm::trySwapOppositeHalf(const SP<CSpace>& space, const SP<ITarget>& target, const CBox& area, eFloatingSnap snap) {
+    if (snap != FLOATING_SNAP_LEFT && snap != FLOATING_SNAP_RIGHT)
+        return false;
+
+    const auto WIN = target->window();
+    if (Fullscreen::controller()->isFullscreen(WIN))
+        return false;
+
+    const auto SELF_IT = m_tiledTargets.find(target);
+    if (SELF_IT == m_tiledTargets.end() || !boxMatchesWithin(target->position(), SELF_IT->second.tiledBox, EDGE_TILE_MATCH_TOLERANCE))
+        return false;
+
+    const auto SELF_RES   = reservedExtents(target);
+    const CBox SELF_OUTER = target->position().copy().addExtents(SELF_RES);
+    const bool GOING_RIGHT = snap == FLOATING_SNAP_RIGHT;
+    if (!isFullHeightColumn(SELF_OUTER, area) || !touchesEdge(SELF_OUTER, area, GOING_RIGHT))
+        return false;
+
+    SP<ITarget> partner;
+    ptrdiff_t   bestZ = -2;
+    for (const auto& weakT : space->targets()) {
+        const auto T = weakT.lock();
+        if (!isActiveTiledSibling(T, target))
+            continue;
+        const CBox OUTER = T->position().addExtents(reservedExtents(T));
+        if (!isFullHeightColumn(OUTER, area) || !touchesEdge(OUTER, area, !GOING_RIGHT))
+            continue;
+        const ptrdiff_t Z = windowZOrder(T->window());
+        if (!partner || Z >= bestZ) {
+            partner = T;
+            bestZ   = Z;
+        }
+    }
+    if (!partner)
+        return false;
+
+    const double SELF_W      = std::clamp(std::round(SELF_OUTER.w), SPLIT_MIN_CLIENT_SIZE, area.w - SPLIT_MIN_CLIENT_SIZE);
+    const double PARTNER_W   = area.w - SELF_W;
+    const CBox   NEW_SELF    = GOING_RIGHT ? CBox{area.x + PARTNER_W, area.y, SELF_W, area.h} : CBox{area.x, area.y, SELF_W, area.h};
+    const CBox   NEW_PARTNER = GOING_RIGHT ? CBox{area.x, area.y, PARTNER_W, area.h} : CBox{area.x + SELF_W, area.y, PARTNER_W, area.h};
+
+    const auto PARTNER_RES    = reservedExtents(partner);
+    const CBox SELF_CLIENT    = insetForReserved(NEW_SELF, SELF_RES);
+    const CBox PARTNER_CLIENT = insetForReserved(NEW_PARTNER, PARTNER_RES);
+    if (!fitsSizeHints(target, SELF_CLIENT) || !fitsSizeHints(partner, PARTNER_CLIENT))
+        return false;
+
+    setTargetGeom(SELF_CLIENT, target);
+    WIN->backend().setTiledEdges(tiledEdgesForBox(NEW_SELF, area));
+    target->damageEntire();
+    syncTiledRecord(target, SELF_RES, area);
+
+    setTargetGeom(PARTNER_CLIENT, partner);
+    partner->window()->backend().setTiledEdges(tiledEdgesForBox(NEW_PARTNER, area));
+    partner->damageEntire();
+    syncTiledRecord(partner, PARTNER_RES, area);
+
+    raisePair(partner->window(), WIN);
+    return true;
+}
+
+bool CDefaultFloatingAlgorithm::snapTarget(SP<ITarget> target, eFloatingSnap snap) {
+    pruneExpiredTargets();
+
+    if (!target || !target->window() || !m_parent || !m_parent->space())
+        return false;
+
+    const auto WIN   = target->window();
+    const auto SPACE = m_parent->space();
+    const CBox AREA  = SPACE->workArea(true);
+    if (AREA.empty())
+        return false;
+
+    if (snap == FLOATING_SNAP_DOWN) {
+        if (Fullscreen::controller()->isFullscreen(WIN)) {
+            Fullscreen::controller()->setFullscreenMode(WIN, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
+            return true;
+        }
+        if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
+            const SEdgeTileData RECORD = IT->second;
+            m_tiledTargets.erase(IT);
+            WIN->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
+            if (boxMatchesWithin(target->position(), RECORD.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && RECORD.preTileBox.w > 0 && RECORD.preTileBox.h > 0) {
+                const CBox DEPARTED_OUTER = target->position().copy().addExtents(reservedExtents(target));
+                setTargetGeom(fitBoxInWorkArea(RECORD.preTileBox, target), target);
+                reclaimSubdividedColumn(target, DEPARTED_OUTER);
+                return true;
             }
         }
-
-        if (!compOuter)
-            continue;
-
-        const CBox COMP_CLIENT = insetForReserved(*compOuter, OTHER_RES);
-        if (!fitsSizeHints(OTHER, COMP_CLIENT))
-            continue;
-
-        setTargetGeom(COMP_CLIENT, OTHER);
-        OTHER->window()->backend().setTiledEdges(tiledEdgesForBox(*compOuter, AREA));
-        OTHER->damageEntire();
-        syncTiledRecord(OTHER, OTHER_RES, AREA);
+        WIN->setMinimized(true);
+        return true;
     }
+
+    if (snap == FLOATING_SNAP_UP) {
+        static auto PALLOWPINFULLSCREEN = CConfigValue<Config::BOOL>("binds:allow_pin_fullscreen");
+        if ((WIN->m_state & Desktop::View::WINDOW_STATE_PINNED) && !*PALLOWPINFULLSCREEN)
+            return false;
+        if (Fullscreen::controller()->getFullscreenModes(WIN).internal == Fullscreen::FSMODE_MAXIMIZED)
+            return true;
+        applyEdgeSnap(target, {.box = AREA, .maximize = true}, target->position());
+        return true;
+    }
+
+    if (isFixedSize(target))
+        return false;
+
+    if (trySwapOppositeHalf(SPACE, target, AREA, snap))
+        return true;
+
+    const auto ZONE = zoneForSnap(SPACE, target, AREA, snap);
+    if (!ZONE.box)
+        return false;
+
+    applyEdgeSnap(target, ZONE, target->position());
+    return true;
 }
 
 uint8_t CDefaultFloatingAlgorithm::resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge) {

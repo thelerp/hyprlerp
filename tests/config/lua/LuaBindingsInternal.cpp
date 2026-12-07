@@ -346,6 +346,7 @@ TEST_F(CConfigLuaDispatchers, enforcesFactoryArgumentLimits) {
         {"window.move", "{ direction = 'left' }"},
         {"window.swap", "{ direction = 'left' }"},
         {"window.center", "{}"},
+        {"window.snap", "{ edge = 'left' }"},
         {"window.cycle_next", "{}"},
         {"window.tag", "{ tag = 'test' }"},
         {"window.clear_tags", "{}"},

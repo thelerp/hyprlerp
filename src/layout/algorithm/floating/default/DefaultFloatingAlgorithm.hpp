@@ -38,6 +38,7 @@ namespace Layout::Floating {
         virtual void                             dragBegan(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragMoved(SP<ITarget> target, const Vector2D& pointer);
         virtual void                             dragEnded(SP<ITarget> target, const Vector2D& pointer);
+        virtual bool                             snapTarget(SP<ITarget> target, eFloatingSnap snap) override;
         virtual uint8_t                          resizeDragBegan(SP<ITarget> target, eRectCorner corner, const Vector2D& pointer, bool forcedEdge);
         virtual bool                             resizeDragMoved(SP<ITarget> target, const Vector2D& delta, eRectCorner corner);
         virtual void                             resizeDragEnded(SP<ITarget> target);
@@ -95,6 +96,9 @@ namespace Layout::Floating {
         void                                 reclaimSubdividedColumn(const SP<ITarget>& departed, const CBox& departedOuter);
 
         SEdgeZoneResult                      evaluateEdgeZone(const SP<ITarget>& target, const Vector2D& pointer) const;
+        SEdgeZoneResult                      zoneForSnap(const SP<CSpace>& space, const SP<ITarget>& target, const CBox& area, eFloatingSnap snap) const;
+        bool                                 trySwapOppositeHalf(const SP<CSpace>& space, const SP<ITarget>& target, const CBox& area, eFloatingSnap snap);
+        void                                 applyEdgeSnap(const SP<ITarget>& target, const SEdgeZoneResult& zone, const CBox& preTileBox);
         void                                 setPreviewGoal(const std::optional<CBox>& box, const SP<ITarget>& target);
         void                                 resetPreview();
         void                                 damagePreview();
