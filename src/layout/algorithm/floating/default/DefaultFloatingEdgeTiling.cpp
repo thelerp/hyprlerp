@@ -224,10 +224,18 @@ CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEd
     if (AREA.empty())
         return {};
 
+    auto hasAdjacentMonitorAt = [&](const Vector2D& probe) {
+        for (const auto& m : State::monitorState()->monitors()) {
+            if (m && m != monitor && m->m_enabled && m->logicalBox().containsPoint(probe))
+                return true;
+        }
+        return false;
+    };
+
     const double THR        = std::max(sc<int>(*PTHRESHOLD), 1);
     const double CORNER     = THR * EDGE_TILE_CORNER_MULT;
-    const bool   LEFT_EDGE  = pointer.x <= MON.x + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_LEFT).run();
-    const bool   RIGHT_EDGE = pointer.x >= MON.x + MON.w - THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_RIGHT).run();
+    const bool   LEFT_EDGE  = pointer.x <= MON.x + THR && !hasAdjacentMonitorAt({MON.x - 1.0, pointer.y});
+    const bool   RIGHT_EDGE = pointer.x >= MON.x + MON.w - THR && !hasAdjacentMonitorAt({MON.x + MON.w + 0.5, pointer.y});
 
     if (LEFT_EDGE) {
         const auto SNAP = pointer.y <= MON.y + CORNER ? FLOATING_SNAP_TOP_LEFT : (pointer.y >= MON.y + MON.h - CORNER ? FLOATING_SNAP_BOTTOM_LEFT : FLOATING_SNAP_LEFT);
@@ -237,7 +245,7 @@ CDefaultFloatingAlgorithm::SEdgeZoneResult CDefaultFloatingAlgorithm::evaluateEd
         const auto SNAP = pointer.y <= MON.y + CORNER ? FLOATING_SNAP_TOP_RIGHT : (pointer.y >= MON.y + MON.h - CORNER ? FLOATING_SNAP_BOTTOM_RIGHT : FLOATING_SNAP_RIGHT);
         return zoneForSnap(TARGET_SPACE, target, AREA, SNAP);
     }
-    if (pointer.y <= MON.y + THR && !State::monitorState()->query().relativeTo(monitor).inDirection(Math::DIRECTION_UP).run()) {
+    if (pointer.y <= MON.y + THR && !hasAdjacentMonitorAt({pointer.x, MON.y - 1.0})) {
         if ((target->window()->m_state & Desktop::View::WINDOW_STATE_PINNED) && !*PALLOWPINFULLSCREEN)
             return {};
         return zoneForSnap(TARGET_SPACE, target, AREA, FLOATING_SNAP_UP);
@@ -383,6 +391,8 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
         return std::nullopt;
     };
 
+    std::vector<std::pair<ptrdiff_t, SP<ITarget>>> maximizedCandidates;
+
     for (const auto& weakOther : SPACE->targets()) {
         const auto OTHER = weakOther.lock();
         if (!OTHER || OTHER == target || !OTHER->floating())
@@ -391,45 +401,57 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
         if (!OW || !OW->mapped() || OW->isHidden() || (OW->m_state & Desktop::View::WINDOW_STATE_PINNED))
             continue;
 
-        const bool IS_MAXIMIZED = Fullscreen::controller()->getFullscreenModes(OW).internal == Fullscreen::FSMODE_MAXIMIZED;
-        const bool IS_TILED     = !IS_MAXIMIZED && isActiveTiledSibling(OTHER, target);
-        if (!IS_MAXIMIZED && !IS_TILED)
+        if (Fullscreen::controller()->getFullscreenModes(OW).internal == Fullscreen::FSMODE_MAXIMIZED) {
+            maximizedCandidates.emplace_back(windowZOrder(OW), OTHER);
+            continue;
+        }
+
+        if (!isActiveTiledSibling(OTHER, target))
             continue;
 
         const auto INITIAL_RES = reservedExtents(OTHER);
-        const CBox OTHER_OUTER = IS_MAXIMIZED ? AREA : OTHER->position().addExtents(INITIAL_RES);
-        const auto COMP_OUTER  = computeComplement(OTHER_OUTER, IS_MAXIMIZED);
+        const CBox OTHER_OUTER = OTHER->position().addExtents(INITIAL_RES);
+        const auto COMP_OUTER  = computeComplement(OTHER_OUTER, false);
         if (!COMP_OUTER)
             continue;
 
-        if (!fitsSizeHints(OTHER, insetForReserved(*COMP_OUTER, INITIAL_RES)))
+        const CBox COMP_CLIENT = insetForReserved(*COMP_OUTER, INITIAL_RES);
+        if (!fitsSizeHints(OTHER, COMP_CLIENT))
             continue;
 
-        if (IS_MAXIMIZED) {
-            Fullscreen::controller()->setFullscreenMode(OW, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
-            const CBox OTHER_PRE   = OTHER->position();
-            const auto OTHER_RES   = reservedExtents(OTHER);
-            const CBox COMP_CLIENT = insetForReserved(*COMP_OUTER, OTHER_RES);
-            if (!fitsSizeHints(OTHER, COMP_CLIENT)) {
-                Fullscreen::controller()->setFullscreenMode(OW, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
-                continue;
-            }
-            setTargetGeom(COMP_CLIENT, OTHER);
-            OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
-            OTHER->damageEntire();
-            m_tiledTargets[OTHER] = {
-                .preTileBox = OTHER_PRE,
-                .tiledBox   = OTHER->position(),
-                .relArea    = relativeToArea(OTHER->position().copy().addExtents(OTHER_RES), AREA),
-            };
-            raisePair(OW, WIN);
-        } else {
-            const CBox COMP_CLIENT = insetForReserved(*COMP_OUTER, INITIAL_RES);
-            setTargetGeom(COMP_CLIENT, OTHER);
-            OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
-            OTHER->damageEntire();
-            syncTiledRecord(OTHER, INITIAL_RES, AREA);
+        setTargetGeom(COMP_CLIENT, OTHER);
+        OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
+        OTHER->damageEntire();
+        syncTiledRecord(OTHER, INITIAL_RES, AREA);
+    }
+
+    // Only un-maximize and split the single highest Z-order maximized sibling.
+    std::ranges::sort(maximizedCandidates, [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [_, OTHER] : maximizedCandidates) {
+        const auto OW          = OTHER->window();
+        const auto INITIAL_RES = reservedExtents(OTHER);
+        const auto COMP_OUTER  = computeComplement(AREA, true);
+        if (!COMP_OUTER || !fitsSizeHints(OTHER, insetForReserved(*COMP_OUTER, INITIAL_RES)))
+            continue;
+
+        Fullscreen::controller()->setFullscreenMode(OW, Fullscreen::FSMODE_NONE, std::nullopt, std::nullopt);
+        const CBox OTHER_PRE   = OTHER->position();
+        const auto OTHER_RES   = reservedExtents(OTHER);
+        const CBox COMP_CLIENT = insetForReserved(*COMP_OUTER, OTHER_RES);
+        if (!fitsSizeHints(OTHER, COMP_CLIENT)) {
+            Fullscreen::controller()->setFullscreenMode(OW, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, std::nullopt);
+            continue;
         }
+        setTargetGeom(COMP_CLIENT, OTHER);
+        OW->backend().setTiledEdges(tiledEdgesForBox(*COMP_OUTER, AREA));
+        OTHER->damageEntire();
+        m_tiledTargets[OTHER] = {
+            .preTileBox = OTHER_PRE,
+            .tiledBox   = OTHER->position(),
+            .relArea    = relativeToArea(OTHER->position().copy().addExtents(OTHER_RES), AREA),
+        };
+        raisePair(OW, WIN);
+        break;
     }
 }
 
@@ -513,14 +535,17 @@ bool CDefaultFloatingAlgorithm::snapTarget(SP<ITarget> target, eFloatingSnap sna
         }
         if (const auto IT = m_tiledTargets.find(target); IT != m_tiledTargets.end()) {
             const SEdgeTileData RECORD = IT->second;
+            const CBox          POS    = target->position();
             m_tiledTargets.erase(IT);
             WIN->backend().setTiledEdges(Desktop::View::TILED_EDGE_NONE);
-            if (boxMatchesWithin(target->position(), RECORD.tiledBox, EDGE_TILE_MATCH_TOLERANCE) && RECORD.preTileBox.w > 0 && RECORD.preTileBox.h > 0) {
-                const CBox DEPARTED_OUTER = target->position().copy().addExtents(reservedExtents(target));
+            if (RECORD.preTileBox.w > 0 && RECORD.preTileBox.h > 0) {
+                const bool MATCHED        = boxMatchesWithin(POS, RECORD.tiledBox, EDGE_TILE_MATCH_TOLERANCE);
+                const CBox DEPARTED_OUTER = POS.copy().addExtents(reservedExtents(target));
                 setTargetGeom(fitBoxInWorkArea(RECORD.preTileBox, target), target);
-                reclaimSubdividedColumn(target, DEPARTED_OUTER);
-                return true;
+                if (MATCHED)
+                    reclaimSubdividedColumn(target, DEPARTED_OUTER);
             }
+            return true;
         }
         WIN->setMinimized(true);
         return true;

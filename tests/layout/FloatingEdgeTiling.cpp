@@ -1076,3 +1076,78 @@ TEST_F(FloatingEdgeTilingUnit, SwapRaisesPartnerAboveBuriedSibling) {
     EXPECT_EQ(TA->position(), CBox(0, 0, 960, 1080));
     EXPECT_EQ(TB->position(), CBox(960, 0, 960, 1080));
 }
+
+TEST_F(FloatingEdgeTilingUnit, SnapOverMultipleMaximizedSplitsHighestZOrderOnly) {
+    auto       wLow  = makeWindow({100, 100, 500, 400});
+    auto       wHigh = makeWindow({200, 150, 600, 450});
+    auto       wSnap = makeWindow({300, 200, 500, 400});
+    const auto TLOW  = wLow->layoutTarget();
+    const auto THIGH = wHigh->layoutTarget();
+    const auto TSNAP = wSnap->layoutTarget();
+
+    ASSERT_TRUE(m_floating->snapTarget(TLOW, FLOATING_SNAP_UP));
+    ASSERT_TRUE(m_floating->snapTarget(THIGH, FLOATING_SNAP_UP));
+    ASSERT_EQ(Fullscreen::controller()->getFullscreenModes(wLow).internal, FSMODE_MAXIMIZED);
+    ASSERT_EQ(Fullscreen::controller()->getFullscreenModes(wHigh).internal, FSMODE_MAXIMIZED);
+
+    // Stacking order puts wHigh above wLow; snapping wSnap Left must only un-maximize wHigh.
+    ASSERT_TRUE(m_floating->snapTarget(TSNAP, FLOATING_SNAP_LEFT));
+    EXPECT_EQ(TSNAP->position(), CBox(0, 0, 960, 1080));
+    EXPECT_EQ(Fullscreen::controller()->getFullscreenModes(wHigh).internal, FSMODE_NONE);
+    EXPECT_EQ(THIGH->position(), CBox(960, 0, 960, 1080));
+    EXPECT_TRUE(m_floating->m_tiledTargets.contains(THIGH));
+
+    // Lower maximized sibling must stay untouched and maximized.
+    EXPECT_EQ(Fullscreen::controller()->getFullscreenModes(wLow).internal, FSMODE_MAXIMIZED);
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(TLOW));
+}
+
+TEST_F(FloatingEdgeTilingUnit, SnapDownRestoresResizedTiledWindowWithoutMinimizing) {
+    auto       w = makeWindow({300, 200, 500, 400});
+    const auto T = w->layoutTarget();
+
+    ASSERT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_LEFT));
+    EXPECT_EQ(T->position(), CBox(0, 0, 960, 1080));
+    ASSERT_TRUE(m_floating->m_tiledTargets.contains(T));
+
+    // Manually resize past EDGE_TILE_MATCH_TOLERANCE while keeping the window in m_tiledTargets.
+    m_floating->setTargetGeom({0, 0, 1100, 900}, T);
+    T->warpPositionSize();
+
+    // First Down must restore preTileBox and untile cleanly rather than minimizing.
+    ASSERT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_DOWN));
+    EXPECT_FALSE(w->isMinimized());
+    EXPECT_FALSE(m_floating->m_tiledTargets.contains(T));
+    EXPECT_EQ(T->position(), CBox(300, 200, 500, 400));
+
+    // Second Down now minimizes as usual.
+    ASSERT_TRUE(m_floating->snapTarget(T, FLOATING_SNAP_DOWN));
+    EXPECT_TRUE(w->isMinimized());
+}
+
+TEST_F(FloatingEdgeTilingUnit, StaggeredMultiMonitorAllowsSnapOnExposedSegmentOnly) {
+    m_monitor->m_size      = {1920, 1440};
+    m_monitor->m_pixelSize = m_monitor->m_transformedSize = {1920, 1440};
+    m_space->m_workArea         = {0, 0, 1920, 1440};
+    m_space->m_floatingWorkArea = {0, 0, 1920, 1440};
+
+    // Shorter monitor adjacent on the right covering y in [0, 1080).
+    auto rightMon = makeMonitor("edge-mon-2", {1920, 0}, {1920, 1080});
+    State::monitorState()->m_monitors.push_back(rightMon);
+
+    auto       w = makeWindow({300, 200, 500, 400});
+    const auto T = w->layoutTarget();
+
+    // Shared seam segment (y = 540) must NOT trigger right-edge snap so drags cross monitors smoothly.
+    EXPECT_FALSE(m_floating->evaluateEdgeZone(T, {1918, 540}).box.has_value());
+
+    // Exposed right-edge segment below the shorter monitor (y = 1200) MUST still snap!
+    auto exposedRight = m_floating->evaluateEdgeZone(T, {1918, 1200});
+    ASSERT_TRUE(exposedRight.box.has_value());
+    EXPECT_EQ(*exposedRight.box, CBox(960, 0, 960, 1440));
+
+    // Bottom-right corner on the exposed segment snaps to bottom-right quarter.
+    auto exposedCorner = m_floating->evaluateEdgeZone(T, {1918, 1420});
+    ASSERT_TRUE(exposedCorner.box.has_value());
+    EXPECT_EQ(*exposedCorner.box, CBox(960, 720, 960, 720));
+}

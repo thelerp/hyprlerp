@@ -126,4 +126,42 @@ namespace {
         )lua");
     }
 
+    TEST_F(CLuaJsonTest, RejectsDeepNestingAndOversizedPayload) {
+        runLua(R"lua(
+            -- 50000-deep array nesting bomb must be rejected cleanly before glaze recursion.
+            local bomb = string.rep("[", 50000) .. string.rep("]", 50000)
+            local v, err = hl.json.decode(bomb)
+            assert(v == nil, "expected nil for 50000-deep array")
+            assert(type(err) == "string" and err:find("depth", 1, true) ~= nil, "expected depth error, got: " .. tostring(err))
+
+            -- 257-deep object nesting exceeds MAX_JSON_DECODE_DEPTH (256).
+            local deepObj = string.rep('{"a":', 257) .. '1' .. string.rep('}', 257)
+            v, err = hl.json.decode(deepObj)
+            assert(v == nil, "expected nil for 257-deep object")
+            assert(type(err) == "string" and err:find("depth", 1, true) ~= nil, "expected depth error, got: " .. tostring(err))
+
+            -- Exactly 256-deep array nesting is allowed.
+            local ok256 = string.rep("[", 256) .. "42" .. string.rep("]", 256)
+            v, err = hl.json.decode(ok256)
+            assert(err == nil, "expected 256-deep array to succeed, got: " .. tostring(err))
+            local cur = v
+            for _ = 1, 256 do
+                cur = cur[1]
+            end
+            assert(cur == 42)
+
+            -- Brackets/braces inside quoted JSON strings (with escaped quotes and backslashes) do not count toward depth.
+            local strPayload = '{"s":"' .. string.rep("[", 400) .. '\\"\\\\\\"{{{{' .. '"}'
+            v, err = hl.json.decode(strPayload)
+            assert(err == nil, "expected brackets inside string to succeed, got: " .. tostring(err))
+            assert(type(v) == "table" and type(v.s) == "string" and #v.s > 400)
+
+            -- Payload exceeding 16 MiB must be rejected before parsing.
+            local huge = '"' .. string.rep("a", 16 * 1024 * 1024) .. '"'
+            v, err = hl.json.decode(huge)
+            assert(v == nil, "expected nil for oversized payload")
+            assert(type(err) == "string" and err:find("16 MiB", 1, true) ~= nil, "expected size error, got: " .. tostring(err))
+        )lua");
+    }
+
 }

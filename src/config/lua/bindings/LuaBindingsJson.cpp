@@ -15,6 +15,45 @@ namespace {
     using GenericJson = glz::generic_json<glz::num_mode::i64>;
 
     constexpr size_t MAX_JSON_DECODE_DEPTH = 256;
+    constexpr size_t MAX_JSON_DECODE_BYTES = 16ULL * 1024ULL * 1024ULL;
+
+    bool validateJsonLimits(std::string_view sv, std::string& err) {
+        if (sv.size() > MAX_JSON_DECODE_BYTES) {
+            err = "JSON payload exceeds maximum size of 16 MiB";
+            return false;
+        }
+
+        size_t depth    = 0;
+        bool   inString = false;
+        bool   escaped  = false;
+
+        for (const char c : sv) {
+            if (inString) {
+                if (escaped)
+                    escaped = false;
+                else if (c == '\\')
+                    escaped = true;
+                else if (c == '"')
+                    inString = false;
+                continue;
+            }
+
+            if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                ++depth;
+                if (depth > MAX_JSON_DECODE_DEPTH) {
+                    err = "maximum JSON nesting depth exceeded";
+                    return false;
+                }
+            } else if (c == '}' || c == ']') {
+                if (depth > 0)
+                    --depth;
+            }
+        }
+
+        return true;
+    }
 
     bool pushJsonValue(lua_State* L, const GenericJson& value, size_t depth, std::string& err) {
         if (depth > MAX_JSON_DECODE_DEPTH) {
@@ -81,6 +120,13 @@ namespace {
         size_t      len = 0;
         const char* raw = lua_tolstring(L, 1, &len);
         const auto  sv  = std::string_view{raw, len};
+
+        std::string limitErr;
+        if (!validateJsonLimits(sv, limitErr)) {
+            lua_pushnil(L);
+            lua_pushlstring(L, limitErr.data(), limitErr.size());
+            return 2;
+        }
 
         GenericJson  parsed{};
         glz::context ctx{};
