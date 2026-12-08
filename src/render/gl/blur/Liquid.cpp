@@ -487,15 +487,22 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     return true;
 }
 
+namespace {
+    std::vector<CLiquidBlurMaterial*> g_liquidMaterials;
+
+    bool boxesMatch(const CBox& a, const CBox& b) {
+        return std::abs(a.x - b.x) < 0.5 && std::abs(a.y - b.y) < 0.5 && std::abs(a.width - b.width) < 0.5 && std::abs(a.height - b.height) < 0.5;
+    }
+}
+
 CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
+    g_liquidMaterials.push_back(this);
+
     if (!Event::bus())
         return;
 
-    m_listeners.renderPre = Event::bus()->m_events.render.pre.listen([this](PHLMONITOR mon) {
-        std::erase_if(m_recentBoxes, [&mon](const auto& entry) { return entry.first.expired() || entry.first.lock() == mon; });
-    });
-
     m_listeners.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
+        std::erase_if(m_recentBoxes, [](const auto& entry) { return entry.first.expired(); });
         if (m_recentBoxes.empty())
             return;
         static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
@@ -535,6 +542,44 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
             m_hasLastPointerDamage = true;
         }
     });
+}
+
+CLiquidBlurMaterial::~CLiquidBlurMaterial() {
+    std::erase(g_liquidMaterials, this);
+}
+
+void CLiquidBlurMaterial::recordRecentBox(const PHLMONITORREF& mon, const CBox& boxPx) const {
+    const auto locked = mon.lock();
+    if (!locked)
+        return;
+    for (const auto& [existingMon, existingBox] : m_recentBoxes) {
+        if (existingMon.lock() == locked && boxesMatch(existingBox, boxPx))
+            return;
+    }
+    if (m_recentBoxes.size() < 64)
+        m_recentBoxes.emplace_back(mon, boxPx);
+}
+
+void CLiquidBlurMaterial::pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegion& frameDamage) {
+    static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
+    if (!*PLIQUIDENABLED) {
+        m_recentBoxes.clear();
+        return;
+    }
+    std::erase_if(m_recentBoxes, [&mon, &frameDamage](const auto& entry) {
+        if (entry.first.expired())
+            return true;
+        if (!mon || entry.first.lock() != mon)
+            return false;
+        // Only expire entries whose full footprint is redrawn in this frame; if still
+        // visible they will re-register during bindLiquidFinish.
+        return CRegion{entry.second.copy().round()}.subtract(frameDamage).empty();
+    });
+}
+
+void Render::GL::pruneLiquidRecentBoxes(PHLMONITOR monitor, const CRegion& frameDamage) {
+    for (auto* mat : g_liquidMaterials)
+        mat->pruneRecentBoxesFor(monitor, frameDamage);
 }
 
 eBlurType CLiquidBlurMaterial::type() const noexcept {
@@ -699,6 +744,10 @@ void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, co
 }
 
 void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const {
+    Render::GL::bindLiquidFinish(m_impl, ctx, shader, context, sdfTexUnit);
+}
+
+void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) {
     const auto cfg = readLiquidConfig();
     shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
     shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
@@ -731,9 +780,9 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
 
-        m_impl.setActiveTexture(GL_TEXTURE0 + sdfTexUnit);
+        impl.setActiveTexture(GL_TEXTURE0 + sdfTexUnit);
         sdfTex->bind();
-        m_impl.setActiveTexture(GL_TEXTURE0);
+        impl.setActiveTexture(GL_TEXTURE0);
         shader->setUniformInt(SHADER_LIQUID_SDF, sdfTexUnit);
 
         shapeRect = cache->renderBox;
@@ -753,8 +802,9 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
     }
 
     if (effStrength > 0.0F && cfg.rim > 0.0F && ctx.m_data.pMonitor && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && shapeRect.width > 0.0 &&
-        shapeRect.height > 0.0 && m_recentBoxes.size() < 64) {
-        m_recentBoxes.emplace_back(ctx.m_data.pMonitor, shapeRect);
+        shapeRect.height > 0.0) {
+        for (const auto* mat : g_liquidMaterials)
+            mat->recordRecentBox(ctx.m_data.pMonitor, shapeRect);
     }
 
     const auto  scales    = liquidScalesFor(ctx);

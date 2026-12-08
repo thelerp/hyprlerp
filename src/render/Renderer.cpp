@@ -262,13 +262,31 @@ IHyprRenderer::IHyprRenderer() {
         },
         nullptr);
 
+    if (m_seamlessWallpaper && g_pEventLoopManager) {
+        m_seamlessBgReleaseTimer = makeShared<CEventLoopTimer>(
+            std::chrono::seconds(10),
+            [this](SP<CEventLoopTimer>, void*) {
+                m_backgroundResource.reset();
+                m_seamlessWallpaperPath.clear();
+                m_seamlessBgReleased = true;
+                m_seamlessBgReleaseTimer.reset();
+            },
+            nullptr);
+        g_pEventLoopManager->addTimer(m_seamlessBgReleaseTimer);
+    }
+
     g_pEventLoopManager->addTimer(m_renderUnfocusedTimer);
 }
 
+static void cancelLoopTimer(SP<CEventLoopTimer>& timer) {
+    if (timer && g_pEventLoopManager)
+        g_pEventLoopManager->removeTimer(timer);
+    timer.reset();
+}
+
 IHyprRenderer::~IHyprRenderer() {
-    if (m_seamlessReadyFallbackTimer && g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(m_seamlessReadyFallbackTimer);
-    m_seamlessReadyFallbackTimer.reset();
+    cancelLoopTimer(m_seamlessReadyFallbackTimer);
+    cancelLoopTimer(m_seamlessBgReleaseTimer);
     if (m_seamlessReadyFD >= 0) {
         ::close(m_seamlessReadyFD);
         m_seamlessReadyFD = -1;
@@ -277,13 +295,29 @@ IHyprRenderer::~IHyprRenderer() {
         wl_event_source_remove(m_cursorTicker);
 }
 
-void IHyprRenderer::notifySeamlessReady() {
-    if (m_seamlessReadyFallbackTimer && g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(m_seamlessReadyFallbackTimer);
-    m_seamlessReadyFallbackTimer.reset();
-
-    if (m_seamlessReadyFD < 0)
+void IHyprRenderer::notifySeamlessReady(std::optional<MONITORID> monitorId) {
+    if (m_seamlessReadyFD < 0) {
+        cancelLoopTimer(m_seamlessReadyFallbackTimer);
+        m_seamlessReadyMonitors.clear();
         return;
+    }
+
+    if (monitorId.has_value()) {
+        if (!std::ranges::contains(m_seamlessReadyMonitors, *monitorId))
+            m_seamlessReadyMonitors.push_back(*monitorId);
+
+        if (const auto& monState = State::monitorState()) {
+            for (const auto& m : monState->monitors()) {
+                if (!m || !m->m_enabled || m->m_isUnsafeFallback || !m->m_dpmsStatus)
+                    continue;
+                if (!std::ranges::contains(m_seamlessReadyMonitors, m->m_id))
+                    return;
+            }
+        }
+    }
+
+    cancelLoopTimer(m_seamlessReadyFallbackTimer);
+    m_seamlessReadyMonitors.clear();
 
     const int  fd   = std::exchange(m_seamlessReadyFD, -1);
     const char byte = '1';
@@ -1529,12 +1563,8 @@ void IHyprRenderer::renderAllClientsForWorkspace(CRenderContext& ctx, PHLMONITOR
     if (mode != eSceneMode::MONITOR && !pWorkspace)
         return;
 
-    if UNLIKELY (g_pSessionLockManager->isSessionLocked() && !*PSESSIONLOCKXRAY) {
-        // We stop to render workspaces as soon as the lockscreen was sent the "locked" event.
-        // In addition we make sure to stop rendering workspaces after misc:lockdead_screen_delay has passed.
-        if (g_pSessionLockManager->shallConsiderLockMissing() || g_pSessionLockManager->clientLocked())
-            return;
-    }
+    if UNLIKELY (g_pSessionLockManager->isSessionLocked() && !*PSESSIONLOCKXRAY)
+        return;
 
     SRenderModifData RENDERMODIFDATA;
     if (translate != Vector2D{0, 0})
@@ -1733,12 +1763,32 @@ void IHyprRenderer::renderIME(CRenderContext& ctx, PHLMONITOR pMonitor, const Ti
 }
 
 static bool hasOpaqueBackgroundLayer(PHLMONITOR pMonitor) {
-    if (!pMonitor)
+    if (!pMonitor || pMonitor->m_size.x <= 0 || pMonitor->m_size.y <= 0)
         return false;
+    const CBox monLocal = {{}, pMonitor->m_size};
     for (auto const& lsRef : pMonitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND]) {
         auto ls = lsRef.lock();
-        if (ls && ls->mapped() && ls->alpha().value() >= 0.99F)
+        if (!ls || !ls->mapped() || ls->alpha().value() < 0.99F)
+            continue;
+        const auto hlSurf = ls->wlSurface();
+        const auto surf   = hlSurf ? hlSurf->resource() : nullptr;
+        if (!surf || !surf->m_current.texture)
+            continue;
+        if (hlSurf->m_alphaModifier < 0.99F || hlSurf->m_overallOpacity < 0.99F)
+            continue;
+
+        const CBox geom = ls->m_geometry;
+        if (geom.x > 1.0 || geom.y > 1.0 || geom.x + geom.w < monLocal.w - 1.0 || geom.y + geom.h < monLocal.h - 1.0)
+            continue;
+
+        if (surf->m_current.texture->m_opaque)
             return true;
+
+        if (!surf->m_current.opaque.empty() && surf->m_current.size.x > 0 && surf->m_current.size.y > 0) {
+            const CBox monInSurf = monLocal.copy().translate(-geom.pos());
+            if (CRegion{monInSurf}.subtract(surf->m_current.opaque).empty())
+                return true;
+        }
     }
     return false;
 }
@@ -1746,6 +1796,9 @@ static bool hasOpaqueBackgroundLayer(PHLMONITOR pMonitor) {
 SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
 
     if (m_backgroundResourceFailed)
+        return nullptr;
+
+    if (m_seamlessWallpaper && m_seamlessBgReleased)
         return nullptr;
 
     if (!m_backgroundResource) {
@@ -1852,12 +1905,15 @@ void IHyprRenderer::renderBackground(CRenderContext& ctx, PHLMONITOR pMonitor) {
             pMonitor->m_background.reset();
         bool allCovered = true;
         for (auto const& m : State::monitorState()->monitors()) {
+            if (!m || !m->m_enabled)
+                continue;
             if (!hasOpaqueBackgroundLayer(m)) {
                 allCovered = false;
                 break;
             }
         }
         if (allCovered) {
+            cancelLoopTimer(m_seamlessBgReleaseTimer);
             m_seamlessWallpaper = false;
             m_seamlessWallpaperPath.clear();
             m_backgroundResource.reset();
@@ -2202,9 +2258,11 @@ void IHyprRenderer::renderLockscreen(CRenderContext& ctx, PHLMONITOR pMonitor, c
         return;
     }
 
-    const bool RENDERPRIMER = g_pSessionLockManager->shallConsiderLockMissing() || g_pSessionLockManager->clientLocked();
-    if (RENDERPRIMER)
-        renderSessionLockPrimer(ctx, pMonitor);
+    static auto PSESSIONLOCKXRAY = CConfigValue<Config::INTEGER>("misc:session_lock_xray");
+
+    renderSessionLockPrimer(ctx, pMonitor);
+    if (!*PSESSIONLOCKXRAY)
+        g_pSessionLockManager->onLockShieldRenderedOnMonitor(pMonitor->m_id);
 
     const auto PSLS              = g_pSessionLockManager->getSessionLockSurfaceForMonitor(pMonitor->m_id);
     const bool RENDERLOCKMISSING = PSLS.expired() && g_pSessionLockManager->shallConsiderLockMissing();
@@ -2464,7 +2522,7 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
             auto                         state = ctx.saveDrawState();
             CScopeGuard                  restoreBlend{[this, savedBlend] { blend(savedBlend); }};
             CRegion copyDamage = scope->damage.copy();
-            expandBlurDamage(copyDamage);
+            expandBlurDamage(ctx, copyDamage);
             copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
 
             const auto srcGL = dynamicPointerCast<GL::CGLFramebuffer>(renderTarget);
@@ -2854,10 +2912,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     bool renderCursor = true;
 
-    if (!MISSION_ACTIVE && pMonitor->m_solitaryClient && (!finalDamage.empty() || *PSOLDAMAGE))
+    if (!MISSION_ACTIVE && pMonitor->m_solitaryClient && (!finalDamage.empty() || *PSOLDAMAGE)) {
+        if (g_pMissionControl)
+            g_pMissionControl->clearRenderedFrame(pMonitor);
         renderWindow(ctx, pMonitor->m_solitaryClient.lock(), pMonitor, pMonitor->m_solitaryClient->presentation().renderPresentation(), NOW, false,
                      RENDER_PASS_MAIN /* solitary = no popups */);
-    else if (!finalDamage.empty()) {
+    } else if (!finalDamage.empty()) {
         const bool    IS_MIRROR = pMonitor->isMirror();
         CMonitorScene scene(pMonitor);
         scene.draw(ctx, NOW);

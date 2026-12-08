@@ -11,8 +11,12 @@
 #include "../../managers/eventLoop/EventLoopManager.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../desktop/state/FocusState.hpp"
+#include "../../desktop/view/window/Window.hpp"
+#include "../../desktop/view/window/WindowPresentation.hpp"
+#include "../../protocols/ColorManagement.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../state/MonitorState.hpp"
+#include "../gl/blur/Liquid.hpp"
 #include "RectPassElement.hpp"
 #include "SurfacePassElement.hpp"
 #include "ClearPassElement.hpp"
@@ -138,6 +142,25 @@ namespace {
         out.physBB = bb->copy().scale(pMonitor->m_scale);
 
         BH::mix(h, sc<uint64_t>(type));
+        auto mixSurfaceState = [&](const SP<CWLSurfaceResource>& surfRes) {
+            if (!surfRes)
+                return;
+            BH::mix(h, surfRes->commitSerial());
+            const auto& cur = surfRes->m_current;
+            BH::mix(h, sc<uint64_t>(cur.transform));
+            BH::mix(h, sc<uint64_t>(cur.scale));
+            BH::mix(h, cur.viewport.hasSource ? 1ULL : 0ULL);
+            if (cur.viewport.hasSource)
+                BH::mixBox(h, cur.viewport.source);
+            BH::mix(h, sc<uint64_t>(cur.colorRepresentation.coefficients) | (sc<uint64_t>(cur.colorRepresentation.range) << 8) |
+                        (sc<uint64_t>(cur.colorRepresentation.chromaLocation) << 16));
+            if (const auto cm = surfRes->m_colorManagement.lock(); cm && cm->hasImageDescription()) {
+                const auto& desc = cm->imageDescription();
+                BH::mix(h, reinterpret_cast<uintptr_t>(&desc));
+                BH::mix(h, sc<uint64_t>(desc.transferFunction) | (sc<uint64_t>(desc.primariesNamed) << 8));
+                BH::mixFloat(h, desc.transferFunctionPower);
+            }
+        };
         switch (type) {
             case EK_RECT: {
                 const auto* rect = static_cast<const CRectPassElement*>(el);
@@ -145,6 +168,7 @@ namespace {
                 BH::mixBox(h, rect->m_data.clipBox);
                 BH::mixColor(h, rect->m_data.color);
                 BH::mixRadii(h, rect->m_data.round);
+                BH::mixFloat(h, rect->m_data.roundingPower);
                 BH::mix(h, rect->m_data.blur ? 1ULL : 0ULL);
                 out.baseHash              = h;
                 out.cacheable             = true;
@@ -154,14 +178,16 @@ namespace {
             case EK_TEXTURE: {
                 const auto* tex = static_cast<const CTexPassElement*>(el);
                 BH::mix(h, reinterpret_cast<uintptr_t>(tex->m_data.tex.get()));
-                if (tex->m_data.surface)
-                    BH::mix(h, tex->m_data.surface->commitSerial());
+                if (tex->m_data.tex)
+                    BH::mix(h, sc<uint64_t>(tex->m_data.tex->m_transform));
+                mixSurfaceState(tex->m_data.surface);
                 BH::mixBox(h, tex->m_data.box);
                 BH::mixBox(h, tex->m_data.clipBox);
                 BH::mixFloat(h, tex->m_data.a);
                 BH::mixFloat(h, tex->m_data.overallA);
                 BH::mixRadii(h, tex->m_data.round);
-                BH::mix(h, tex->m_data.blur ? 1ULL : 0ULL);
+                BH::mixFloat(h, tex->m_data.roundingPower);
+                BH::mix(h, (tex->m_data.blur ? 1ULL : 0ULL) | (tex->m_data.cmBackToSRGB ? 2ULL : 0ULL));
                 out.baseHash              = h;
                 out.cacheable             = true;
                 out.needsSelfBackdropHash = tex->m_data.blur;
@@ -172,8 +198,9 @@ namespace {
                 const auto& d    = surf->m_data;
                 BH::mix(h, reinterpret_cast<uintptr_t>(d.surface.get()));
                 BH::mix(h, reinterpret_cast<uintptr_t>(d.texture.get()));
-                if (d.surface)
-                    BH::mix(h, d.surface->commitSerial());
+                if (d.texture)
+                    BH::mix(h, sc<uint64_t>(d.texture->m_transform));
+                mixSurfaceState(d.surface);
                 BH::mixBox(h, surf->getTexBox());
                 BH::mixBox(h, d.clipBox);
                 BH::mixFloat(h, d.alpha);
@@ -182,8 +209,13 @@ namespace {
                     BH::mixFloat(h, ps->m_alphaModifier);
                     BH::mixFloat(h, ps->m_overallOpacity);
                 }
+                if (d.pWindow) {
+                    BH::mixFloat(h, d.pWindow->presentation().dimPercent());
+                    BH::mixFloat(h, d.pWindow->presentation().notRespondingTint());
+                }
                 BH::mixRadii(h, d.rounding);
-                BH::mix(h, (d.blur ? 1ULL : 0ULL) | (d.liquid ? 2ULL : 0ULL) | (d.useBlurShapes ? 4ULL : 0ULL));
+                BH::mixFloat(h, d.roundingPower);
+                BH::mix(h, (d.blur ? 1ULL : 0ULL) | (d.liquid ? 2ULL : 0ULL) | (d.useBlurShapes ? 4ULL : 0ULL) | (d.dontRound ? 8ULL : 0ULL));
                 BH::mixFloat(h, d.blurMask);
                 if (d.useBlurShapes) {
                     BH::mix(h, sc<uint64_t>(d.blurShapes.size()));
@@ -235,7 +267,6 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur) {
     const CBox    monitorBounds = {{}, pMonitor->m_transformedSize};
     const CRegion initialDamage = m_damage.copy().intersect(monitorBounds);
     CRegion       newDamage     = initialDamage.copy();
-    CRegion       activeLiveBlur;
 
     for (auto& el : m_passElements | std::views::reverse) {
 
@@ -264,9 +295,8 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur) {
             auto visibleBlur = elementLiveBlurPixelRegion(el.element.get(), ctx, pMonitor->m_scale);
             visibleBlur.intersect(newDamage);
             if (!visibleBlur.empty()) {
-                g_pHyprRenderer->expandBlurDamage(visibleBlur, 2.F);
+                g_pHyprRenderer->expandBlurDamage(ctx, visibleBlur, 2.F);
                 visibleBlur.intersect(monitorBounds);
-                activeLiveBlur.add(visibleBlur);
                 newDamage.add(visibleBlur.copy().intersect(initialDamage));
             }
         }
@@ -284,13 +314,6 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur) {
                 });
                 opaque = scaledRegion;
             }
-
-            // Opaque surfaces above a live-blur element cull 100% of everything
-            // behind them (including the blur layer). Opaque surfaces below a
-            // live-blur element preserve the expanded blur footprint above them
-            // while still culling everything outside activeLiveBlur.
-            if (!activeLiveBlur.empty())
-                opaque.subtract(activeLiveBlur);
 
             if (!opaque.empty()) {
                 newDamage.subtract(opaque);
@@ -439,12 +462,12 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     if (willBlur && !*PDEBUGPASS) {
         // Expand damage before intersecting so damage adjacent to blur/refraction updates its edges.
         CRegion affectedBlur = m_damage.copy();
-        g_pHyprRenderer->expandBlurDamage(affectedBlur);
+        g_pHyprRenderer->expandBlurDamage(ctx, affectedBlur);
         affectedBlur.intersect(blurRegion);
 
         ctx.m_data.finalDamage = affectedBlur.copy().add(m_damage);
 
-        g_pHyprRenderer->expandBlurDamage(affectedBlur, 1.5F);
+        g_pHyprRenderer->expandBlurDamage(ctx, affectedBlur, 1.5F);
 
         m_damage = affectedBlur.copy().add(m_damage);
     } else
@@ -483,6 +506,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
 
         std::vector<SBlurTarget> blurTargets;
         bool                     activeRenderModif = false;
+
         for (size_t i = 0; i < m_passElements.size(); ++i) {
             const auto& el = m_passElements[i];
             if (el.element->type() == EK_HINTS) {
@@ -498,7 +522,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
             if (queryReg.empty())
                 continue;
             queryReg.scale(mon->m_scale);
-            g_pHyprRenderer->expandBlurDamage(queryReg);
+            g_pHyprRenderer->expandBlurDamage(ctx, queryReg);
             queryReg.intersect(monBounds);
             if (queryReg.empty())
                 continue;
@@ -559,6 +583,9 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
             }
         }
     }
+
+    if (ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && pMonitor)
+        Render::GL::pruneLiquidRecentBoxes(pMonitor.lock(), m_damage);
 
     for (size_t i = 0; i < m_passElements.size(); ++i) {
         auto& el = m_passElements[i];

@@ -3,6 +3,7 @@
 #include "../../pointer/PointerManager.hpp"
 #include "../SeatManager.hpp"
 #include "../SessionLockManager.hpp"
+#include "../overview/MissionControl.hpp"
 #include "../permissions/DynamicPermissionManager.hpp"
 #include "../../protocols/ColorManagement.hpp"
 #include "../../Compositor.hpp"
@@ -282,48 +283,61 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
             l->popupHead()->breadthfirst(hidePopups(popupBaseOffset), nullptr);
     }
 
-    for (auto const& w : Desktop::windowState()->windows()) {
-        if (!w->m_ruleApplicator->noScreenShare().valueOrDefault())
-            continue;
-
-        if (!g_pHyprRenderer->shouldRenderWindow(w, PMONITOR))
-            continue;
-
-        if (w->isHidden())
-            continue;
-
-        const auto PWORKSPACE = w->m_workspace;
-
-        if UNLIKELY (!PWORKSPACE && w->presentation().alphaValue(WINDOW_ALPHA_FADE) * w->presentation().alphaValue(WINDOW_ALPHA_FULLSCREEN) != 0.f)
-            continue;
-
-        const auto renderOffset     = PWORKSPACE && !(w->m_state & WINDOW_STATE_PINNED) ? PWORKSPACE->m_renderOffset->value() : Vector2D{};
-        const auto REALSIZE         = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-        const auto REALPOS          = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + renderOffset;
-        const auto noScreenShareBox = CBox{REALPOS.x, REALPOS.y, std::max(REALSIZE.x, 5.0), std::max(REALSIZE.y, 5.0)}
-                                          .translate(-PMONITOR->m_position)
-                                          .scale(PMONITOR->m_scale)
-                                          .round()
-                                          .translate(-m_session->m_captureBox.pos());
-
-        // seems like rounding doesn't play well with how we manipulate the box position to render regions causing the window to leak through
-        const auto dontRound     = m_session->m_captureBox.pos() != Vector2D() || Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_FULLSCREEN);
-        const auto rounding      = dontRound ? Math::SCornerRadii{} : w->presentation().rounding() * PMONITOR->m_scale;
-        const auto roundingPower = dontRound ? 2.0f : w->presentation().roundingPower();
-
+    auto drawRedaction = [&](const CBox& box, const Math::SCornerRadii& rounding, float roundingPower) {
         g_pHyprRenderer->draw(ctx,
                               CRectPassElement::SRectData{
-                                  .box           = noScreenShareBox,
+                                  .box           = box,
                                   .color         = Colors::BLACK,
                                   .round         = rounding,
                                   .roundingPower = roundingPower,
                               },
-                              noScreenShareBox);
+                              box);
+    };
 
-        if (w->backend().isX11() || !w->popupHead())
-            continue;
+    if (g_pMissionControl && g_pMissionControl->hasRenderedFrame(PMONITOR)) {
+        for (const auto& redact : g_pMissionControl->renderedRedactions()) {
+            const auto noScreenShareBox = redact.boxPx.copy().translate(-m_session->m_captureBox.pos());
+            if (noScreenShareBox.w <= 0 || noScreenShareBox.h <= 0)
+                continue;
 
-        w->popupHead()->breadthfirst(hidePopups(REALPOS), nullptr);
+            const bool dontRound = !redact.rounded || m_session->m_captureBox.pos() != Vector2D();
+            drawRedaction(noScreenShareBox, dontRound ? Math::SCornerRadii{} : redact.rounding, dontRound ? 2.0f : redact.roundingPower);
+        }
+    } else {
+        for (auto const& w : Desktop::windowState()->windows()) {
+            if (!w->m_ruleApplicator->noScreenShare().valueOrDefault())
+                continue;
+
+            if (!g_pHyprRenderer->shouldRenderWindow(w, PMONITOR))
+                continue;
+
+            if (w->isHidden())
+                continue;
+
+            const auto PWORKSPACE = w->m_workspace;
+
+            if UNLIKELY (!PWORKSPACE && w->presentation().alphaValue(WINDOW_ALPHA_FADE) * w->presentation().alphaValue(WINDOW_ALPHA_FULLSCREEN) != 0.f)
+                continue;
+
+            const auto renderOffset     = PWORKSPACE && !(w->m_state & WINDOW_STATE_PINNED) ? PWORKSPACE->m_renderOffset->value() : Vector2D{};
+            const auto REALSIZE         = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+            const auto REALPOS          = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + renderOffset;
+            const auto noScreenShareBox = CBox{REALPOS.x, REALPOS.y, std::max(REALSIZE.x, 5.0), std::max(REALSIZE.y, 5.0)}
+                                              .translate(-PMONITOR->m_position)
+                                              .scale(PMONITOR->m_scale)
+                                              .round()
+                                              .translate(-m_session->m_captureBox.pos());
+
+            // Rounding doesn't align cleanly with region-capture offsets, so disable it when offset or fullscreen.
+            const auto dontRound = m_session->m_captureBox.pos() != Vector2D() || Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_FULLSCREEN);
+            drawRedaction(noScreenShareBox, dontRound ? Math::SCornerRadii{} : w->presentation().rounding() * PMONITOR->m_scale,
+                          dontRound ? 2.0f : w->presentation().roundingPower());
+
+            if (w->backend().isX11() || !w->popupHead())
+                continue;
+
+            w->popupHead()->breadthfirst(hidePopups(REALPOS), nullptr);
+        }
     }
 
     if (m_overlayCursor) {

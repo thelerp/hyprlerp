@@ -408,6 +408,19 @@ void CHyprGLRenderer::expandBlurDamage(CRegion& damage, float multiplier) const 
     }
 }
 
+void CHyprGLRenderer::expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier) const {
+    RASSERT(m_blur, "Cannot expand blur damage without a blur provider");
+    CRegion baseDamage = damage.copy();
+    m_blur->expandDamage(ctx, damage, multiplier);
+    for (const auto& provider : m_variantProviders) {
+        if (!provider)
+            continue;
+        CRegion variantDamage = baseDamage.copy();
+        provider->expandDamage(ctx, variantDamage, multiplier);
+        damage.add(variantDamage);
+    }
+}
+
 bool CHyprGLRenderer::blurProviderIsAnimated(CRenderContext& ctx) const {
     if (m_blur && m_blur->isAnimated(ctx))
         return true;

@@ -46,9 +46,13 @@ namespace Render::GL {
     bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
                             uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, float minStep = 0.F, const CBox& surfaceBox = {});
 
+    void               pruneLiquidRecentBoxes(PHLMONITOR monitor, const CRegion& frameDamage);
+    void               bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit);
+
     class CLiquidBlurMaterial final : public IGLBlurMaterial {
       public:
         explicit CLiquidBlurMaterial(CHyprOpenGLImpl& impl);
+        ~CLiquidBlurMaterial() override;
 
         eBlurType                 type() const noexcept override;
         SBlurMaterialRequirements requirements() const noexcept override;
@@ -65,14 +69,19 @@ namespace Render::GL {
         void                      bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const;
 
       private:
+        void recordRecentBox(const PHLMONITORREF& mon, const CBox& boxPx) const;
+        void pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegion& frameDamage);
+
         CHyprOpenGLImpl&                                           m_impl;
         mutable std::vector<std::pair<PHLMONITORREF, CBox>>        m_recentBoxes;
         Vector2D                                                   m_lastPointerDamagePos;
         bool                                                       m_hasLastPointerDamage = false;
         struct {
-            CHyprSignalListener renderPre;
             CHyprSignalListener mouseMove;
         } m_listeners;
+
+        friend void pruneLiquidRecentBoxes(PHLMONITOR monitor, const CRegion& frameDamage);
+        friend void bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit);
     };
 
     class CLiquidBlurProvider final : public CDualKawaseBlurProvider {

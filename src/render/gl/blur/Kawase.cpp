@@ -28,6 +28,13 @@ namespace {
         tex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         tex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
+
+    void releaseBlurFB(SP<CGLFramebuffer>& fb) {
+        if (!fb)
+            return;
+        fb->release();
+        fb.reset();
+    }
 }
 
 SKawaseCacheStats Render::GL::kawaseCacheStats() {
@@ -77,6 +84,10 @@ float Render::GL::dualKawaseDamageRadius(int64_t size, int64_t passes) {
 
 void CDualKawaseBlurProvider::expandDamage(CRegion& damage, float multiplier) const {
     damage.expand(damageRadius() * multiplier);
+}
+
+void CDualKawaseBlurProvider::expandDamage(const CRenderContext& ctx, CRegion& damage, float multiplier) const {
+    damage.expand((ctx.m_data.pMonitor ? damageRadius(ctx) : damageRadius()) * multiplier);
 }
 
 float CDualKawaseBlurProvider::damageRadius() const {
@@ -148,13 +159,16 @@ CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePy
         if (!ensureFB(found->levels[i], "kawase-mip-" + std::to_string(i), lvlW, lvlH))
             return nullptr;
     }
+    for (int i = clamped + 1; i < sc<int>(found->levels.size()); ++i)
+        releaseBlurFB(found->levels[i]);
 
     if (needHalfUp) {
         const int halfW = std::max(1, (monW + 1) >> 1);
         const int halfH = std::max(1, (monH + 1) >> 1);
         if (!ensureFB(found->halfUp, "kawase-half-up", halfW, halfH))
             return nullptr;
-    }
+    } else
+        releaseBlurFB(found->halfUp);
 
     return found;
 }
@@ -218,6 +232,17 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         source == ctx.m_data.currentFB && !outputDamage.empty();
 
     SMonitorBlurPyramid* pyramid = BLUR_PASSES > 0 ? acquirePyramid(ctx, pyramidFormat, BLUR_PASSES, singlePassHalfUp) : nullptr;
+    if (BLUR_PASSES == 0 && ctx.m_data.pMonitor) {
+        for (auto& p : m_pyramids) {
+            if (p.monitor != ctx.m_data.pMonitor)
+                continue;
+            for (auto& lvl : p.levels)
+                releaseBlurFB(lvl);
+            releaseBlurFB(p.halfUp);
+            p.entries.clear();
+            break;
+        }
+    }
     if (BLUR_PASSES > 0 && !pyramid)
         return nullptr;
 

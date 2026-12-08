@@ -239,6 +239,9 @@ namespace Render {
                                                  const Render::SBlurContext& context = {})       = 0;
         virtual void             refreshBlurProvider()                                           = 0;
         virtual void             expandBlurDamage(CRegion& damage, float multiplier = 1.F) const = 0;
+        virtual void             expandBlurDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
+            expandBlurDamage(damage, multiplier);
+        }
         virtual bool             blurProviderIsAnimated(CRenderContext& ctx) const               = 0;
         virtual bool             blurProviderRequiresLiveBlur() const                            = 0;
         void                     scheduleFrameForAnimatedBlur(CRenderContext& ctx, const CRegion& damage, bool usesPrecomputedBlur);
@@ -252,7 +255,7 @@ namespace Render {
         bool        hasSeamlessWallpaper() const {
             return m_seamlessWallpaper && !m_backgroundResourceFailed;
         }
-        void        notifySeamlessReady();
+        void        notifySeamlessReady(std::optional<MONITORID> monitorId = std::nullopt);
         void        scheduleSeamlessReadyFallback();
 
       protected:
@@ -328,9 +331,12 @@ namespace Render {
         bool                              m_backgroundResourceFailed = false;
         bool                              m_seamlessWallpaper        = false;
         bool                              m_seamlessBgTimedOut       = false;
+        bool                              m_seamlessBgReleased       = false;
         std::string                       m_seamlessWallpaperPath;
         int                               m_seamlessReadyFD          = -1;
+        std::vector<MONITORID>            m_seamlessReadyMonitors;
         SP<CEventLoopTimer>               m_seamlessReadyFallbackTimer;
+        SP<CEventLoopTimer>               m_seamlessBgReleaseTimer;
 
         bool                              m_cursorHidden            = false;
         bool                              m_cursorHiddenByCondition = false;

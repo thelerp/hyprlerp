@@ -248,7 +248,7 @@ namespace {
         EXPECT_TRUE(bgRec->damage.copy().intersect(CBox{240, 0, 760, 1000}).empty());
     }
 
-    TEST_F(CPassOcclusionTest, OpaqueBelowLiveBlurCullsOutsideBlurFootprintAndPreservesInside) {
+    TEST_F(CPassOcclusionTest, OpaqueBelowLiveBlurOccludesBehindWhileRenderingInsideBlurFootprint) {
         Render::CRenderContext ctx;
         initContext(ctx);
         Render::CRenderPass pass;
@@ -271,16 +271,44 @@ namespace {
         pass.render(ctx, CRegion{CBox{0, 0, 1000, 1000}});
 
         EXPECT_TRUE(blurAbove->drawn);
-        EXPECT_TRUE(opaqueBelow->drawn);
+        ASSERT_TRUE(opaqueBelow->drawn);
+        // opaqueBelow itself still renders across the full damage including the blur footprint.
+        EXPECT_FALSE(opaqueBelow->damage.copy().intersect(CBox{80, 80, 240, 240}).empty());
 
-        // Element completely behind opaqueBelow and outside blurAbove's expanded footprint is culled!
+        // Elements strictly behind opaqueBelow are fully occluded even inside blurAbove's footprint.
         EXPECT_FALSE(bgOutsideRec->drawn);
         EXPECT_TRUE(bgOutsideRec->discarded);
+        EXPECT_FALSE(bgFullRec->drawn);
+        EXPECT_TRUE(bgFullRec->discarded);
+    }
 
-        // Fullscreen background behind opaqueBelow is only damaged inside blurAbove's expanded footprint [80, 320]^2.
-        ASSERT_TRUE(bgFullRec->drawn);
-        EXPECT_EQ(bgFullRec->damage.getExtents(), CBox(80, 80, 240, 240));
-        EXPECT_TRUE(bgFullRec->damage.copy().intersect(CBox{400, 0, 600, 1000}).empty());
+    TEST_F(CPassOcclusionTest, PartialOpaqueBelowLiveBlurOccludesCoveredHalfOnly) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+        Render::CRenderPass pass;
+
+        auto                bgRec       = makeShared<SPassRecord>();
+        auto                opaqueBelow = makeShared<SPassRecord>();
+        auto                blurAbove   = makeShared<SPassRecord>();
+
+        // opaqueBelow covers left half [0, 200] x [0, 1000]; blurAbove sits at [100, 300] x [100, 300]
+        // (expanded footprint [80, 320] x [80, 320]).
+        pass.add(makeUnique<CRecordingPassElement>(CBox{0, 0, 1000, 1000}, CRegion{}, false, bgRec));
+        pass.add(makeUnique<CRecordingPassElement>(CBox{0, 0, 200, 1000}, CRegion{CBox{0, 0, 200, 1000}}, false, opaqueBelow));
+        pass.add(makeUnique<CRecordingPassElement>(CBox{100, 100, 200, 200}, CRegion{}, true, blurAbove));
+
+        pass.render(ctx, CRegion{CBox{0, 0, 1000, 1000}});
+
+        ASSERT_TRUE(blurAbove->drawn);
+        ASSERT_TRUE(opaqueBelow->drawn);
+        ASSERT_TRUE(bgRec->drawn);
+
+        // opaqueBelow still renders its portion of the live-blur band [80, 200] x [80, 320].
+        EXPECT_FALSE(opaqueBelow->damage.copy().intersect(CBox{80, 80, 120, 240}).empty());
+        // bgRec is occluded behind opaqueBelow ([0, 200]) even inside the blur band,
+        // while still rendering the uncovered half [200, 320] x [80, 320].
+        EXPECT_TRUE(bgRec->damage.copy().intersect(CBox{0, 0, 200, 1000}).empty());
+        EXPECT_FALSE(bgRec->damage.copy().intersect(CBox{200, 80, 120, 240}).empty());
     }
 
 }

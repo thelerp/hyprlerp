@@ -42,9 +42,13 @@ vec3 liquidTintColorApply(vec3 col, float tintAmount) {
     return mix(mix(vec3(l), col, liquidSaturation), liquidTintColor, tintAmount);
 }
 
+vec3 liquidUnpremul(vec4 c) {
+    return c.rgb / max(c.a, 1e-3);
+}
+
 vec4 liquidTinted(vec4 c) {
-    vec3 col = liquidTintColorApply(c.rgb / max(c.a, 1e-3), liquidTint);
-    return vec4(clamp(col, 0.0, 1.0) * c.a, c.a);
+    vec3 col = liquidTintColorApply(liquidUnpremul(c), liquidTint);
+    return vec4(max(col, 0.0) * c.a, c.a);
 }
 
 vec2 liquidRefractedUV(vec2 baseUV, vec2 dp, vec2 dx, vec2 dy, vec2 uvMin, vec2 uvMax) {
@@ -54,7 +58,8 @@ vec2 liquidRefractedUV(vec2 baseUV, vec2 dp, vec2 dx, vec2 dy, vec2 uvMin, vec2 
 vec3 liquidApplyTint(vec3 refracted, out float luma, out vec3 vivid) {
     luma           = dot(refracted, vec3(0.2126, 0.7152, 0.0722));
     vivid          = mix(vec3(luma), refracted, liquidSaturation);
-    float contrast = mix(1.0 - luma, luma, liquidDark);
+    float sdrLuma  = clamp(luma, 0.0, 1.0);
+    float contrast = mix(1.0 - sdrLuma, sdrLuma, liquidDark);
     float tintGate = smoothstep(0.0, 0.05, liquidTint);
     float effTint  = clamp(liquidTint + 0.06 * contrast * tintGate, 0.0, 0.90);
     return mix(vivid, liquidTintColor, effTint) + mix(0.025, 0.0, liquidDark) * tintGate;
@@ -155,8 +160,8 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         vec4  c = texture(bgTex, safeUV);
         float luma;
         vec3  vivid;
-        vec3  col = liquidApplyGrain(liquidApplyTint(c.rgb / max(c.a, 1e-3), luma, vivid));
-        return vec4(clamp(col, 0.0, 1.0) * c.a, c.a);
+        vec3  col = liquidApplyGrain(liquidApplyTint(liquidUnpremul(c), luma, vivid));
+        return vec4(max(col, 0.0) * c.a, c.a);
     }
 
     float u        = clamp(tS / bz, 0.0, 1.0);
@@ -167,26 +172,30 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     vec2  disp     = (rd.xy / max(-rd.z, 0.30)) * (liquidThickness * shapeScale) * liquidOpticalScale * strength;
 
     float disperse = clamp(liquidDispersion, 0.0, 0.5) * strength;
-    vec4  c;
-    if (disperse <= 1e-3 || dot(disp, disp) < 0.25)
-        c = texture(bgTex, liquidRefractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
-    else {
-        vec3 s0       = texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - disperse), dx, dy, uvMin, uvMax)).rgb;
-        vec3 s1       = texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - 0.5 * disperse), dx, dy, uvMin, uvMax)).rgb;
-        vec4 s2       = texture(bgTex, liquidRefractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
-        vec3 s3       = texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + 0.5 * disperse), dx, dy, uvMin, uvMax)).rgb;
-        vec3 s4       = texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + disperse), dx, dy, uvMin, uvMax)).rgb;
-        vec3 spectral = vec3(
-            0.50 * (s0.r + s1.r),
-            0.25 * s1.g + 0.50 * s2.g + 0.25 * s3.g,
-            0.50 * (s3.b + s4.b)
+    vec3  refracted;
+    float outAlpha;
+    if (disperse <= 1e-3 || dot(disp, disp) < 0.25) {
+        vec4 c    = texture(bgTex, liquidRefractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
+        refracted = liquidUnpremul(c);
+        outAlpha  = c.a;
+    } else {
+        vec3 u0   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - disperse), dx, dy, uvMin, uvMax)));
+        vec3 u1   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 - 0.5 * disperse), dx, dy, uvMin, uvMax)));
+        vec4 s2   = texture(bgTex, liquidRefractedUV(baseUV, disp, dx, dy, uvMin, uvMax));
+        vec3 u2   = liquidUnpremul(s2);
+        vec3 u3   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + 0.5 * disperse), dx, dy, uvMin, uvMax)));
+        vec3 u4   = liquidUnpremul(texture(bgTex, liquidRefractedUV(baseUV, disp * (1.0 + disperse), dx, dy, uvMin, uvMax)));
+        refracted = vec3(
+            0.50 * (u0.r + u1.r),
+            0.25 * u1.g + 0.50 * u2.g + 0.25 * u3.g,
+            0.50 * (u3.b + u4.b)
         );
-        c             = vec4(spectral, s2.a);
+        outAlpha  = s2.a;
     }
 
     float luma;
     vec3  vivid;
-    vec3  col = liquidApplyTint(c.rgb / max(c.a, 1e-3), luma, vivid);
+    vec3  col = liquidApplyTint(refracted, luma, vivid);
 
     float rim     = clamp(liquidRim, 0.0, 2.0) * strength;
     float sp      = clamp(liquidSplay, 0.0, 1.0);
@@ -215,8 +224,8 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     float rimHeadroom = mix(1.0, 0.65, smoothstep(0.72, 0.98, luma));
     vec3  spillRim    = mix(liquidRimCol, clamp(vivid * 1.45 + 0.22, 0.0, 1.0), 0.34);
     float rimAmt      = clamp(rimMask * rim * rimHeadroom, 0.0, 0.90);
-    col               = mix(col, spillRim, rimAmt * 0.40) + spillRim * (rimAmt * 0.60) * (1.0 - col * 0.40);
+    col               = mix(col, spillRim, rimAmt * 0.40) + spillRim * (rimAmt * 0.60) * (1.0 - clamp(col, 0.0, 1.0) * 0.40);
 
     col = liquidApplyGrain(col);
-    return vec4(clamp(col, 0.0, 1.0) * c.a, c.a);
+    return vec4(max(col, 0.0) * outAlpha, outAlpha);
 }

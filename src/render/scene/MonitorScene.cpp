@@ -27,8 +27,11 @@ void CMonitorScene::draw(CRenderContext& ctx, const Time::steady_tp& now) {
     const CBox GEOMETRY = {0, 0, sc<int>(MONITOR->m_transformedSize.x), sc<int>(MONITOR->m_transformedSize.y)};
     if (g_pMissionControl && g_pMissionControl->shouldRender(MONITOR))
         g_pMissionControl->render(ctx, MONITOR, now);
-    else
+    else {
+        if (g_pMissionControl)
+            g_pMissionControl->clearRenderedFrame(MONITOR);
         g_pHyprRenderer->renderWorkspace(ctx, MONITOR, MONITOR->m_activeWorkspace, now, GEOMETRY);
+    }
     g_pHyprRenderer->renderLockscreen(ctx, MONITOR, now, GEOMETRY);
 
     // Render IME above the lockscreen so it can be used to unlock the session.

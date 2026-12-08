@@ -1642,7 +1642,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         bctx.shape           = data.liquidDirectShape;
         bctx.blurShapes      = data.blurShapes;
         const SBlurMaterialContext mctx{.blurContext = bctx, .outputDamage = ctx.m_data.damage, .strength = data.liquidDirectStrength};
-        CLiquidBlurMaterial(*this).bindFinishToUnit(ctx, shader, mctx, 2);
+        Render::GL::bindLiquidFinish(*this, ctx, shader, mctx, 2);
     }
 
     if (shaderFeatures & SH_FEAT_BLUR_MATTE) {

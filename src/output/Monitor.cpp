@@ -184,7 +184,7 @@ void CMonitor::onConnect(bool noRule) {
         }
 
         if (g_pHyprRenderer)
-            g_pHyprRenderer->notifySeamlessReady();
+            g_pHyprRenderer->notifySeamlessReady(m_id);
 
         if (m_pendingDpmsAnimation) {
             m_pendingDpmsAnimationCounter++;

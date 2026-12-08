@@ -2,6 +2,7 @@
 #include "MissionControlLayout.hpp"
 
 #include "../../config/shared/complex/ComplexDataTypes.hpp"
+#include "../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../desktop/state/WindowState.hpp"
 #include "../../desktop/view/LayerSurface.hpp"
@@ -460,6 +461,21 @@ void CMissionControl::renderWindowCard(Render::CRenderContext& ctx, const PHLMON
     }
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{Render::SRenderModifData{}}));
 
+    if (w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault()) {
+        const CBox cardBoxPx{
+            std::floor(dstPos.x),
+            std::floor(dstPos.y),
+            std::max(1.0, std::ceil(fullPx.w * s)),
+            std::max(1.0, std::ceil(fullPx.h * s)),
+        };
+        m_renderedRedactions.push_back({
+            .boxPx         = cardBoxPx,
+            .rounding      = w->presentation().rounding() * s * monScale,
+            .roundingPower = w->presentation().roundingPower(),
+            .rounded       = !Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_FULLSCREEN),
+        });
+    }
+
     if (!m_dragging && p > 0.35 && isCardHighlighted(idx)) {
         // Keep bottom/right inside the opaque crop region to avoid a 1px CSD GL_LINEAR fringe.
         const double scale    = s;
@@ -514,6 +530,16 @@ void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMON
             const CBox clampedClip = winClip.intersection(tbPx);
             if (clampedClip.empty())
                 continue;
+
+            const bool noScreenShare = w->m_ruleApplicator && w->m_ruleApplicator->noScreenShare().valueOrDefault();
+            if (noScreenShare) {
+                m_renderedRedactions.push_back({
+                    .boxPx   = clampedClip,
+                    .rounded = false,
+                });
+                if (!ctx.shouldRenderContent(true))
+                    continue;
+            }
 
             const auto geom    = w->backend().geometry().box;
             const auto mainRes = w->wlSurface()->resource();
@@ -653,9 +679,27 @@ void CMissionControl::renderTopLayers(Render::CRenderContext& ctx, const PHLMONI
     }
 }
 
+bool CMissionControl::hasRenderedFrame(const PHLMONITOR& monitor) const {
+    return monitor && m_renderedMonitor.lock() == monitor;
+}
+
+const std::vector<CMissionControl::SRedactionRect>& CMissionControl::renderedRedactions() const {
+    return m_renderedRedactions;
+}
+
+void CMissionControl::clearRenderedFrame(const PHLMONITOR& monitor) {
+    if (!monitor || m_renderedMonitor.lock() == monitor) {
+        m_renderedMonitor.reset();
+        m_renderedRedactions.clear();
+    }
+}
+
 void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now) {
     if (!monitor)
         return;
+
+    m_renderedMonitor = monitor;
+    m_renderedRedactions.clear();
 
     const double rawP         = currentProgress();
     const double p            = std::clamp(rawP, 0.0, 1.0);

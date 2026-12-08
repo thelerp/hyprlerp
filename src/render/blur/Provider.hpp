@@ -119,6 +119,9 @@ namespace Render {
         virtual bool             requiresLiveBlur() const noexcept              = 0;
 
         virtual void             expandDamage(CRegion& damage, float multiplier = 1.F) const                                                                         = 0;
+        virtual void             expandDamage(const CRenderContext& ctx, CRegion& damage, float multiplier = 1.F) const {
+            expandDamage(damage, multiplier);
+        }
         virtual SP<IFramebuffer> blur(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context = {}) = 0;
 
       protected:
