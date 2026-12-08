@@ -63,6 +63,7 @@ class IKeyboard : public IHID {
     void                              updateLEDs();
     void                              updateLEDs(uint32_t leds);
     Input::ModifierMask               getModifiers();
+    bool                              isModLocked(const char* xkbModName) const;
     void                              updateModifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
     bool                              updateModifiersState(); // rets whether changed
     void                              updateXkbStateWithKey(uint32_t xkbKey, bool pressed);

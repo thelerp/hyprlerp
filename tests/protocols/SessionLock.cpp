@@ -2,9 +2,12 @@
 #include <config/ConfigManager.hpp>
 #include <config/ConfigValue.hpp>
 #include <config/lua/ConfigManager.hpp>
+#include <config/shared/actions/ConfigActions.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <desktop/state/FocusState.hpp>
 #include <event/EventBus.hpp>
+#include <ipc/s1/S1.hpp>
+#include <ipc/s2/S2.hpp>
 #include <managers/SeatManager.hpp>
 #include <managers/SessionLockManager.hpp>
 #include <managers/eventLoop/EventLoopManager.hpp>
@@ -17,10 +20,18 @@
 #include <hyprutils/os/FileDescriptor.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <memory>
+#include <string>
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 #include <ext-session-lock-v1.hpp>
@@ -28,6 +39,38 @@
 #include <wayland.hpp>
 
 using namespace Hyprutils::OS;
+
+class CSessionLockManagerTestAccessor {
+  public:
+    static void beginManagedAuth(CSessionLockManager& mgr, wl_client* client) {
+        mgr.m_managedLockActive = true;
+        mgr.attachAuthorizedClient(client);
+    }
+
+    static wl_client* authorizedClient(const CSessionLockManager& mgr) {
+        return mgr.m_pAuthorizedLockClient;
+    }
+
+    static pid_t managedPid(const CSessionLockManager& mgr) {
+        return mgr.m_managedLockPid;
+    }
+
+    static bool hasRespawnTimer(const CSessionLockManager& mgr) {
+        return mgr.m_respawnTimer != nullptr && !mgr.m_respawnTimer->cancelled();
+    }
+
+    static size_t crashCount(const CSessionLockManager& mgr) {
+        return mgr.m_crashTimestamps.size();
+    }
+
+    static bool scheduleRespawnAt(CSessionLockManager& mgr, Time::steady_tp now) {
+        return mgr.scheduleManagedRespawn(now);
+    }
+
+    static std::chrono::milliseconds backoffForAttempt(size_t attempt) {
+        return CSessionLockManager::respawnBackoffForAttempt(attempt);
+    }
+};
 
 namespace {
     struct SWireMsg {
@@ -257,5 +300,286 @@ namespace {
         EXPECT_TRUE(hasEvent(readWire(recovered.sock.get()), 3, 0)); // locked
         EXPECT_TRUE(PROTO::sessionLock->isLocked());
         EXPECT_TRUE(g_pSessionLockManager->clientLocked());
+    }
+
+    TEST_F(CSessionLockProtocolTest, MiscLockscreenCmdHasExpectedDefault) {
+        const auto defaultCmd = *CConfigValue<std::string>("misc:lockscreen_cmd");
+        EXPECT_EQ(defaultCmd, "qs -c LerpLock");
+    }
+
+    TEST_F(CSessionLockProtocolTest, ManagedLockAcceptsAuthorizedAndRejectsUnauthorized) {
+        STestClient authorized, unauthorizedBefore, unauthorizedWhileLocked;
+        ASSERT_NO_FATAL_FAILURE(authorized.create(m_display.get()));
+        ASSERT_NO_FATAL_FAILURE(unauthorizedBefore.create(m_display.get()));
+        ASSERT_NO_FATAL_FAILURE(unauthorizedWhileLocked.create(m_display.get()));
+
+        PROTO::sessionLock->bindManager(authorized.client, nullptr, 1, 2);
+        PROTO::sessionLock->bindManager(unauthorizedBefore.client, nullptr, 1, 2);
+        PROTO::sessionLock->bindManager(unauthorizedWhileLocked.client, nullptr, 1, 2);
+
+        CSessionLockManagerTestAccessor::beginManagedAuth(*g_pSessionLockManager, authorized.client);
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+
+        // Unauthorized client attempting to lock before authorized client connects must be denied without locking.
+        ASSERT_NO_FATAL_FAILURE(sendWire(unauthorizedBefore.sock.get(), 2, 1, {3}));
+        dispatch();
+        const auto beforeEvents = readWire(unauthorizedBefore.sock.get());
+        EXPECT_TRUE(hasEvent(beforeEvents, 3, 1));  // finished
+        EXPECT_FALSE(hasEvent(beforeEvents, 3, 0)); // must not receive locked
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        // Authorized client acquires the session lock.
+        ASSERT_NO_FATAL_FAILURE(sendWire(authorized.sock.get(), 2, 1, {3}));
+        dispatch();
+        const auto authEvents = readWire(authorized.sock.get());
+        EXPECT_TRUE(hasEvent(authEvents, 3, 0));  // locked
+        EXPECT_FALSE(hasEvent(authEvents, 3, 1)); // not finished
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->clientLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        // Unauthorized client attempting to lock while active must be denied.
+        ASSERT_NO_FATAL_FAILURE(sendWire(unauthorizedWhileLocked.sock.get(), 2, 1, {3}));
+        dispatch();
+        const auto whileEvents = readWire(unauthorizedWhileLocked.sock.get());
+        EXPECT_TRUE(hasEvent(whileEvents, 3, 1));  // finished
+        EXPECT_FALSE(hasEvent(whileEvents, 3, 0)); // must not receive locked
+    }
+
+    TEST_F(CSessionLockProtocolTest, ManagedLockCleanUnlockResetsState) {
+        STestClient authorized, standalone;
+        ASSERT_NO_FATAL_FAILURE(authorized.create(m_display.get()));
+        ASSERT_NO_FATAL_FAILURE(standalone.create(m_display.get()));
+
+        PROTO::sessionLock->bindManager(authorized.client, nullptr, 1, 2);
+        PROTO::sessionLock->bindManager(standalone.client, nullptr, 1, 2);
+
+        CSessionLockManagerTestAccessor::beginManagedAuth(*g_pSessionLockManager, authorized.client);
+        ASSERT_NO_FATAL_FAILURE(sendWire(authorized.sock.get(), 2, 1, {3}));
+        dispatch();
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        // Seed a crash timestamp and verify legitimate unlock_and_destroy resets everything.
+        const auto baseNow = Time::steadyNow();
+        ASSERT_TRUE(CSessionLockManagerTestAccessor::scheduleRespawnAt(*g_pSessionLockManager, baseNow));
+        ASSERT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 1U);
+
+        ASSERT_NO_FATAL_FAILURE(sendWire(authorized.sock.get(), 3, 2)); // unlock_and_destroy
+        dispatch();
+
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_FALSE(g_pSessionLockManager->clientLocked());
+        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        EXPECT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 0U);
+        EXPECT_FALSE(CSessionLockManagerTestAccessor::hasRespawnTimer(*g_pSessionLockManager));
+
+        // After clean unlock, standard unmanaged ext_session_lock_v1 client works normally.
+        ASSERT_NO_FATAL_FAILURE(sendWire(standalone.sock.get(), 2, 1, {3}));
+        dispatch();
+        EXPECT_TRUE(hasEvent(readWire(standalone.sock.get()), 3, 0)); // locked
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
+    }
+
+    TEST_F(CSessionLockProtocolTest, ManagedLockCrashRecoveryBackoffAndCap) {
+        *CConfigValue<Config::INTEGER>("misc:allow_session_lock_restore").ptr() = 0;
+
+        STestClient auth1, auth2, rogue;
+        ASSERT_NO_FATAL_FAILURE(auth1.create(m_display.get()));
+        ASSERT_NO_FATAL_FAILURE(auth2.create(m_display.get()));
+        ASSERT_NO_FATAL_FAILURE(rogue.create(m_display.get()));
+
+        PROTO::sessionLock->bindManager(auth1.client, nullptr, 1, 2);
+        PROTO::sessionLock->bindManager(auth2.client, nullptr, 1, 2);
+        PROTO::sessionLock->bindManager(rogue.client, nullptr, 1, 2);
+
+        CSessionLockManagerTestAccessor::beginManagedAuth(*g_pSessionLockManager, auth1.client);
+        ASSERT_NO_FATAL_FAILURE(sendWire(auth1.sock.get(), 2, 1, {3}));
+        dispatch();
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_TRUE(g_pSessionLockManager->clientLocked());
+
+        // Authorized client crashes without calling unlock_and_destroy.
+        wl_client_destroy(auth1.client);
+        auth1.client = nullptr;
+        auth1.sock.reset();
+        dispatch();
+
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_FALSE(g_pSessionLockManager->clientLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        EXPECT_TRUE(CSessionLockManagerTestAccessor::hasRespawnTimer(*g_pSessionLockManager));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 1U);
+
+        // Unauthorized client cannot hijack the lock during crash recovery.
+        ASSERT_NO_FATAL_FAILURE(sendWire(rogue.sock.get(), 2, 1, {3}));
+        dispatch();
+        EXPECT_TRUE(hasEvent(readWire(rogue.sock.get()), 3, 1));  // finished
+        EXPECT_FALSE(hasEvent(readWire(rogue.sock.get()), 3, 0)); // not locked
+
+        // Respawned authorized client is allowed to re-lock even when misc:allow_session_lock_restore == 0.
+        CSessionLockManagerTestAccessor::beginManagedAuth(*g_pSessionLockManager, auth2.client);
+        ASSERT_NO_FATAL_FAILURE(sendWire(auth2.sock.get(), 2, 1, {3}));
+        dispatch();
+        EXPECT_TRUE(hasEvent(readWire(auth2.sock.get()), 3, 0)); // locked
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->clientLocked());
+
+        // Verify exponential backoff curve.
+        EXPECT_EQ(CSessionLockManagerTestAccessor::backoffForAttempt(1), std::chrono::milliseconds(100));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::backoffForAttempt(2), std::chrono::milliseconds(200));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::backoffForAttempt(3), std::chrono::milliseconds(400));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::backoffForAttempt(4), std::chrono::milliseconds(800));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::backoffForAttempt(5), std::chrono::milliseconds(1600));
+
+        // Verify cap of 5 rapid retries in 30s; 6th crash halts respawn while keeping session locked.
+        const auto t0 = Time::steadyNow();
+        // crashCount is currently 1 (from auth1 crash at ~t0). Add 4 more crashes to reach cap of 5.
+        for (int i = 1; i <= 4; ++i) {
+            EXPECT_TRUE(CSessionLockManagerTestAccessor::scheduleRespawnAt(*g_pSessionLockManager, t0 + std::chrono::seconds(i)));
+        }
+        EXPECT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 5U);
+        EXPECT_TRUE(CSessionLockManagerTestAccessor::hasRespawnTimer(*g_pSessionLockManager));
+
+        // 6th crash within 30s must be rejected (exhausted) while keeping session safely locked!
+        EXPECT_FALSE(CSessionLockManagerTestAccessor::scheduleRespawnAt(*g_pSessionLockManager, t0 + std::chrono::seconds(5)));
+        EXPECT_FALSE(CSessionLockManagerTestAccessor::hasRespawnTimer(*g_pSessionLockManager));
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        // Once the 30s window elapses, retries are allowed again.
+        EXPECT_TRUE(CSessionLockManagerTestAccessor::scheduleRespawnAt(*g_pSessionLockManager, t0 + std::chrono::seconds(36)));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 1U);
+        EXPECT_TRUE(CSessionLockManagerTestAccessor::hasRespawnTimer(*g_pSessionLockManager));
+    }
+
+    TEST_F(CSessionLockProtocolTest, LaunchLockscreenUsesPrivateSocketpairEnvAndIsIdempotent) {
+        const auto tmpDir = std::filesystem::temp_directory_path() / std::format("hyprlerp-locktest-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        std::filesystem::create_directories(tmpDir);
+        const auto envFile = tmpDir / "env.txt";
+
+        const auto cmd   = std::format("printf 'WS=%s\\nAUTH=%s\\nWD=%s\\n' \"$WAYLAND_SOCKET\" \"$LERP_LOCK_COMPOSITOR_AUTH\" \"${{WAYLAND_DISPLAY:-UNSET}}\" > \"{}\"", envFile.string());
+        const auto reply = Config::mgr()->getConfigValue("misc:lockscreen_cmd");
+        ASSERT_NE(reply.dataptr, nullptr);
+        **rc<std::string* const*>(reply.dataptr) = cmd;
+
+        // Set WAYLAND_DISPLAY in parent to confirm child unsets it.
+        const char* prevWD = getenv("WAYLAND_DISPLAY");
+        const std::string savedWD = prevWD ? prevWD : "";
+        const bool hadWD = prevWD != nullptr;
+        setenv("WAYLAND_DISPLAY", "wayland-should-be-unset", 1);
+
+        ASSERT_TRUE(g_pSessionLockManager->launchLockscreen());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        wl_client* const firstClient = CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager);
+        const pid_t      firstPid    = CSessionLockManagerTestAccessor::managedPid(*g_pSessionLockManager);
+        ASSERT_NE(firstClient, nullptr);
+        ASSERT_GT(firstPid, 0);
+
+        // Second call while managed lock is launching/active must be an idempotent no-op.
+        EXPECT_TRUE(g_pSessionLockManager->launchLockscreen());
+        EXPECT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), firstClient);
+        EXPECT_EQ(CSessionLockManagerTestAccessor::managedPid(*g_pSessionLockManager), firstPid);
+
+        int status = 0;
+        ASSERT_EQ(waitpid(firstPid, &status, 0), firstPid);
+        EXPECT_TRUE(WIFEXITED(status));
+        EXPECT_EQ(WEXITSTATUS(status), 0);
+
+        if (hadWD)
+            setenv("WAYLAND_DISPLAY", savedWD.c_str(), 1);
+        else
+            unsetenv("WAYLAND_DISPLAY");
+
+        std::ifstream in(envFile);
+        ASSERT_TRUE(in.good());
+        std::string lineWS, lineAUTH, lineWD;
+        std::getline(in, lineWS);
+        std::getline(in, lineAUTH);
+        std::getline(in, lineWD);
+
+        ASSERT_TRUE(lineWS.starts_with("WS="));
+        EXPECT_GT(std::stoi(lineWS.substr(3)), 2);
+        EXPECT_EQ(lineAUTH, "AUTH=1");
+        EXPECT_EQ(lineWD, "WD=UNSET");
+
+        // Dispatch Wayland loop so child socket EOF tears down unauthorized-before-lock state cleanly.
+        dispatch();
+        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    TEST_F(CSessionLockProtocolTest, HyprctlLockedDispatchAndSocket2Events) {
+        auto prevSock2 = std::move(IPC::Socket2::sock());
+
+        const auto tmpDir = std::filesystem::temp_directory_path() / std::format("hyprlerp-lockipc-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        std::filesystem::create_directories(tmpDir);
+        g_pCompositor->m_instancePath = tmpDir.string();
+
+        IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
+        IPC::Socket1::CSocket1 sock1;
+
+        // Connect a Unix client to Socket2 to verify sessionlock>>1 / sessionlock>>0 events.
+        CFileDescriptor s2Client{socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
+        ASSERT_TRUE(s2Client.isValid());
+        sockaddr_un addr = {.sun_family = AF_UNIX};
+        const auto  s2Path = std::format("{}/.socket2.sock", tmpDir.string());
+        std::strncpy(addr.sun_path, s2Path.c_str(), sizeof(addr.sun_path) - 1);
+        ASSERT_EQ(connect(s2Client.get(), rc<sockaddr*>(&addr), SUN_LEN(&addr)), 0);
+        dispatch();
+
+        auto drainSocket2 = [&]() {
+            std::string           out;
+            std::array<char, 512> buf{};
+            for (;;) {
+                const ssize_t n = recv(s2Client.get(), buf.data(), buf.size(), MSG_DONTWAIT);
+                if (n <= 0)
+                    break;
+                out.append(buf.data(), sc<size_t>(n));
+            }
+            return out;
+        };
+
+        EXPECT_EQ(sock1.invoke("locked"), "false");
+        EXPECT_NE(sock1.invoke("j/locked").find("\"locked\": false"), std::string::npos);
+
+        STestClient locker;
+        ASSERT_NO_FATAL_FAILURE(locker.create(m_display.get()));
+        PROTO::sessionLock->bindManager(locker.client, nullptr, 1, 2);
+
+        ASSERT_NO_FATAL_FAILURE(sendWire(locker.sock.get(), 2, 1, {3}));
+        dispatch();
+
+        EXPECT_EQ(sock1.invoke("locked"), "true");
+        EXPECT_NE(sock1.invoke("j/locked").find("\"locked\": true"), std::string::npos);
+        EXPECT_NE(drainSocket2().find("sessionlock>>1\n"), std::string::npos);
+
+        // `dispatch locksession` while already locked is an idempotent "ok".
+        EXPECT_EQ(sock1.invoke("dispatch locksession"), "ok");
+        EXPECT_TRUE(Config::Actions::lockSession().has_value());
+
+        // Unlock emits sessionlock>>0 and updates `hyprctl locked`.
+        ASSERT_NO_FATAL_FAILURE(sendWire(locker.sock.get(), 3, 2)); // unlock_and_destroy
+        dispatch();
+
+        EXPECT_EQ(sock1.invoke("locked"), "false");
+        EXPECT_NE(sock1.invoke("j/locked").find("\"locked\": false"), std::string::npos);
+        EXPECT_NE(drainSocket2().find("sessionlock>>0\n"), std::string::npos);
+
+        s2Client.reset();
+        IPC::Socket2::sock().reset();
+        IPC::Socket2::sock() = std::move(prevSock2);
+
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
     }
 }

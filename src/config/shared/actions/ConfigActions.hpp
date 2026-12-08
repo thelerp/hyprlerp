@@ -115,6 +115,7 @@ namespace Config::Actions {
     ActionResult moveIntoOrCreateGroup(Math::eDirection dir, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
 
     ActionResult releaseInputCapture();
+    ActionResult lockSession();
 
     class CActionState {
       public:

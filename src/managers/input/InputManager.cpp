@@ -1306,7 +1306,7 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
             PROTO::idle->onActivity();
     });
 
-    keeb->m_keyboardEvents.keymap.listenStatic([keeb = keeb.get()] {
+    keeb->m_keyboardEvents.keymap.listenStatic([this, keeb = keeb.get()] {
         auto       PKEEB  = keeb->m_self.lock();
         const auto LAYOUT = PKEEB->getActiveLayout();
 
@@ -1317,6 +1317,8 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
 
         IPC::Socket2::sock()->postEvent({"activelayout", std::format("{},{}", PKEEB->m_hlName, LAYOUT)});
         Event::bus()->m_events.input.keyboard.layout.emit(PKEEB, LAYOUT);
+
+        updateCapsLockState();
     });
 
     disableAllKeyboards(false);
@@ -1326,6 +1328,7 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
     g_pSeatManager->setKeyboard(keeb);
 
     keeb->updateLEDs();
+    updateCapsLockState();
 
     // in case m_lastFocus was set without a keyboard
     if (m_keyboards.size() == 1 && Desktop::focusState()->surface())
@@ -1402,6 +1405,7 @@ void CInputManager::applyConfigToKeyboard(SP<IKeyboard> pKeyboard) {
             MODEL == pKeyboard->m_currentRules.model && LAYOUT == pKeyboard->m_currentRules.layout && VARIANT == pKeyboard->m_currentRules.variant &&
             OPTIONS == pKeyboard->m_currentRules.options && FILEPATH == pKeyboard->m_xkbFilePath) {
             LOG(Log::DEBUG, "Not applying config to keyboard, it did not change.");
+            updateCapsLockState();
             return;
         }
     } catch (std::exception& e) {
@@ -1422,6 +1426,8 @@ void CInputManager::applyConfigToKeyboard(SP<IKeyboard> pKeyboard) {
 
     LOG(Log::DEBUG, "Set the keyboard layout to {} and variant to {} for keyboard \"{}\"", pKeyboard->m_currentRules.layout, pKeyboard->m_currentRules.variant,
         pKeyboard->m_hlName);
+
+    updateCapsLockState();
 }
 
 void CInputManager::newVirtualMouse(SP<CVirtualPointerV1Resource> mouse) {
@@ -1703,6 +1709,7 @@ void CInputManager::destroyKeyboard(SP<IKeyboard> pKeyboard) {
         g_pSeatManager->setKeyboard(nullptr);
 
     removeFromHIDs(pKeyboard);
+    updateCapsLockState();
 }
 
 void CInputManager::destroyPointer(SP<IPointer> mouse) {
@@ -1773,6 +1780,31 @@ void CInputManager::updateKeyboardsLeds(SP<IKeyboard> pKeyboard) {
     for (auto const& k : m_keyboards) {
         k->updateLEDs(leds.value());
     }
+}
+
+bool CInputManager::isCapsLockLocked() {
+    for (auto const& kb : m_keyboards) {
+        if (!kb || !kb->m_enabled)
+            continue;
+
+        if (kb->isVirtual() && shouldIgnoreVirtualKeyboard(kb))
+            continue;
+
+        if (kb->isModLocked(XKB_MOD_NAME_CAPS))
+            return true;
+    }
+
+    return false;
+}
+
+void CInputManager::updateCapsLockState() {
+    const bool NEWSTATE = isCapsLockLocked();
+    if (NEWSTATE == m_capsLockState)
+        return;
+
+    m_capsLockState = NEWSTATE;
+    if (IPC::Socket2::sock())
+        IPC::Socket2::sock()->postEvent({"capslock", m_capsLockState ? "1" : "0"});
 }
 
 Input::ModifierMask CInputManager::xkbModsToHyprland(SP<IKeyboard> relative, uint32_t xkb) {
@@ -1955,6 +1987,7 @@ void CInputManager::onKeyboardMod(SP<IKeyboard> pKeyboard) {
     }
 
     updateKeyboardsLeds(pKeyboard);
+    updateCapsLockState();
 
     if (pKeyboard->m_modifiersState.group != pKeyboard->m_activeLayout) {
         pKeyboard->m_activeLayout = pKeyboard->m_modifiersState.group;

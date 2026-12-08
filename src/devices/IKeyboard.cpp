@@ -389,6 +389,17 @@ Input::ModifierMask IKeyboard::getModifiers() {
     return hl;
 }
 
+bool IKeyboard::isModLocked(const char* xkbModName) const {
+    if (!m_xkbKeymap)
+        return false;
+
+    const auto IDX = xkb_keymap_mod_get_index(m_xkbKeymap, xkbModName);
+    if (IDX == XKB_MOD_INVALID)
+        return false;
+
+    return (m_modifiersState.locked & (sc<uint32_t>(1) << IDX)) != 0;
+}
+
 void IKeyboard::updateModifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
     if (!m_xkbState)
         return;

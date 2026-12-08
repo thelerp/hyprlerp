@@ -378,6 +378,7 @@ TEST_F(CConfigLuaDispatchers, enforcesFactoryArgumentLimits) {
         {"force_renderer_reload", "", 0},
         {"force_idle", "1"},
         {"release_input_capture", "", 0},
+        {"lock_session", "", 0},
         {"focus", "{ direction = 'left' }"},
         {"no_op", "", 0},
     };

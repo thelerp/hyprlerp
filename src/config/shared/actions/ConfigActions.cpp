@@ -15,6 +15,7 @@
 #include "../../../desktop/history/WorkspaceHistoryTracker.hpp"
 #include "../../../Compositor.hpp"
 #include "../../../managers/SeatManager.hpp"
+#include "../../../managers/SessionLockManager.hpp"
 #include "../../../pointer/PointerManager.hpp"
 #include "../../../pointer/PointerController.hpp"
 #include "../../../ipc/s2/S2.hpp"
@@ -1925,5 +1926,15 @@ ActionResult Actions::moveIntoOrCreateGroup(Math::eDirection dir, std::optional<
 
 ActionResult Actions::releaseInputCapture() {
     PROTO::inputCapture->forceRelease();
+    return {};
+}
+
+ActionResult Actions::lockSession() {
+    if (!g_pSessionLockManager)
+        return actionError("Session lock manager is not initialized", eActionErrorLevel::ERROR, eActionErrorCode::UNAVAILABLE);
+
+    if (!g_pSessionLockManager->launchLockscreen())
+        return actionError("Failed to launch lockscreen", eActionErrorLevel::ERROR, eActionErrorCode::EXECUTION_FAILED);
+
     return {};
 }

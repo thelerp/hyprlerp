@@ -269,6 +269,10 @@ static int dsp_releaseInputCapture(lua_State* L) {
     return Internal::checkResult(L, CA::releaseInputCapture());
 }
 
+static int dsp_lockSession(lua_State* L) {
+    return Internal::checkResult(L, CA::lockSession());
+}
+
 static int hlExecCmd(lua_State* L) {
     const auto proc = Check::string(L, 1);
 
@@ -396,6 +400,11 @@ static int hlForceIdle(lua_State* L) {
 
 static int hlReleaseInputCapture(lua_State* L) {
     lua_pushcclosure(L, dsp_releaseInputCapture, 0);
+    return 1;
+}
+
+static int hlLockSession(lua_State* L) {
+    lua_pushcclosure(L, dsp_lockSession, 0);
     return 1;
 }
 
@@ -1495,6 +1504,7 @@ void Internal::registerDispatcherBindings(lua_State* L) {
         Internal::setDispatcherFn(L, "force_renderer_reload", hlForceRendererReload, 0);
         Internal::setDispatcherFn(L, "force_idle", hlForceIdle, 1);
         Internal::setDispatcherFn(L, "release_input_capture", hlReleaseInputCapture, 0);
+        Internal::setDispatcherFn(L, "lock_session", hlLockSession, 0);
         Internal::setDispatcherFn(L, "focus", hlFocus, 1);
         Internal::setDispatcherFn(L, "no_op", hlNoop, 0);
     }

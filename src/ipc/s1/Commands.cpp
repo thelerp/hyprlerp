@@ -29,6 +29,7 @@
 using namespace Hyprutils::String;
 #include <aquamarine/input/Input.hpp>
 
+#include "../../config/shared/actions/ConfigActions.hpp"
 #include "../../config/shared/complex/ComplexDataTypes.hpp"
 #include "../../config/shared/complex/CornersData.hpp"
 #include "../../config/lua/ConfigManager.hpp"
@@ -882,14 +883,7 @@ static std::string configErrorsRequest(eHyprCtlOutputFormat format, std::string 
 static std::string devicesRequest(eHyprCtlOutputFormat format, std::string request) {
     std::string result = "";
 
-    auto        getModState = [](SP<IKeyboard> keyboard, const char* xkbModName) -> bool {
-        auto IDX = xkb_keymap_mod_get_index(keyboard->m_xkbKeymap, xkbModName);
-
-        if (IDX == XKB_MOD_INVALID)
-            return false;
-
-        return (keyboard->m_modifiersState.locked & (1 << IDX)) > 0;
-    };
+    auto getModState = [](const SP<IKeyboard>& keyboard, const char* xkbModName) -> bool { return keyboard && keyboard->isModLocked(xkbModName); };
 
     if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
         result += "{\n";
@@ -1349,6 +1343,13 @@ static std::string evalRequest(eHyprCtlOutputFormat format, std::string request)
 static std::string dispatchRequest(eHyprCtlOutputFormat format, std::string in) {
     // get rid of the dispatch keyword
     in = in.substr(in.find_first_of(' ') + 1);
+
+    if (trim(in) == "locksession") {
+        const auto result = Config::Actions::lockSession();
+        if (!result)
+            return result.error().message;
+        return "ok";
+    }
 
     if (Config::mgr()->type() == Config::CONFIG_LUA) {
         // For lua, this is just a wrapper for `eval("hl.dispatch(in)")
@@ -2053,7 +2054,7 @@ static std::string dispatchDismissNotify(eHyprCtlOutputFormat format, std::strin
 }
 
 static std::string getIsLocked(eHyprCtlOutputFormat format, std::string request) {
-    std::string lockedStr = g_pSessionLockManager->isSessionLocked() ? "true" : "false";
+    std::string lockedStr = (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) ? "true" : "false";
     if (format == eHyprCtlOutputFormat::FORMAT_JSON)
         lockedStr = std::format(R"#(
 {{

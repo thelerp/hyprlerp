@@ -143,6 +143,8 @@ class CInputManager {
 
     void               updateCapabilities();
     void               updateKeyboardsLeds(SP<IKeyboard>);
+    bool               isCapsLockLocked();
+    void               updateCapsLockState();
 
     void               setClickMode(eClickBehaviorMode);
     eClickBehaviorMode getClickMode();
@@ -343,7 +345,8 @@ class CInputManager {
     bool                  shareKeyFromAllKBs(uint32_t key, bool pressed);
     Input::ModifierMask   shareModsFromAllKBs(Input::ModifierMask mask);
     std::vector<uint32_t> m_pressed;
-    Input::ModifierMask   m_lastMods = Input::HL_MODIFIER_NONE;
+    Input::ModifierMask   m_lastMods      = Input::HL_MODIFIER_NONE;
+    bool                  m_capsLockState = false;
 
     friend class Desktop::View::CWLSurface;
     friend class CWorkspaceSwipeGesture;

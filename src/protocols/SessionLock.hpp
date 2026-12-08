@@ -48,9 +48,10 @@ class CSessionLock {
     CSessionLock(SP<CExtSessionLockV1> resource_);
     ~CSessionLock();
 
-    bool good();
-    void sendLocked();
-    void sendDenied();
+    bool       good();
+    wl_client* client();
+    void       sendLocked();
+    void       sendDenied();
 
     struct {
         CSignalT<SP<CSessionLockSurface>> newLockSurface;
