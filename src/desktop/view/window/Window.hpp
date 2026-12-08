@@ -403,6 +403,7 @@ namespace Desktop::View {
             CHyprSignalListener destroy;
             CHyprSignalListener surfaceChanged;
             CHyprSignalListener metadataChanged;
+            CHyprSignalListener traitsChanged;
             CHyprSignalListener stateRequest;
             CHyprSignalListener configureRequest;
             CHyprSignalListener geometryChanged;

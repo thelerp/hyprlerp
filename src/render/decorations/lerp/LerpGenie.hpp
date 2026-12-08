@@ -26,6 +26,8 @@ namespace LerpDecor {
         PHLMONITOR  monitor() const;
         void        damage();
 
+        static void tickIdle(PHLMONITOR monitor, bool active);
+        static void releaseIdle();
         static void releaseMonitor(PHLMONITOR monitor);
         static void clearPass();
 

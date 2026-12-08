@@ -15,8 +15,11 @@ class CXDGDecoration {
     uint32_t     mostRecentlySent      = 0;
     uint32_t     mostRecentlyRequested = 0;
 
-    bool         good();
-    wl_resource* toplevelResource();
+    bool                     good();
+    wl_resource*             toplevelResource();
+    WP<CXDGToplevelResource> toplevel() const {
+        return m_toplevel;
+    }
 
   private:
     zxdgToplevelDecorationV1Mode  xdgDefaultModeCSD();

@@ -155,12 +155,18 @@ namespace {
         });
         std::erase_if(g_effects, [ENABLED](const auto& entry) { return entry.first.expired() || !ENABLED || !entry.second->valid() || entry.second->finished(); });
         std::erase_if(g_closing, [ENABLED](const auto& effect) { return !ENABLED || !effect->valid() || effect->finished(); });
+        bool activeOnMonitor = false;
+        auto markActive      = [&](const auto& effect) {
+            if (effect->monitor() == monitor) {
+                monitor->m_solitaryClient.reset();
+                activeOnMonitor = true;
+            }
+        };
         for (const auto& [_, effect] : g_effects)
-            if (effect->monitor() == monitor)
-                monitor->m_solitaryClient.reset();
+            markActive(effect);
         for (const auto& effect : g_closing)
-            if (effect->monitor() == monitor)
-                monitor->m_solitaryClient.reset();
+            markActive(effect);
+        CGenie::tickIdle(monitor, activeOnMonitor);
     }
 
     void paint(const Event::SRenderStageEvent& event) {
@@ -201,6 +207,7 @@ CLerpWindowMotion::CLerpWindowMotion() {
         g_opening.clear();
         g_effects.clear();
         g_closing.clear();
+        CGenie::releaseIdle();
     }));
 }
 

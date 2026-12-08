@@ -1,6 +1,23 @@
 #include "XDGDecoration.hpp"
 #include "XDGShell.hpp"
+#include "../desktop/view/WLSurface.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../event/EventBus.hpp"
 #include <algorithm>
+
+namespace {
+    void notifyDecorationModeChanged(const WP<CXDGToplevelResource>& toplevelRef) {
+        if (!Event::bus())
+            return;
+        const auto TOPLEVEL = toplevelRef.lock();
+        if (!TOPLEVEL || !TOPLEVEL->m_owner || !TOPLEVEL->m_owner->m_surface)
+            return;
+        const auto HL = Desktop::View::CWLSurface::fromResource(TOPLEVEL->m_owner->m_surface.lock());
+        const auto W  = HL ? Desktop::View::CWindow::fromView(HL->view()) : nullptr;
+        if (W && W->mapped())
+            Event::bus()->m_events.window.updateRules.emit(W);
+    }
+}
 
 CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resource* toplevel) :
     m_resource(resource_), m_toplevelResource(toplevel), m_toplevel(CXDGToplevelResource::fromResource(toplevel)) {
@@ -26,6 +43,7 @@ CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resou
 
         if (const auto TOPLEVEL = m_toplevel.lock(); TOPLEVEL && TOPLEVEL->m_owner)
             TOPLEVEL->m_owner->scheduleConfigure();
+        notifyDecorationModeChanged(m_toplevel);
     });
 
     m_resource->setUnsetMode([this](CZxdgToplevelDecorationV1*) {
@@ -37,6 +55,7 @@ CXDGDecoration::CXDGDecoration(SP<CZxdgToplevelDecorationV1> resource_, wl_resou
 
         if (const auto TOPLEVEL = m_toplevel.lock(); TOPLEVEL && TOPLEVEL->m_owner)
             TOPLEVEL->m_owner->scheduleConfigure();
+        notifyDecorationModeChanged(m_toplevel);
     });
 
     auto sendMode = xdgDefaultModeCSD();
@@ -84,7 +103,9 @@ void CXDGDecorationProtocol::onManagerResourceDestroy(wl_resource* res) {
 }
 
 void CXDGDecorationProtocol::destroyDecoration(CXDGDecoration* decoration) {
+    const auto toplevel = decoration->toplevel();
     m_decorations.erase(decoration->toplevelResource());
+    notifyDecorationModeChanged(toplevel);
 }
 
 std::optional<bool> CXDGDecorationProtocol::clientDecoratedMode(wl_resource* xdgToplevel) const {

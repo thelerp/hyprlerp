@@ -8,6 +8,7 @@
 #include "../../../helpers/signal/Signal.hpp"
 #include "../../../managers/eventLoop/EventLoopTimer.hpp"
 
+#include <array>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -63,8 +64,12 @@ namespace LerpDecor {
         std::chrono::steady_clock::time_point m_sampled;
         std::vector<CHyprSignalListener>      m_commits;
 
-        SP<Render::ITexture>                  m_title;
-        std::string                           m_titleKey;
+        struct STitleCacheEntry {
+            SP<Render::ITexture> tex;
+            std::string          key;
+        };
+        std::array<STitleCacheEntry, 2>       m_titleCache;
+        size_t                                m_titleCacheNext = 0;
 
         bool                                  decorated() const;
         bool                                  goesAbove() const;
@@ -76,7 +81,7 @@ namespace LerpDecor {
         void                                  act(int button);
         void                                  sample(bool opening);
         void                                  listen();
-        void                                  drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float alpha);
+        void                                  drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha);
     };
 
     struct SState {
@@ -89,6 +94,7 @@ namespace LerpDecor {
         int                     armed = -1;
         PHLWINDOWREF            dragging;
         Vector2D                grab;
+        Vector2D                dragStart;
         PHLWINDOWREF            active;
         std::vector<uint32_t>   held;
 
@@ -114,8 +120,9 @@ namespace LerpDecor {
     namespace Pointer {
         void init();
         void exit();
+        void resetOnLock();
         void move(const Vector2D& pos, Event::SCallbackInfo& info);
-        void button(const IPointer::SButtonEvent& e);
+        void button(const IPointer::SButtonEvent& e, const Event::SCallbackInfo& info);
         void modeChanged(PHLWINDOW window, bool floated);
     }
 

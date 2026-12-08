@@ -2,12 +2,15 @@
 #include <config/values/types/BoolValue.hpp>
 #include <config/values/types/FloatValue.hpp>
 #include <config/values/types/IntValue.hpp>
+#include <render/decorations/lerp/LerpAppColor.hpp>
 #include <render/decorations/lerp/LerpWindowMath.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <string_view>
 
 using namespace LerpDecor;
@@ -73,4 +76,46 @@ TEST(LerpDecorUnit, ConfigValues) {
     const auto glyphScale = dynamicPointerCast<CFloatValue>(findVal("decoration:lerp_titlebars:glyph_scale"));
     ASSERT_TRUE(glyphScale);
     EXPECT_FLOAT_EQ(glyphScale->defaultVal(), 0.65F);
+}
+
+TEST(LerpDecorUnit, AppColorSampleSpanBoundsUntrustedGeometry) {
+    // Normal surface without client geometry.
+    const auto normal = AppColor::computeSampleSpan({1000.0, 600.0});
+    ASSERT_TRUE(normal.has_value());
+    EXPECT_EQ(normal->count, 800u);
+    EXPECT_DOUBLE_EQ(normal->step, 1.0);
+    EXPECT_DOUBLE_EQ(normal->x0, 100.0);
+    EXPECT_DOUBLE_EQ(normal->y, 2.0);
+
+    // Normal surface with CSD shadow margin geometry.
+    const auto csd = AppColor::computeSampleSpan({1000.0, 600.0}, CBox{20.0, 20.0, 960.0, 560.0});
+    ASSERT_TRUE(csd.has_value());
+    EXPECT_EQ(csd->count, 768u);
+    EXPECT_DOUBLE_EQ(csd->step, 1.0);
+    EXPECT_DOUBLE_EQ(csd->x0, 20.0 + 96.0);
+    EXPECT_DOUBLE_EQ(csd->y, 22.0);
+
+    // Untrusted xdg_surface.set_window_geometry with huge width is clamped to root surface bounds.
+    const auto hugeGeom = AppColor::computeSampleSpan({1000.0, 600.0}, CBox{0.0, 0.0, 2e9, 2e9});
+    ASSERT_TRUE(hugeGeom.has_value());
+    EXPECT_EQ(hugeGeom->count, 800u);
+    EXPECT_DOUBLE_EQ(hugeGeom->step, 1.0);
+
+    // Disjoint client geometry yields no span.
+    EXPECT_FALSE(AppColor::computeSampleSpan({1000.0, 600.0}, CBox{5000.0, 0.0, 1000.0, 500.0}).has_value());
+
+    // Untrusted wp_viewport.set_destination with huge surface width is stride-capped.
+    const auto hugeViewport = AppColor::computeSampleSpan({1e8, 600.0});
+    ASSERT_TRUE(hugeViewport.has_value());
+    EXPECT_EQ(hugeViewport->count, AppColor::MAX_SAMPLE_WIDTH);
+    EXPECT_GT(hugeViewport->step, 1.0);
+    EXPECT_TRUE(std::isfinite(hugeViewport->step));
+
+    // Non-finite or too-small inputs are rejected cleanly.
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(AppColor::computeSampleSpan({inf, 600.0}).has_value());
+    EXPECT_FALSE(AppColor::computeSampleSpan({1000.0, 600.0}, CBox{0.0, 0.0, nan, 100.0}).has_value());
+    EXPECT_FALSE(AppColor::computeSampleSpan({9.0, 100.0}).has_value());
+    EXPECT_FALSE(AppColor::computeSampleSpan({100.0, 2.0}).has_value());
 }

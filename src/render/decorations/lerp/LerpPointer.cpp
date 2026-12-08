@@ -8,6 +8,7 @@
 #include "../../../desktop/state/WindowState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../layout/LayoutManager.hpp"
+#include "../../../managers/SessionLockManager.hpp"
 #include "../../../managers/eventLoop/EventLoopManager.hpp"
 #include "../../../managers/fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
@@ -90,6 +91,10 @@ namespace {
     void onDwell() {
         if (!hasState())
             return;
+        if (CSessionLockManager::locked()) {
+            LerpDecor::Pointer::resetOnLock();
+            return;
+        }
         auto&      st  = state();
         const auto w   = st.waiting.lock();
         const auto bar = w ? CLerpTitleBar::of(w) : nullptr;
@@ -173,9 +178,29 @@ void LerpDecor::Pointer::exit() {
     }
 }
 
+void LerpDecor::Pointer::resetOnLock() {
+    if (!hasState())
+        return;
+    auto& st = state();
+    st.waiting.reset();
+    if (st.dwell)
+        st.dwell->updateTimeout(std::nullopt);
+    if (st.linger)
+        st.linger->updateTimeout(std::nullopt);
+    st.dragging.reset();
+    st.held.clear();
+    st.armed = -1;
+    st.hover(nullptr, false);
+    st.reveal(nullptr);
+}
+
 void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
     if (!hasState())
         return;
+    if (CSessionLockManager::locked()) {
+        resetOnLock();
+        return;
+    }
     auto& st   = state();
     st.pointer = pos;
     if (info.cancelled) {
@@ -186,12 +211,16 @@ void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
     }
 
     if (const auto w = st.dragging.lock()) {
-        if (std::ranges::contains(st.held, BTN_LEFT) && validMapped(w)) {
-            if (const auto bar = CLerpTitleBar::of(w))
-                bar->placeUnderGrab(pos);
-            g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
+        if (!std::ranges::contains(st.held, BTN_LEFT) || !validMapped(w)) {
+            st.dragging.reset();
+        } else if ((pos - st.dragStart).size() >= 4.0) {
+            if (!Fullscreen::controller()->isFullscreen(w) || w->isFloating()) {
+                if (const auto bar = CLerpTitleBar::of(w))
+                    bar->placeUnderGrab(pos);
+                g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
+            }
+            st.dragging.reset();
         }
-        st.dragging.reset();
     }
 
     const auto window  = windowAt(pos);
@@ -205,18 +234,44 @@ void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
     st.hover(on, on && bar->buttonAt(pos) != -1);
     wait(!on && !holding && bar && bar->revealsAt(pos) ? window : nullptr);
     settle();
-    if (st.armed != -1 && (!on || bar->buttonAt(pos) != st.armed))
+    if (st.armed != -1 && (!on || bar->buttonAt(pos) != st.armed || !std::ranges::contains(st.held, BTN_LEFT)))
         st.armed = -1;
 }
 
-void LerpDecor::Pointer::button(const IPointer::SButtonEvent& e) {
+void LerpDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event::SCallbackInfo& info) {
     if (!hasState())
         return;
+    if (CSessionLockManager::locked()) {
+        resetOnLock();
+        return;
+    }
     auto& st = state();
-    if (e.state == WL_POINTER_BUTTON_STATE_PRESSED)
-        st.held.push_back(e.button);
-    else
-        std::erase(st.held, e.button);
+    if (e.state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        if (info.cancelled)
+            return;
+        if (!std::ranges::contains(st.held, e.button))
+            st.held.push_back(e.button);
+        return;
+    }
+
+    std::erase(st.held, e.button);
+    if (e.button == BTN_LEFT) {
+        st.dragging.reset();
+        if (st.armed != -1) {
+            const auto w         = st.hovered.lock();
+            const auto bar       = w ? CLerpTitleBar::of(w) : nullptr;
+            const bool visible   = bar && (bar->above() || st.revealed.lock() == w);
+            const bool willClick = !info.cancelled && visible && bar->onBar(st.pointer) && bar->buttonAt(st.pointer) == st.armed;
+            if (!willClick)
+                st.armed = -1;
+            else if (g_pEventLoopManager) {
+                g_pEventLoopManager->doLater([] {
+                    if (hasState() && !std::ranges::contains(state().held, BTN_LEFT))
+                        state().armed = -1;
+                });
+            }
+        }
+    }
 }
 
 void LerpDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
@@ -237,7 +292,7 @@ void LerpDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
 }
 
 bool CLerpTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::any data) {
-    if (type != INPUT_TYPE_BUTTON || !shown() || !barBox().containsPoint(pos) || !hasState())
+    if (CSessionLockManager::locked() || type != INPUT_TYPE_BUTTON || !shown() || !barBox().containsPoint(pos) || !hasState())
         return false;
 
     auto&       st = state();
@@ -281,6 +336,7 @@ bool CLerpTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, st
     m_lastClickMs  = now;
     m_lastClickPos = pos;
     st.dragging    = w;
+    st.dragStart   = pos;
     const auto bar = barBox();
     st.grab        = {bar.w > 0 ? (pos.x - bar.x) / bar.w : 0.5, pos.y - bar.y};
     return true;

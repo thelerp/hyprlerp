@@ -1,6 +1,20 @@
 #include "ServerDecorationKDE.hpp"
 #include "core/Compositor.hpp"
+#include "../desktop/view/WLSurface.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../event/EventBus.hpp"
 #include <ranges>
+
+namespace {
+    void notifyKdeDecorationChanged(const SP<CWLSurfaceResource>& surf) {
+        if (!surf || !Event::bus())
+            return;
+        const auto HL = Desktop::View::CWLSurface::fromResource(surf);
+        const auto W  = HL ? Desktop::View::CWindow::fromView(HL->view()) : nullptr;
+        if (W && W->mapped())
+            Event::bus()->m_events.window.updateRules.emit(W);
+    }
+}
 
 CServerDecorationKDE::CServerDecorationKDE(SP<COrgKdeKwinServerDecoration> resource_, SP<CWLSurfaceResource> surf_) : m_surf(surf_), m_resource(resource_) {
     if UNLIKELY (!good())
@@ -13,6 +27,7 @@ CServerDecorationKDE::CServerDecorationKDE(SP<COrgKdeKwinServerDecoration> resou
         m_resource->sendMode(sendMode);
         m_mostRecentlySent      = sendMode;
         m_mostRecentlyRequested = mode;
+        notifyKdeDecorationChanged(m_surf);
     });
 
     auto sendMode = kdeDefaultModeCSD();
@@ -72,7 +87,9 @@ void CServerDecorationKDEProtocol::onManagerResourceDestroy(wl_resource* res) {
 }
 
 void CServerDecorationKDEProtocol::destroyResource(CServerDecorationKDE* hayperlaaaand) {
+    const auto surf = hayperlaaaand->m_surf;
     std::erase_if(m_decos, [&](const auto& other) { return other.get() == hayperlaaaand; });
+    notifyKdeDecorationChanged(surf);
 }
 
 void CServerDecorationKDEProtocol::createDecoration(COrgKdeKwinServerDecorationManager* pMgr, uint32_t id, wl_resource* surf) {

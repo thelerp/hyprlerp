@@ -1,4 +1,5 @@
 #include "LerpDecorManager.hpp"
+#include "LerpAppColor.hpp"
 #include "LerpDecorStyle.hpp"
 #include "LerpDockTargets.hpp"
 #include "LerpTitleBar.hpp"
@@ -12,11 +13,13 @@
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../layout/LayoutManager.hpp"
+#include "../../../managers/SessionLockManager.hpp"
 #include "../../../managers/eventLoop/EventLoopManager.hpp"
 #include "../../../managers/fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../Renderer.hpp"
 
+#include <cctype>
 #include <charconv>
 #include <cstdint>
 #include <functional>
@@ -98,16 +101,59 @@ namespace LerpDecor {
                 decorateOpen();
         }
 
+        void detachBar(PHLWINDOW window) {
+            if (!g_state || !window)
+                return;
+            if (g_state->hovered.lock() == window)
+                g_state->hover(nullptr, false);
+            if (g_state->revealed.lock() == window)
+                g_state->reveal(nullptr);
+            if (g_state->waiting.lock() == window)
+                g_state->waiting.reset();
+            if (g_state->dragging.lock() == window)
+                g_state->dragging.reset();
+            if (const auto BAR = CLerpTitleBar::of(window)) {
+                window->presentation().removeDecoration(BAR);
+                if (g_pHyprRenderer && window->mapped())
+                    g_pHyprRenderer->damageWindow(window);
+            }
+            std::erase_if(g_state->decorated, [&window](const auto& ref) {
+                const auto W = ref.lock();
+                return !W || W == window;
+            });
+        }
+
+        void syncBar(PHLWINDOW window) {
+            if (!g_state || !window)
+                return;
+            const bool want = window->mapped() && !window->isHidden() && Style::bars() && CLerpTitleBar::wanted(window) && !CLerpTitleBar::hiddenFor(window);
+            const auto BAR  = CLerpTitleBar::of(window);
+            if (want && !BAR) {
+                onOpen(window);
+            } else if (!want && BAR) {
+                detachBar(window);
+            } else if (want && BAR) {
+                BAR->reposition();
+                BAR->animate();
+            }
+        }
+
         void parseAppList(lua_State* L, std::vector<std::string>& out) {
             const std::string ids = luaL_optstring(L, 1, "");
             out.clear();
-            for (const auto ID : std::views::split(ids, ','))
-                if (!std::ranges::empty(ID))
-                    out.emplace_back(std::string_view{ID});
+            for (const auto ID : std::views::split(ids, ',')) {
+                std::string_view sv{ID};
+                while (!sv.empty() && std::isspace(sc<unsigned char>(sv.front())))
+                    sv.remove_prefix(1);
+                while (!sv.empty() && std::isspace(sc<unsigned char>(sv.back())))
+                    sv.remove_suffix(1);
+                if (!sv.empty())
+                    out.emplace_back(sv);
+            }
         }
 
         void paintOverFullscreen(const Event::SRenderStageEvent& event) {
-            if (!g_state || event.stage != RENDER_LAST_MOMENT || !event.monitor || !event.context)
+            if (!g_state || event.stage != RENDER_LAST_MOMENT || !event.monitor || !event.context || CSessionLockManager::locked())
                 return;
             for (const auto& ref : g_state->decorated) {
                 const auto W   = ref.lock();
@@ -197,12 +243,7 @@ namespace LerpDecor {
                 WorkspaceMode::onFullscreen(w);
                 Pointer::modeChanged(w, false);
             }),
-            events.window.updateRules.listen([](PHLWINDOW w) {
-                if (const auto BAR = CLerpTitleBar::of(w)) {
-                    BAR->reposition();
-                    BAR->animate();
-                }
-            }),
+            events.window.updateRules.listen([](PHLWINDOW w) { syncBar(w); }),
             events.config.reloaded.listen([] {
                 Style::reloaded();
                 g_state->clearGlyphCache();
@@ -233,8 +274,10 @@ namespace LerpDecor {
             }),
             events.render.stage.listen(paintOverFullscreen),
             events.input.mouse.move.listen([](Vector2D pos, Event::SCallbackInfo& info) { Pointer::move(pos, info); }),
-            events.input.mouse.button.listen([](IPointer::SButtonEvent e, Event::SCallbackInfo&) { Pointer::button(e); }),
+            events.input.mouse.button.listen([](IPointer::SButtonEvent e, Event::SCallbackInfo& info) { Pointer::button(e, info); }),
         };
+        if (g_pSessionLockManager)
+            g_state->listeners.emplace_back(g_pSessionLockManager->m_events.lock.listen([] { Pointer::resetOnLock(); }));
 
         g_initialized = true;
         decorateOpen();
@@ -255,6 +298,7 @@ namespace LerpDecor {
                 g_pEventLoopManager->removeTimer(g_state->resample);
             g_state->resample.reset();
             g_state->clearGlyphCache();
+            AppColor::cleanup();
             removeAllBars();
             g_state.reset();
         }

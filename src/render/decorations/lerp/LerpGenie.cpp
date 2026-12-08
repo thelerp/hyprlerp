@@ -19,8 +19,14 @@
 using namespace LerpDecor;
 
 namespace {
+    constexpr uint32_t GENIE_BLUR_IDLE_RELEASE_FRAMES = 300;
+
     // Pooled per monitor to avoid reallocating or thrashing FP16 framebuffers across monitors.
-    std::unordered_map<PHLMONITORREF, SP<Render::IFramebuffer>> g_blurFBs;
+    struct SGenieBlurPoolEntry {
+        SP<Render::IFramebuffer> fb;
+        uint32_t                 idleFrames = 0;
+    };
+    std::unordered_map<PHLMONITORREF, SGenieBlurPoolEntry> g_blurFBs;
 
     double smoothstep(double from, double to, double value) {
         const double t = std::clamp((value - from) / (to - from), 0.0, 1.0);
@@ -81,7 +87,9 @@ namespace {
         std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
         // Half-resolution accumulation gives 4x more motion-blur samples at the same memory bandwidth.
         const Vector2D SIZE{std::max(1.0, std::floor(snapshot->m_size.x * 0.5)), std::max(1.0, std::floor(snapshot->m_size.y * 0.5))};
-        auto&          fb = g_blurFBs[monitor];
+        auto&          entry = g_blurFBs[monitor];
+        entry.idleFrames     = 0;
+        auto& fb             = entry.fb;
         if (!fb)
             fb = g_pHyprRenderer->createFB("Genie motion exposure");
         if (!fb->isAllocated() || fb->m_size != SIZE || fb->m_drmFormat != DRM_FORMAT_ABGR16161616F) {
@@ -354,14 +362,44 @@ void CGenie::damage() {
     m_lastDamaged = CUR;
 }
 
+void CGenie::tickIdle(PHLMONITOR monitor, bool active) {
+    std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
+    if (!monitor)
+        return;
+    const auto it = g_blurFBs.find(monitor);
+    if (it == g_blurFBs.end())
+        return;
+    if (active) {
+        it->second.idleFrames = 0;
+        return;
+    }
+    if (!Style::motionEnabled() || Style::minimizeExposure() <= 0 || ++it->second.idleFrames >= GENIE_BLUR_IDLE_RELEASE_FRAMES) {
+        if (it->second.fb)
+            it->second.fb->release();
+        g_blurFBs.erase(it);
+    }
+}
+
+void CGenie::releaseIdle() {
+    for (auto& [_, entry] : g_blurFBs)
+        if (entry.fb)
+            entry.fb->release();
+    g_blurFBs.clear();
+}
+
 void CGenie::releaseMonitor(PHLMONITOR monitor) {
-    if (monitor)
-        g_blurFBs.erase(monitor);
+    if (monitor) {
+        if (const auto it = g_blurFBs.find(monitor); it != g_blurFBs.end()) {
+            if (it->second.fb)
+                it->second.fb->release();
+            g_blurFBs.erase(it);
+        }
+    }
     std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
 }
 
 void CGenie::clearPass() {
-    g_blurFBs.clear();
+    releaseIdle();
     if (!g_pHyprRenderer)
         return;
     auto& ctx = g_pHyprRenderer->context();

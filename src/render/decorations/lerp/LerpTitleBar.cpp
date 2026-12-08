@@ -30,11 +30,11 @@ namespace {
 
 CLerpTitleBar::CLerpTitleBar(PHLWINDOW window) : IHyprWindowDecoration(window), m_window(window) {
     m_above = goesAbove();
-    Animation::mgr()->createAnimation(m_above ? 1.F : 0.F, m_roll, Style::rollOut(), AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(0.F, m_reveal, Style::fade(), AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(0.F, m_hover, Style::hover(), AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(0.F, m_focus, Style::fade(), AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(Style::system(), m_color, Style::fade(), AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(m_above ? 1.F : 0.F, m_roll, Style::rollOut(), window, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(0.F, m_reveal, Style::fade(), window, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(0.F, m_hover, Style::hover(), window, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(0.F, m_focus, Style::fade(), window, AVARDAMAGE_NONE);
+    Animation::mgr()->createAnimation(Style::system(), m_color, Style::fade(), window, AVARDAMAGE_NONE);
 
     const auto damage = [this](auto) { damageEntire(); };
     // Rolling changes reserved extents above the window so the shadow tracks it.
@@ -239,10 +239,12 @@ void CLerpTitleBar::damageEntire() {
     const auto w = m_window.lock();
     if (!validMapped(w) || !g_pHyprRenderer)
         return;
-    const auto  win      = windowBox();
+    auto        win      = windowBox();
+    win.translate(w->presentation().floatingOffset());
     const auto  radii    = w->presentation().rounding();
     const float topRound = std::max(radii.topLeft, radii.topRight);
-    g_pHyprRenderer->damageBox({win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound});
+    CBox        dmg      = {win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound};
+    g_pHyprRenderer->damageBox(dmg.expand(1.0));
 }
 
 eDecorationLayer CLerpTitleBar::getDecorationLayer() {

@@ -2,10 +2,12 @@
 
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../protocols/core/Compositor.hpp"
+#include "../../OpenGL.hpp"
 #include "../../Texture.hpp"
 
 #include <hyprgraphics/egl/Egl.hpp>
 
+#include <drm_fourcc.h>
 #include <GLES3/gl32.h>
 
 #include <algorithm>
@@ -21,29 +23,110 @@ namespace {
 
     using Shown = std::vector<std::optional<std::array<double, 3>>>;
 
+    GLuint g_readFB     = 0;
+    GLuint g_scratchFB  = 0;
+    GLuint g_scratchTex = 0;
+    int    g_scratchW   = 0;
+
+    bool isWideFormat(uint32_t fmt) {
+        switch (fmt) {
+            case DRM_FORMAT_XRGB2101010:
+            case DRM_FORMAT_XBGR2101010:
+            case DRM_FORMAT_RGBX1010102:
+            case DRM_FORMAT_BGRX1010102:
+            case DRM_FORMAT_ARGB2101010:
+            case DRM_FORMAT_ABGR2101010:
+            case DRM_FORMAT_RGBA1010102:
+            case DRM_FORMAT_BGRA1010102:
+            case DRM_FORMAT_XRGB16161616F:
+            case DRM_FORMAT_XBGR16161616F:
+            case DRM_FORMAT_ARGB16161616F:
+            case DRM_FORMAT_ABGR16161616F:
+            case DRM_FORMAT_XRGB16161616:
+            case DRM_FORMAT_XBGR16161616:
+            case DRM_FORMAT_ARGB16161616:
+            case DRM_FORMAT_ABGR16161616: return true;
+            default: return false;
+        }
+    }
+
+    bool ensureScratch(int width) {
+        if (g_scratchFB == 0)
+            glGenFramebuffers(1, &g_scratchFB);
+        if (g_scratchTex == 0)
+            glGenTextures(1, &g_scratchTex);
+        if (width > g_scratchW) {
+            GLint prevTex = 0;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+            glBindTexture(GL_TEXTURE_2D, g_scratchTex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glBindTexture(GL_TEXTURE_2D, prevTex);
+            if (glGetError() != GL_NO_ERROR)
+                return false;
+            g_scratchW = width;
+        }
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scratchTex, 0);
+        return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+
+    void drainGLErrors() {
+        for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}
+    }
+
     // Reads stored pixels directly; shm textures are not swizzled on readback.
     std::optional<std::vector<uint8_t>> readRow(const SP<Render::ITexture>& tex, int x, int y, int width) {
-        GLint previousRead = 0, previousPack = 0;
+        if (!tex || width <= 0 || x < 0 || y < 0 || sc<double>(x) + sc<double>(width) > tex->m_size.x || sc<double>(y) >= tex->m_size.y)
+            return std::nullopt;
+        GLint previousRead = 0, previousDraw = 0, previousPack = 0;
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw);
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPack);
-        for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}
+        const GLboolean previousScissor = glIsEnabled(GL_SCISSOR_TEST);
+        drainGLErrors();
 
-        GLuint fb = 0;
-        glGenFramebuffers(1, &fb);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, fb);
+        if (g_readFB == 0)
+            glGenFramebuffers(1, &g_readFB);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex->m_texID, 0);
 
         std::vector<uint8_t> row(sc<size_t>(width) * 4);
         bool                 read = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         if (read) {
             glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-            glReadPixels(x, y, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
-            read = glGetError() == GL_NO_ERROR;
+            bool directOk = false;
+            if (!isWideFormat(tex->m_drmFormat)) {
+                glReadPixels(x, y, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+                directOk = glGetError() == GL_NO_ERROR;
+            }
+            if (!directOk) {
+                drainGLErrors();
+                if (ensureScratch(width)) {
+                    if (previousScissor)
+                        glDisable(GL_SCISSOR_TEST);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+                    glBlitFramebuffer(x, y, x + width, y + 1, 0, 0, width, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_scratchFB);
+                    glReadPixels(0, 0, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+                    read = glGetError() == GL_NO_ERROR;
+                    if (previousScissor)
+                        glEnable(GL_SCISSOR_TEST);
+                } else {
+                    read = false;
+                }
+            }
             glBindBuffer(GL_PIXEL_PACK_BUFFER, previousPack);
         }
 
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, previousRead);
-        glDeleteFramebuffers(1, &fb);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDraw);
         if (!read)
             return std::nullopt;
         return row;
@@ -69,31 +152,46 @@ namespace {
         return out;
     }
 
-    void lay(const SP<CWLSurfaceResource>& surface, const Vector2D& offset, double x0, double y, Shown& shown) {
+    void lay(const SP<CWLSurfaceResource>& surface, const Vector2D& offset, double x0, double y, double step, Shown& shown) {
         const auto& state = surface->m_current;
         const auto  tex   = state.texture;
         // External (YUV) textures cannot attach to an FBO; rotated buffers are skipped.
         if (!surface->m_mapped || !tex || !tex->ok() || tex->m_texID == 0 || tex->m_type == Render::TEXTURE_EXTERNAL ||
-            state.transform != WL_OUTPUT_TRANSFORM_NORMAL || state.size.x <= 0 || state.size.y <= 0)
+            state.transform != WL_OUTPUT_TRANSFORM_NORMAL || !std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(state.size.x) || !std::isfinite(state.size.y) ||
+            state.size.x <= 0 || state.size.y <= 0 || tex->m_size.x <= 0 || tex->m_size.y <= 0 || step <= 0.0 || shown.empty())
             return;
         const double ly = y - offset.y;
         if (ly < 0 || ly >= state.size.y)
             return;
 
-        const double shift = x0 + 0.5 - offset.x;
-        const int    first = std::max(0, sc<int>(std::ceil(-shift)));
-        const int    last  = std::min(sc<int>(shown.size()), sc<int>(std::ceil(state.size.x - shift)));
+        const double firstD = std::ceil((offset.x - x0) / step - 0.5);
+        const double lastD  = std::ceil((offset.x + state.size.x - x0) / step - 0.5);
+        if (!std::isfinite(firstD) || !std::isfinite(lastD))
+            return;
+        const int first = sc<int>(std::clamp(firstD, 0.0, sc<double>(shown.size())));
+        const int last  = sc<int>(std::clamp(lastD, 0.0, sc<double>(shown.size())));
         if (last <= first)
             return;
 
         const double scale  = std::max(1, state.scale);
         const CBox   source = state.viewport.hasSource ? state.viewport.source : CBox{{}, state.bufferSize / scale};
-        const auto   pixel  = [&](double lx) { return (source.pos() + Vector2D{lx, ly} * (source.size() / state.size)) * scale; };
+        if (!std::isfinite(source.x) || !std::isfinite(source.y) || !std::isfinite(source.w) || !std::isfinite(source.h) || source.w <= 0 || source.h <= 0)
+            return;
+        const auto localX = [&](int i) { return x0 + (sc<double>(i) + 0.5) * step - offset.x; };
+        const auto pixel  = [&](double lx) { return (source.pos() + Vector2D{lx, ly} * (source.size() / state.size)) * scale; };
 
-        const int by  = sc<int>(std::floor(pixel(0).y));
-        const int bx0 = std::max(0, sc<int>(std::floor(pixel(first + shift).x)));
-        const int bx1 = std::min(sc<int>(tex->m_size.x), sc<int>(std::floor(pixel(last - 1 + shift).x)) + 1);
-        if (by < 0 || by >= tex->m_size.y || bx1 <= bx0)
+        const double byD = std::floor(pixel(0.0).y);
+        if (!std::isfinite(byD) || byD < 0.0 || byD >= tex->m_size.y)
+            return;
+        const int by = sc<int>(byD);
+
+        const double pFirstX = pixel(localX(first)).x;
+        const double pLastX  = pixel(localX(last - 1)).x;
+        if (!std::isfinite(pFirstX) || !std::isfinite(pLastX))
+            return;
+        const int bx0 = sc<int>(std::clamp(std::floor(std::min(pFirstX, pLastX)), 0.0, tex->m_size.x));
+        const int bx1 = sc<int>(std::clamp(std::floor(std::max(pFirstX, pLastX)) + 1.0, 0.0, tex->m_size.x));
+        if (bx1 <= bx0)
             return;
         const auto pixels = readRow(tex, bx0, by, bx1 - bx0);
         if (!pixels)
@@ -103,7 +201,10 @@ namespace {
         const auto swizzle = format ? format->swizzle : std::nullopt;
         const bool opaque  = tex->m_type == Render::TEXTURE_RGBX || tex->m_opaque;
         for (int i = first; i < last; ++i) {
-            const int bx = sc<int>(std::floor(pixel(i + shift).x)) - bx0;
+            const double pxD = std::floor(pixel(localX(i)).x);
+            if (!std::isfinite(pxD))
+                continue;
+            const int bx = sc<int>(std::clamp(pxD, -1.0, tex->m_size.x)) - bx0;
             if (bx < 0 || bx >= bx1 - bx0)
                 continue;
             const auto c = swizzled(&(*pixels)[sc<size_t>(bx) * 4], swizzle, opaque);
@@ -113,21 +214,54 @@ namespace {
     }
 }
 
+std::optional<LerpDecor::AppColor::SSampleSpan> LerpDecor::AppColor::computeSampleSpan(const Vector2D& rootSize, const std::optional<CBox>& clientGeometry) {
+    if (!std::isfinite(rootSize.x) || !std::isfinite(rootSize.y) || rootSize.x <= 0.0 || rootSize.y <= 0.0)
+        return std::nullopt;
+
+    CBox box = {{}, rootSize};
+    if (clientGeometry.has_value()) {
+        const auto& g = *clientGeometry;
+        if (!std::isfinite(g.x) || !std::isfinite(g.y) || !std::isfinite(g.w) || !std::isfinite(g.h))
+            return std::nullopt;
+        if (!g.empty())
+            box = g.intersection(box);
+    }
+
+    if (box.empty() || box.h <= SAMPLE_Y || box.y + SAMPLE_Y >= rootSize.y)
+        return std::nullopt;
+
+    const double spanW = box.w * 0.8;
+    if (!std::isfinite(spanW) || spanW < 8.0)
+        return std::nullopt;
+
+    const size_t count = spanW >= sc<double>(MAX_SAMPLE_WIDTH) ? MAX_SAMPLE_WIDTH : sc<size_t>(std::floor(spanW));
+    if (count < 8)
+        return std::nullopt;
+
+    return SSampleSpan{
+        .x0    = box.x + box.w * 0.1,
+        .y     = box.y + SAMPLE_Y,
+        .step  = spanW / sc<double>(count),
+        .count = count,
+    };
+}
+
 std::optional<CHyprColor> LerpDecor::AppColor::top(PHLWINDOW window) {
     const auto root = window ? window->resource() : nullptr;
     if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0)
         return std::nullopt;
 
-    // Exclude client-drawn shadow margins via XDG geometry when present.
-    CBox box = {{}, root->m_current.size};
+    // Exclude client-drawn shadow margins via XDG geometry when present, clamped to surface bounds.
+    std::optional<CBox> clientGeom;
     if (!window->backend().isX11() && !window->backend().geometry().box.empty())
-        box = window->backend().geometry().box;
+        clientGeom = window->backend().geometry().box;
 
-    Shown shown(sc<size_t>(std::max(0.0, std::floor(box.w * 0.8))));
-    if (shown.size() < 8)
+    const auto span = computeSampleSpan(root->m_current.size, clientGeom);
+    if (!span)
         return std::nullopt;
-    const double x0 = box.x + box.w * 0.1, y = box.y + SAMPLE_Y;
-    root->breadthfirst([&](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) { lay(surface, offset, x0, y, shown); }, nullptr);
+
+    Shown shown(span->count);
+    root->breadthfirst([&](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) { lay(surface, offset, span->x0, span->y, span->step, shown); }, nullptr);
 
     // Bucket nearby colours (5 bits/channel) and average the dominant bucket.
     std::unordered_map<uint32_t, std::pair<int, std::array<double, 3>>> groups;
@@ -146,4 +280,26 @@ std::optional<CHyprColor> LerpDecor::AppColor::top(PHLWINDOW window) {
         return std::nullopt;
     const auto& [count, sum] = best->second;
     return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), 1.F};
+}
+
+void LerpDecor::AppColor::cleanup() {
+    if (g_readFB == 0 && g_scratchFB == 0 && g_scratchTex == 0) {
+        g_scratchW = 0;
+        return;
+    }
+    if (Render::GL::g_pHyprOpenGL)
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    if (g_readFB != 0) {
+        glDeleteFramebuffers(1, &g_readFB);
+        g_readFB = 0;
+    }
+    if (g_scratchFB != 0) {
+        glDeleteFramebuffers(1, &g_scratchFB);
+        g_scratchFB = 0;
+    }
+    if (g_scratchTex != 0) {
+        glDeleteTextures(1, &g_scratchTex);
+        g_scratchTex = 0;
+    }
+    g_scratchW = 0;
 }
