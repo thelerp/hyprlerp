@@ -38,6 +38,7 @@ class ITrackpadGesture {
     virtual void  begin(const STrackpadGestureBegin& e);
     virtual void  update(const STrackpadGestureUpdate& e) = 0;
     virtual void  end(const STrackpadGestureEnd& e)       = 0;
+    virtual void  cancel() {}
 
     virtual float distance(const STrackpadGestureBegin& e);
     virtual float distance(const STrackpadGestureUpdate& e);

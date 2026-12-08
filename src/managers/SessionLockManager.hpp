@@ -61,13 +61,18 @@ class CSessionLockManager {
 
     WP<SSessionLockSurface> getSessionLockSurfaceForMonitor(uint64_t);
 
+    static bool             locked();
     bool                    isSessionLocked();
     bool                    clientLocked();
+    bool                    isLockShieldRendered() const;
+    bool                    isLockRendered();
     bool                    isSurfaceSessionLock(SP<CWLSurfaceResource>);
     bool                    anySessionLockSurfacesPresent();
+    size_t                  sessionLockSurfaceCount() const;
 
     bool                    launchLockscreen();
     bool                    isManagedLockActive() const;
+    bool                    hasPendingManagedRespawn() const;
 
     void                    forceUnlock();
     void                    forceLock();
@@ -75,6 +80,7 @@ class CSessionLockManager {
     void                    removeSessionLockSurface(SSessionLockSurface*);
 
     void                    onLockscreenRenderedOnMonitor(uint64_t id);
+    void                    onLockShieldRenderedOnMonitor(uint64_t id);
 
     bool                    shallConsiderLockMissing();
 
@@ -99,8 +105,12 @@ class CSessionLockManager {
     bool                                m_managedLockActive                = false;
     bool                                m_suppressAuthorizedDisconnect     = false;
     pid_t                               m_managedLockPid                   = -1;
+    int                                 m_managedLockPidFd                 = -1;
+    wl_event_source*                    m_managedLockPidSource             = nullptr;
     SP<CEventLoopTimer>                 m_respawnTimer;
     std::vector<Time::steady_tp>        m_crashTimestamps;
+    CTimer                              m_forceLockTimer;
+    std::unordered_set<uint64_t>        m_shieldRenderedMonitors;
 
     struct {
         CHyprSignalListener newLock;
@@ -109,19 +119,31 @@ class CSessionLockManager {
     void                             onNewSessionLock(SP<CSessionLock> pWlrLock);
     void                             removeSendLockedTimer();
     void                             clearSessionLock();
+    void                             clearActiveInputForLock();
 
     bool                             spawnManagedLockscreen();
     void                             attachAuthorizedClient(wl_client* client);
     void                             detachAuthorizedClientListener();
+    void                             attachManagedLockPidWatch(pid_t pid);
+    void                             detachManagedLockPidWatch();
+    void                             reapManagedLockChild();
+    void                             terminateManagedLockClient();
+    void                             destroyAuthorizedLockClient();
     void                             cancelRespawnTimer();
     void                             resetManagedLockState(bool clearCrashHistory = true);
     void                             onAuthorizedClientDestroy();
+    void                             onManagedLockPidExit();
     bool                             scheduleManagedRespawn(Time::steady_tp now);
     static std::chrono::milliseconds respawnBackoffForAttempt(size_t attempt);
     static void                      onAuthorizedLockClientDestroy(wl_listener* listener, void* data);
+    static int                       onManagedLockPidEvent(int fd, uint32_t mask, void* data);
     void                             emitSocket2LockState(bool locked);
 
     friend class CSessionLockManagerTestAccessor;
 };
 
 inline UP<CSessionLockManager> g_pSessionLockManager;
+
+inline bool CSessionLockManager::locked() {
+    return g_pSessionLockManager && g_pSessionLockManager->isSessionLocked();
+}

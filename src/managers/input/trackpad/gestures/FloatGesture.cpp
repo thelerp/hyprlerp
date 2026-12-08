@@ -92,4 +92,14 @@ void CFloatTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) 
     // sendWindowSize() queued when the size animation began and can leave the client configured to
     // an intermediate size. force a configure to the final size so the client matches its box.
     m_window->sendWindowSize(true);
+    m_window.reset();
+}
+
+void CFloatTrackpadGesture::cancel() {
+    if (!m_window)
+        return;
+
+    g_pHyprRenderer->damageWindow(m_window.lock());
+    g_layoutManager->changeFloatingMode(m_window->layoutTarget());
+    m_window.reset();
 }

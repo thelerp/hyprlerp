@@ -23,7 +23,7 @@ bool CMissionControl::isDockNamespace(const std::string& ns) {
 }
 
 bool CMissionControl::handlesInput() const {
-    if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked())
+    if (CSessionLockManager::locked() || m_monitor.expired())
         return false;
     return m_active || m_scrubbing || (m_progress && m_progress->value() > INPUT_EPS);
 }

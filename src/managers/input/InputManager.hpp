@@ -165,6 +165,8 @@ class CInputManager {
 
     void               onHoldBegin(IPointer::SHoldBeginEvent);
     void               onHoldEnd(IPointer::SHoldEndEvent);
+    void               cancelActiveGestures(uint32_t timeMs = 0, bool notifyClient = false);
+    bool               cancelGestureIfLocked(uint32_t timeMs);
 
     void               onTabletAxis(CTablet::SAxisEvent);
     void               onTabletProximity(CTablet::SProximityEvent);

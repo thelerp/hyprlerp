@@ -12,6 +12,7 @@
 class CTrackpadGestures {
   public:
     void                             clearGestures();
+    void                             cancelActiveGestures();
     std::expected<void, std::string> addGesture(UP<ITrackpadGesture>&& gesture, size_t fingerCount, eTrackpadGestureDirection direction, Input::ModifierMask modMask,
                                                 float deltaScale, bool disableInhibit);
     std::expected<void, std::string> removeGesture(size_t fingerCount, eTrackpadGestureDirection direction, Input::ModifierMask modMask, float deltaScale, bool disableInhibit);
@@ -61,6 +62,7 @@ class CTrackpadGestures {
     bool                          m_pendingCandidate  = false;
 
     bool                          hasCandidate(size_t fingers, bool pinch) const;
+    bool                          cancelIfLocked();
 
     SP<SGestureData>              m_activeHold        = nullptr;
     uint32_t                      m_holdStartTimeMs   = 0;

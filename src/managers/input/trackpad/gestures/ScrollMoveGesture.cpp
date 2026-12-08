@@ -144,3 +144,9 @@ void CScrollMoveTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd
     m_hasLastUpdate      = false;
     m_velocity           = 0.0;
 }
+
+void CScrollMoveTrackpadGesture::cancel() {
+    m_wasScrollingLayout = false;
+    m_hasLastUpdate      = false;
+    m_velocity           = 0.0;
+}

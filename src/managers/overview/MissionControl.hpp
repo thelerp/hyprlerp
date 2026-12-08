@@ -4,6 +4,7 @@
 #include "../../devices/IKeyboard.hpp"
 #include "../../devices/IPointer.hpp"
 #include "../../helpers/AnimatedVariable.hpp"
+#include "../../helpers/math/CornerRadii.hpp"
 #include "../../helpers/memory/Memory.hpp"
 #include "../../helpers/signal/Signal.hpp"
 #include "../../helpers/time/Time.hpp"
@@ -44,9 +45,19 @@ class CMissionControl {
     void        toggle(eMode mode);
 
     // Renderer integration
-    bool   shouldRender(const PHLMONITOR& monitor) const;
-    double currentProgress() const;
-    void   render(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
+    struct SRedactionRect {
+        Hyprutils::Math::CBox boxPx;
+        Math::SCornerRadii    rounding;
+        float                 roundingPower = 2.F;
+        bool                  rounded       = false;
+    };
+
+    bool                               shouldRender(const PHLMONITOR& monitor) const;
+    double                             currentProgress() const;
+    void                               render(Render::CRenderContext& ctx, const PHLMONITOR& monitor, const Time::steady_tp& now);
+    bool                               hasRenderedFrame(const PHLMONITOR& monitor) const;
+    const std::vector<SRedactionRect>& renderedRedactions() const;
+    void                               clearRenderedFrame(const PHLMONITOR& monitor);
 
     // Input integration
     bool handlesInput() const;
@@ -163,6 +174,9 @@ class CMissionControl {
     std::string           m_lastCursorShape;
 
     std::unordered_map<STextKey, SP<Render::ITexture>, STextKeyHash> m_textCache;
+
+    PHLMONITORREF                m_renderedMonitor;
+    std::vector<SRedactionRect>  m_renderedRedactions;
 
     struct {
         CHyprSignalListener closeWindow;

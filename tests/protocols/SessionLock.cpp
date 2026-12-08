@@ -2,6 +2,7 @@
 #include <config/ConfigManager.hpp>
 #include <config/ConfigValue.hpp>
 #include <config/lua/ConfigManager.hpp>
+#include <config/lua/bindings/LuaBindingsInternal.hpp>
 #include <config/shared/actions/ConfigActions.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <desktop/state/FocusState.hpp>
@@ -11,10 +12,41 @@
 #include <managers/SeatManager.hpp>
 #include <managers/SessionLockManager.hpp>
 #include <managers/eventLoop/EventLoopManager.hpp>
+#include <managers/input/InputManager.hpp>
+#include <managers/input/ShowDesktop.hpp>
+#include <managers/input/trackpad/TrackpadGestures.hpp>
+#include <managers/overview/MissionControl.hpp>
+#include <render/decorations/lerp/LerpTitleBar.hpp>
+#include <protocols/CursorShape.hpp>
+#include <protocols/IdleInhibit.hpp>
+#include <protocols/InputMethodV2.hpp>
 #include <protocols/LockNotify.hpp>
+#include <protocols/PointerGestures.hpp>
 #include <protocols/SessionLock.hpp>
+#include <protocols/ShortcutsInhibit.hpp>
+#include <protocols/TextInputV1.hpp>
+#include <protocols/TextInputV3.hpp>
+#include <protocols/VirtualKeyboard.hpp>
+#include <protocols/VirtualPointer.hpp>
+#include <protocols/core/DataDevice.hpp>
 #include <protocols/core/Seat.hpp>
 #include <state/MonitorState.hpp>
+
+#include <cursor-shape-v1.hpp>
+#include <idle-inhibit-unstable-v1.hpp>
+#include <input-method-unstable-v2.hpp>
+#include <keyboard-shortcuts-inhibit-unstable-v1.hpp>
+#include <pointer-gestures-unstable-v1.hpp>
+#include <text-input-unstable-v1.hpp>
+#include <text-input-unstable-v3.hpp>
+#include <virtual-keyboard-unstable-v1.hpp>
+#include <wlr-virtual-pointer-unstable-v1.hpp>
+
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+}
 
 #include <gtest/gtest.h>
 #include <hyprutils/os/FileDescriptor.hpp>
@@ -475,6 +507,7 @@ namespace {
         setenv("WAYLAND_DISPLAY", "wayland-should-be-unset", 1);
 
         ASSERT_TRUE(g_pSessionLockManager->launchLockscreen());
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
         EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
 
         wl_client* const firstClient = CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager);
@@ -509,13 +542,239 @@ namespace {
         EXPECT_EQ(lineAUTH, "AUTH=1");
         EXPECT_EQ(lineWD, "WD=UNSET");
 
-        // Dispatch Wayland loop so child socket EOF tears down unauthorized-before-lock state cleanly.
+        // Dispatch Wayland loop: premature exit before lock() MUST keep session locked and schedule respawn.
         dispatch();
-        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
         EXPECT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        EXPECT_TRUE(CSessionLockManagerTestAccessor::hasRespawnTimer(*g_pSessionLockManager));
+        EXPECT_EQ(CSessionLockManagerTestAccessor::crashCount(*g_pSessionLockManager), 1U);
+
+        g_pSessionLockManager->forceUnlock();
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
 
         std::error_code ec;
         std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    TEST_F(CSessionLockProtocolTest, ForceUnlockTerminatesManagedChildAndClient) {
+        const auto reply = Config::mgr()->getConfigValue("misc:lockscreen_cmd");
+        ASSERT_NE(reply.dataptr, nullptr);
+        **rc<std::string* const*>(reply.dataptr) = "sleep 30";
+
+        ASSERT_TRUE(g_pSessionLockManager->launchLockscreen());
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        const pid_t pid = CSessionLockManagerTestAccessor::managedPid(*g_pSessionLockManager);
+        ASSERT_GT(pid, 0);
+        ASSERT_NE(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+
+        g_pSessionLockManager->forceUnlock();
+
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_FALSE(g_pSessionLockManager->isManagedLockActive());
+        EXPECT_EQ(CSessionLockManagerTestAccessor::authorizedClient(*g_pSessionLockManager), nullptr);
+        EXPECT_EQ(CSessionLockManagerTestAccessor::managedPid(*g_pSessionLockManager), -1);
+
+        // Confirm child was signalled and exits promptly without lingering.
+        int   status = 0;
+        pid_t res    = 0;
+        for (int i = 0; i < 50; ++i) {
+            res = waitpid(pid, &status, WNOHANG);
+            if (res == pid || (res < 0 && errno == ECHILD))
+                break;
+            usleep(10000);
+        }
+        EXPECT_TRUE(res == pid || (res < 0 && errno == ECHILD));
+    }
+
+    TEST_F(CSessionLockProtocolTest, ClearCrashedLockscreenRefusesUnderManagedLockAndAllowsUnmanagedCrash) {
+        lua_State* L = luaL_newstate();
+        ASSERT_NE(L, nullptr);
+        luaL_openlibs(L);
+        auto* luaMgr = dynamic_cast<Config::Lua::CConfigManager*>(Config::mgr().get());
+        ASSERT_NE(luaMgr, nullptr);
+
+        lua_pushlightuserdata(L, luaMgr);
+        lua_setfield(L, LUA_REGISTRYINDEX, "hl_lua_manager");
+
+        lua_newtable(L);
+        Config::Lua::Bindings::Internal::registerToplevelBindings(L, luaMgr);
+        lua_setglobal(L, "hl");
+
+        auto callClear = [&]() {
+            const int rc = luaL_dostring(L, "hl.clear_crashed_lockscreen()");
+            EXPECT_EQ(rc, LUA_OK) << (lua_tostring(L, -1) ? lua_tostring(L, -1) : "");
+            lua_settop(L, 0);
+        };
+
+        // 1. Managed lock active and crashed (no clientLocked, respawn pending): MUST refuse to unlock.
+        STestClient auth;
+        ASSERT_NO_FATAL_FAILURE(auth.create(m_display.get()));
+        PROTO::sessionLock->bindManager(auth.client, nullptr, 1, 2);
+        CSessionLockManagerTestAccessor::beginManagedAuth(*g_pSessionLockManager, auth.client);
+        g_pSessionLockManager->forceLock();
+        wl_client_destroy(auth.client);
+        auth.client = nullptr;
+        auth.sock.reset();
+        dispatch();
+
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_FALSE(g_pSessionLockManager->clientLocked());
+        ASSERT_TRUE(g_pSessionLockManager->isManagedLockActive());
+        ASSERT_TRUE(g_pSessionLockManager->hasPendingManagedRespawn());
+
+        callClear();
+        EXPECT_TRUE(g_pSessionLockManager->isSessionLocked());
+        EXPECT_TRUE(g_pSessionLockManager->isManagedLockActive());
+
+        g_pSessionLockManager->forceUnlock();
+        ASSERT_FALSE(g_pSessionLockManager->isSessionLocked());
+
+        // 2. Unmanaged lock crashed (not managed, no respawn pending, !clientLocked): allowed to clear.
+        STestClient unmanaged;
+        ASSERT_NO_FATAL_FAILURE(unmanaged.create(m_display.get()));
+        PROTO::sessionLock->bindManager(unmanaged.client, nullptr, 1, 2);
+        ASSERT_NO_FATAL_FAILURE(sendWire(unmanaged.sock.get(), 2, 1, {3}));
+        dispatch();
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_TRUE(g_pSessionLockManager->clientLocked());
+
+        wl_client_destroy(unmanaged.client);
+        unmanaged.client = nullptr;
+        unmanaged.sock.reset();
+        dispatch();
+
+        ASSERT_TRUE(g_pSessionLockManager->isSessionLocked());
+        ASSERT_FALSE(g_pSessionLockManager->clientLocked());
+        ASSERT_FALSE(g_pSessionLockManager->isManagedLockActive());
+
+        callClear();
+        EXPECT_FALSE(g_pSessionLockManager->isSessionLocked());
+
+        lua_close(L);
+    }
+
+    struct SMockTrackpadGesture : ITrackpadGesture {
+        int* begins  = nullptr;
+        int* updates = nullptr;
+        int* ends    = nullptr;
+        int* cancels = nullptr;
+
+        SMockTrackpadGesture(int* b, int* u, int* e, int* c) : begins(b), updates(u), ends(e), cancels(c) {}
+
+        void begin(const STrackpadGestureBegin& e) override {
+            ITrackpadGesture::begin(e);
+            ++(*begins);
+        }
+        void update(const STrackpadGestureUpdate&) override {
+            ++(*updates);
+        }
+        void end(const STrackpadGestureEnd&) override {
+            ++(*ends);
+        }
+        void cancel() override {
+            ++(*cancels);
+        }
+    };
+
+    TEST_F(CSessionLockProtocolTest, TrackpadGesturesBlockedAndCancelledWhenLocked) {
+        auto prevCursorShape = std::move(PROTO::cursorShape);
+        auto prevIdleInhibit = std::move(PROTO::idleInhibit);
+        auto prevVirtKB      = std::move(PROTO::virtualKeyboard);
+        auto prevVirtPtr     = std::move(PROTO::virtualPointer);
+        auto prevTIV1        = std::move(PROTO::textInputV1);
+        auto prevTIV3        = std::move(PROTO::textInputV3);
+        auto prevIME         = std::move(PROTO::ime);
+        auto prevData        = std::move(PROTO::data);
+        auto prevInputMgr    = std::move(g_pInputManager);
+        auto prevGestures    = std::move(g_pTrackpadGestures);
+        auto prevPG          = std::move(PROTO::pointerGestures);
+        auto prevInhibit     = std::move(PROTO::shortcutsInhibit);
+
+        PROTO::cursorShape      = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 1, "cursor-lock-test");
+        PROTO::idleInhibit      = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "idle-lock-test");
+        PROTO::virtualKeyboard  = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "vkb-lock-test");
+        PROTO::virtualPointer   = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 1, "vptr-lock-test");
+        PROTO::textInputV1      = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "ti1-lock-test");
+        PROTO::textInputV3      = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "ti3-lock-test");
+        PROTO::ime              = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "ime-lock-test");
+        PROTO::data             = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "data-lock-test");
+        PROTO::shortcutsInhibit = makeUnique<CKeyboardShortcutsInhibitProtocol>(&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1, "inhibit-lock-test");
+        PROTO::pointerGestures  = makeUnique<CPointerGesturesProtocol>(&zwp_pointer_gestures_v1_interface, 3, "pg-lock-test");
+        g_pInputManager         = makeUnique<CInputManager>();
+        g_pTrackpadGestures     = makeUnique<CTrackpadGestures>();
+
+        int swipeBegins = 0, swipeUpdates = 0, swipeEnds = 0, swipeCancels = 0;
+        int pinchBegins = 0, pinchUpdates = 0, pinchEnds = 0, pinchCancels = 0;
+        int holdBegins = 0, holdUpdates = 0, holdEnds = 0, holdCancels = 0;
+
+        ASSERT_TRUE(g_pTrackpadGestures->addGesture(makeUnique<SMockTrackpadGesture>(&swipeBegins, &swipeUpdates, &swipeEnds, &swipeCancels), 3, TRACKPAD_GESTURE_DIR_HORIZONTAL,
+                                                    Input::HL_MODIFIER_NONE, 1.F, false)
+                        .has_value());
+        ASSERT_TRUE(g_pTrackpadGestures->addGesture(makeUnique<SMockTrackpadGesture>(&pinchBegins, &pinchUpdates, &pinchEnds, &pinchCancels), 2, TRACKPAD_GESTURE_DIR_PINCH,
+                                                    Input::HL_MODIFIER_NONE, 1.F, false)
+                        .has_value());
+        ASSERT_TRUE(g_pTrackpadGestures->addGesture(makeUnique<SMockTrackpadGesture>(&holdBegins, &holdUpdates, &holdEnds, &holdCancels), 3, TRACKPAD_GESTURE_DIR_HOLD,
+                                                    Input::HL_MODIFIER_NONE, 1.F, false)
+                        .has_value());
+
+        // Start a swipe and hold while unlocked, then lock mid-gesture: cancel() must fire, end() must not.
+        g_pInputManager->onSwipeBegin(IPointer::SSwipeBeginEvent{.timeMs = 1, .fingers = 3});
+        g_pInputManager->onSwipeUpdate(IPointer::SSwipeUpdateEvent{.timeMs = 2, .fingers = 3, .delta = {20.0, 0.0}});
+        ASSERT_EQ(swipeBegins, 1);
+        ASSERT_EQ(swipeUpdates, 1);
+        ASSERT_TRUE(g_pTrackpadGestures->isActive());
+
+        g_pInputManager->onHoldBegin(IPointer::SHoldBeginEvent{.timeMs = 3, .fingers = 3});
+        ASSERT_EQ(holdBegins, 1);
+        ASSERT_TRUE(g_pTrackpadGestures->isHoldActive());
+
+        g_pSessionLockManager->forceLock();
+        EXPECT_FALSE(g_pTrackpadGestures->isActive());
+        EXPECT_FALSE(g_pTrackpadGestures->isHoldActive());
+        EXPECT_EQ(swipeCancels, 1);
+        EXPECT_EQ(holdCancels, 1);
+        EXPECT_EQ(swipeEnds, 0);
+        EXPECT_EQ(holdEnds, 0);
+
+        // All swipe/pinch/hold events while locked must be completely dropped.
+        g_pInputManager->onSwipeBegin(IPointer::SSwipeBeginEvent{.timeMs = 10, .fingers = 3});
+        g_pInputManager->onSwipeUpdate(IPointer::SSwipeUpdateEvent{.timeMs = 11, .fingers = 3, .delta = {40.0, 0.0}});
+        g_pInputManager->onSwipeEnd(IPointer::SSwipeEndEvent{.timeMs = 12, .cancelled = false});
+
+        g_pInputManager->onPinchBegin(IPointer::SPinchBeginEvent{.timeMs = 20, .fingers = 2});
+        g_pInputManager->onPinchUpdate(IPointer::SPinchUpdateEvent{.timeMs = 21, .fingers = 2, .delta = {0.0, 0.0}, .scale = 1.5, .rotation = 0.0});
+        g_pInputManager->onPinchEnd(IPointer::SPinchEndEvent{.timeMs = 22, .cancelled = false});
+
+        g_pInputManager->onHoldBegin(IPointer::SHoldBeginEvent{.timeMs = 30, .fingers = 3});
+        g_pInputManager->onHoldEnd(IPointer::SHoldEndEvent{.timeMs = 31, .cancelled = false});
+
+        EXPECT_EQ(swipeBegins, 1);
+        EXPECT_EQ(swipeUpdates, 1);
+        EXPECT_EQ(swipeEnds, 0);
+        EXPECT_EQ(pinchBegins, 0);
+        EXPECT_EQ(pinchUpdates, 0);
+        EXPECT_EQ(pinchEnds, 0);
+        EXPECT_EQ(holdBegins, 1);
+        EXPECT_EQ(holdEnds, 0);
+
+        g_pSessionLockManager->forceUnlock();
+
+        g_pTrackpadGestures     = std::move(prevGestures);
+        g_pInputManager         = std::move(prevInputMgr);
+        PROTO::pointerGestures  = std::move(prevPG);
+        PROTO::shortcutsInhibit = std::move(prevInhibit);
+        PROTO::data             = std::move(prevData);
+        PROTO::ime              = std::move(prevIME);
+        PROTO::textInputV3      = std::move(prevTIV3);
+        PROTO::textInputV1      = std::move(prevTIV1);
+        PROTO::virtualPointer   = std::move(prevVirtPtr);
+        PROTO::virtualKeyboard  = std::move(prevVirtKB);
+        PROTO::idleInhibit      = std::move(prevIdleInhibit);
+        PROTO::cursorShape      = std::move(prevCursorShape);
     }
 
     TEST_F(CSessionLockProtocolTest, HyprctlLockedDispatchAndSocket2Events) {
@@ -550,7 +809,12 @@ namespace {
         };
 
         EXPECT_EQ(sock1.invoke("locked"), "false");
-        EXPECT_NE(sock1.invoke("j/locked").find("\"locked\": false"), std::string::npos);
+        const auto unlockedJson = sock1.invoke("j/locked");
+        EXPECT_NE(unlockedJson.find("\"locked\": false"), std::string::npos);
+        EXPECT_NE(unlockedJson.find("\"clientLocked\": false"), std::string::npos);
+        EXPECT_NE(unlockedJson.find("\"rendered\": false"), std::string::npos);
+        EXPECT_NE(unlockedJson.find("\"managed\": false"), std::string::npos);
+        EXPECT_NE(unlockedJson.find("\"surfaces\": 0"), std::string::npos);
 
         STestClient locker;
         ASSERT_NO_FATAL_FAILURE(locker.create(m_display.get()));
@@ -560,7 +824,12 @@ namespace {
         dispatch();
 
         EXPECT_EQ(sock1.invoke("locked"), "true");
-        EXPECT_NE(sock1.invoke("j/locked").find("\"locked\": true"), std::string::npos);
+        const auto lockedJson = sock1.invoke("j/locked");
+        EXPECT_NE(lockedJson.find("\"locked\": true"), std::string::npos);
+        EXPECT_NE(lockedJson.find("\"clientLocked\": true"), std::string::npos);
+        EXPECT_NE(lockedJson.find("\"rendered\": true"), std::string::npos);
+        EXPECT_NE(lockedJson.find("\"managed\": false"), std::string::npos);
+        EXPECT_NE(lockedJson.find("\"surfaces\": 0"), std::string::npos);
         EXPECT_NE(drainSocket2().find("sessionlock>>1\n"), std::string::npos);
 
         // `dispatch locksession` while already locked is an idempotent "ok".
@@ -572,7 +841,9 @@ namespace {
         dispatch();
 
         EXPECT_EQ(sock1.invoke("locked"), "false");
-        EXPECT_NE(sock1.invoke("j/locked").find("\"locked\": false"), std::string::npos);
+        const auto relockedJson = sock1.invoke("j/locked");
+        EXPECT_NE(relockedJson.find("\"locked\": false"), std::string::npos);
+        EXPECT_NE(relockedJson.find("\"rendered\": false"), std::string::npos);
         EXPECT_NE(drainSocket2().find("sessionlock>>0\n"), std::string::npos);
 
         s2Client.reset();
@@ -581,5 +852,61 @@ namespace {
 
         std::error_code ec;
         std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    TEST_F(CSessionLockProtocolTest, LockClearsLerpDecorPointerAndBlocksMissionControlGrab) {
+        auto prevMC = std::move(g_pMissionControl);
+        auto prevSD = std::move(g_pShowDesktop);
+        g_pMissionControl = makeUnique<CMissionControl>();
+        g_pShowDesktop    = makeUnique<CShowDesktopController>();
+
+        // Calling finish(true) without a prepared session must NOT activate MissionControl or grab input.
+        g_pMissionControl->finish(true);
+        EXPECT_FALSE(g_pMissionControl->isActive());
+        EXPECT_FALSE(g_pMissionControl->handlesInput());
+
+        // Populate LerpDecor pointer state before lock.
+        auto& decorState = LerpDecor::state();
+        decorState.held.push_back(272);
+        decorState.armed       = 1;
+        decorState.overButtons = true;
+
+        g_pSessionLockManager->forceLock();
+
+        // Session lock resets LerpDecor pointer state immediately.
+        EXPECT_TRUE(decorState.held.empty());
+        EXPECT_EQ(decorState.armed, -1);
+        EXPECT_FALSE(decorState.overButtons);
+
+        // Pointer button & move events while locked must be ignored by LerpDecor.
+        Event::SCallbackInfo cbInfo{};
+        LerpDecor::Pointer::button(IPointer::SButtonEvent{.button = 272, .state = WL_POINTER_BUTTON_STATE_PRESSED}, cbInfo);
+        LerpDecor::Pointer::move({100.0, 2.0}, cbInfo);
+        EXPECT_TRUE(decorState.held.empty());
+        EXPECT_EQ(decorState.armed, -1);
+
+        // MissionControl & ShowDesktop operations while locked must be rejected cleanly.
+        EXPECT_FALSE(g_pMissionControl->begin(CMissionControl::eMode::MISSION));
+        g_pMissionControl->setProgress(0.8F);
+        g_pMissionControl->finish(true);
+        g_pMissionControl->open(CMissionControl::eMode::MISSION);
+        g_pMissionControl->toggle(CMissionControl::eMode::MISSION);
+        EXPECT_FALSE(g_pMissionControl->isActive());
+        EXPECT_FALSE(g_pMissionControl->handlesInput());
+
+        EXPECT_FALSE(g_pShowDesktop->begin());
+        g_pShowDesktop->setProgress(0.5F);
+        g_pShowDesktop->finish(true);
+        g_pShowDesktop->toggle();
+        EXPECT_FALSE(g_pShowDesktop->isActive());
+
+        g_pSessionLockManager->forceUnlock();
+
+        // After unlock, MissionControl must remain inactive (no invisible input grab).
+        EXPECT_FALSE(g_pMissionControl->isActive());
+        EXPECT_FALSE(g_pMissionControl->handlesInput());
+
+        g_pMissionControl = std::move(prevMC);
+        g_pShowDesktop    = std::move(prevSD);
     }
 }

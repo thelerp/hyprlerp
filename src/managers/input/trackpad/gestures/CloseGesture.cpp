@@ -155,3 +155,19 @@ void CCloseTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) 
 
     m_window.reset();
 }
+
+void CCloseTrackpadGesture::cancel() {
+    if (!m_window)
+        return;
+
+    g_pHyprRenderer->damageWindow(m_window.lock());
+
+    m_window->positionAnimation()->setConfig(Config::animationTree()->getAnimationPropertyConfig("windowsMove"));
+    m_window->sizeAnimation()->setConfig(Config::animationTree()->getAnimationPropertyConfig("windowsMove"));
+    m_window->presentation().alpha(WINDOW_ALPHA_FADE)->setConfig(Config::animationTree()->getAnimationPropertyConfig("fade"));
+
+    *m_window->presentation().alpha(WINDOW_ALPHA_FADE) = m_alphaFrom;
+    m_window->move(m_posFrom);
+    m_window->resize(m_sizeFrom);
+    m_window.reset();
+}

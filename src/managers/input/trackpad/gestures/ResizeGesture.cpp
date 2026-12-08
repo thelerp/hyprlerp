@@ -27,3 +27,7 @@ void CResizeTrackpadGesture::update(const ITrackpadGesture::STrackpadGestureUpda
 void CResizeTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {
     m_window.reset();
 }
+
+void CResizeTrackpadGesture::cancel() {
+    m_window.reset();
+}

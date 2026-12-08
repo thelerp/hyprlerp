@@ -12,11 +12,10 @@ class CWorkspaceSwipeGesture : public ITrackpadGesture {
     virtual void begin(const ITrackpadGesture::STrackpadGestureBegin& e);
     virtual void update(const ITrackpadGesture::STrackpadGestureUpdate& e);
     virtual void end(const ITrackpadGesture::STrackpadGestureEnd& e);
+    virtual void cancel() override;
 
     virtual bool isDirectionSensitive();
 
   private:
-    void     cancel();
-
     uint64_t m_sessionID = 0;
 };

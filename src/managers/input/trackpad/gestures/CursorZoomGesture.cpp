@@ -79,3 +79,12 @@ void CCursorZoomTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd
     PMONITOR->m_zoomController.clearAnchor();
     m_monitor.reset();
 }
+
+void CCursorZoomTrackpadGesture::cancel() {
+    if (m_mode != MODE_LIVE || !m_monitor)
+        return;
+
+    if (const auto PMONITOR = m_monitor.lock())
+        PMONITOR->m_zoomController.clearAnchor();
+    m_monitor.reset();
+}

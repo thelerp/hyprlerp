@@ -4,6 +4,7 @@
 #include "../helpers/Nix.hpp"
 
 #include <cerrno>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <sys/poll.h>
@@ -71,8 +72,18 @@ void CHyprlandInstance::runHyprlandThread(bool safeMode, bool lockedCrash) {
         g_logger->log(Hyprutils::CLI::LOG_ERR, "fork(): execvp failed: {}", strerror(errno));
         std::fflush(stdout);
         exit(1);
-    } else
+    } else {
         m_hlPid = forkRet;
+
+        if (const char* readyFdEnv = std::getenv("GREETD_SEAMLESS_READY_FD"); readyFdEnv && *readyFdEnv) {
+            const std::string_view sv{readyFdEnv};
+            int                    parsedFd = -1;
+            const auto [ptr, ec]            = std::from_chars(sv.data(), sv.data() + sv.size(), parsedFd);
+            if (ec == std::errc{} && ptr == sv.data() + sv.size() && parsedFd > 2)
+                ::close(parsedFd);
+            ::unsetenv("GREETD_SEAMLESS_READY_FD");
+        }
+    }
 
     m_hlThread = std::thread([this] {
         while (true) {

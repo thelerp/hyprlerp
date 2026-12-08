@@ -297,6 +297,80 @@ TEST_F(CConfigLuaDispatchers, nonStringErrorInGestureCallbackIsSurvived) {
     EXPECT_EQ(lua_gettop(m_lua), 0);
 }
 
+TEST_F(CConfigLuaDispatchers, luaFunctionGestureCancelNotifiesFinishWithCancelledTrue) {
+    const auto setupErr = m_manager->eval(R"-(
+        cancel_calls = 0
+        last_evt = nil
+        legacy_calls = 0
+        g_start = function(e) end
+        g_update = function(e) end
+        g_finish = function(e)
+            cancel_calls = cancel_calls + 1
+            last_evt = e
+        end
+        g_legacy = function()
+            legacy_calls = legacy_calls + 1
+        end
+    )-");
+    ASSERT_FALSE(setupErr.has_value()) << setupErr.value_or("");
+
+    lua_getglobal(m_lua, "g_start");
+    CLuaRef startRef{m_manager->luaStateLifetime(), m_lua, -1};
+    lua_pop(m_lua, 1);
+    lua_getglobal(m_lua, "g_update");
+    CLuaRef updateRef{m_manager->luaStateLifetime(), m_lua, -1};
+    lua_pop(m_lua, 1);
+    lua_getglobal(m_lua, "g_finish");
+    CLuaRef finishRef{m_manager->luaStateLifetime(), m_lua, -1};
+    lua_pop(m_lua, 1);
+
+    CLuaFunctionGesture multi{std::move(startRef), std::move(updateRef), std::move(finishRef)};
+
+    // Cancel before begin (e.g. TAP that never began) must be a no-op.
+    multi.cancel();
+    EXPECT_FALSE(m_manager->eval("assert(cancel_calls == 0)").has_value());
+
+    // Begin swipe -> cancel notifies finish with cancelled = true and swipe metadata.
+    IPointer::SSwipeUpdateEvent swipeEv{.timeMs = 10, .fingers = 3, .delta = {0.0, -20.0}};
+    multi.begin({.swipe = &swipeEv, .direction = TRACKPAD_GESTURE_DIR_UP});
+    multi.cancel();
+    const auto checkSwipe = m_manager->eval(R"-(
+        assert(cancel_calls == 1)
+        assert(last_evt ~= nil)
+        assert(last_evt.phase == "end")
+        assert(last_evt.type == "swipe")
+        assert(last_evt.direction == "UP")
+        assert(last_evt.cancelled == true)
+    )-");
+    EXPECT_FALSE(checkSwipe.has_value()) << checkSwipe.value_or("");
+
+    // Repeated cancel must not double-fire.
+    multi.cancel();
+    EXPECT_FALSE(m_manager->eval("assert(cancel_calls == 1)").has_value());
+
+    // Begin pinch -> cancel notifies finish with pinch metadata.
+    IPointer::SPinchUpdateEvent pinchEv{.timeMs = 20, .fingers = 4, .delta = {0.0, 0.0}, .scale = 1.2, .rotation = 0.0};
+    multi.begin({.pinch = &pinchEv, .direction = TRACKPAD_GESTURE_DIR_PINCH_IN});
+    multi.cancel();
+    const auto checkPinch = m_manager->eval(R"-(
+        assert(cancel_calls == 2)
+        assert(last_evt.phase == "end")
+        assert(last_evt.type == "pinch")
+        assert(last_evt.direction == "PINCH_IN")
+        assert(last_evt.cancelled == true)
+    )-");
+    EXPECT_FALSE(checkPinch.has_value()) << checkPinch.value_or("");
+
+    // Legacy end-only gesture must NOT fire on cancel.
+    lua_getglobal(m_lua, "g_legacy");
+    CLuaFunctionGesture legacy{CLuaRef{m_manager->luaStateLifetime(), m_lua, -1}};
+    lua_pop(m_lua, 1);
+    legacy.begin({.swipe = &swipeEv, .direction = TRACKPAD_GESTURE_DIR_UP});
+    legacy.cancel();
+    EXPECT_FALSE(m_manager->eval("assert(legacy_calls == 0)").has_value());
+    EXPECT_EQ(lua_gettop(m_lua), 0);
+}
+
 TEST_F(CConfigLuaDispatchers, bindReturningHostileTableDoesNotAbort) {
     const auto result = m_manager->eval("hl.bind('SUPER + Q', function() return setmetatable({}, { __index = function() error('nope') end }) end)");
     ASSERT_FALSE(result.has_value()) << result.value_or("");

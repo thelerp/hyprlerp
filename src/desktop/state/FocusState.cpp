@@ -109,12 +109,12 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
     if (pWindow == m_focusWindow && surface == m_focusSurface && m_focusSurface)
         return;
 
-    if (!pWindow || !pWindow->priorityFocus()) {
-        if (g_pSessionLockManager->isSessionLocked()) {
-            LOG(Log::DEBUG, "Refusing a keyboard focus to a window because of a sessionlock");
-            return;
-        }
+    if (CSessionLockManager::locked()) {
+        LOG(Log::DEBUG, "Refusing a keyboard focus to a window because of a sessionlock");
+        return;
+    }
 
+    if (!pWindow || !pWindow->priorityFocus()) {
         if (!g_pInputManager->m_exclusiveKeyboardLSes.empty()) {
             LOG(Log::DEBUG, "Refusing a keyboard focus to a window because of an exclusive ls");
             return;

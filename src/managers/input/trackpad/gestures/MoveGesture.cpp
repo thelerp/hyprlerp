@@ -66,3 +66,15 @@ void CMoveTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {
 
     m_window.reset();
 }
+
+void CMoveTrackpadGesture::cancel() {
+    if (m_window) {
+        if (!m_window->isFloating()) {
+            g_pHyprRenderer->damageWindow(m_window.lock());
+            m_window->presentation().clearFloatingOffset();
+            g_pHyprRenderer->damageWindow(m_window.lock());
+        }
+        m_window.reset();
+    }
+    m_lastDelta = {};
+}

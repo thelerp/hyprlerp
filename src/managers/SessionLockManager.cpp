@@ -9,7 +9,10 @@
 #include "../desktop/view/SessionLock.hpp"
 #include "../managers/SeatManager.hpp"
 #include "../managers/input/InputManager.hpp"
+#include "../managers/input/ShowDesktop.hpp"
 #include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../managers/overview/MissionControl.hpp"
+#include "../render/decorations/lerp/LerpTitleBar.hpp"
 #include "../state/MonitorState.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -21,6 +24,8 @@
 #include <ranges>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 extern char** environ;
@@ -99,6 +104,118 @@ void CSessionLockManager::detachAuthorizedClientListener() {
     m_authorizedClientListenerAttached = false;
 }
 
+int CSessionLockManager::onManagedLockPidEvent(int fd, uint32_t mask, void* data) {
+    auto* self = sc<CSessionLockManager*>(data);
+    if (self)
+        self->onManagedLockPidExit();
+    return 0;
+}
+
+void CSessionLockManager::attachManagedLockPidWatch(pid_t pid) {
+    detachManagedLockPidWatch();
+
+#if defined(__linux__) && defined(SYS_pidfd_open)
+    if (pid <= 0 || !g_pCompositor || !g_pCompositor->m_wlEventLoop)
+        return;
+
+    const int pidfd = sc<int>(::syscall(SYS_pidfd_open, pid, 0));
+    if (pidfd < 0) {
+        LOG(Log::WARN, "attachManagedLockPidWatch: pidfd_open({}) failed: {}", pid, strerror(errno));
+        return;
+    }
+
+    wl_event_source* src = wl_event_loop_add_fd(g_pCompositor->m_wlEventLoop, pidfd, WL_EVENT_READABLE, &CSessionLockManager::onManagedLockPidEvent, this);
+    if (!src) {
+        ::close(pidfd);
+        return;
+    }
+
+    m_managedLockPidFd     = pidfd;
+    m_managedLockPidSource = src;
+#endif
+}
+
+void CSessionLockManager::detachManagedLockPidWatch() {
+    if (m_managedLockPidSource) {
+        wl_event_source_remove(m_managedLockPidSource);
+        m_managedLockPidSource = nullptr;
+    }
+
+    if (m_managedLockPidFd >= 0) {
+        ::close(m_managedLockPidFd);
+        m_managedLockPidFd = -1;
+    }
+}
+
+void CSessionLockManager::reapManagedLockChild() {
+    if (m_managedLockPid <= 0)
+        return;
+
+    int         status = 0;
+    const pid_t pid    = m_managedLockPid;
+    const pid_t res    = ::waitpid(pid, &status, WNOHANG);
+    if (res == pid || (res < 0 && errno == ECHILD))
+        m_managedLockPid = -1;
+}
+
+namespace {
+    void signalProcessGroupTerm(pid_t pid) {
+        if (::kill(-pid, SIGTERM) != 0 && errno == ESRCH)
+            ::kill(pid, SIGTERM);
+    }
+}
+
+void CSessionLockManager::destroyAuthorizedLockClient() {
+    if (!m_pAuthorizedLockClient)
+        return;
+    const bool prevSuppress        = m_suppressAuthorizedDisconnect;
+    m_suppressAuthorizedDisconnect = true;
+    detachAuthorizedClientListener();
+    wl_client* client       = std::exchange(m_pAuthorizedLockClient, nullptr);
+    wl_client_destroy(client);
+    m_suppressAuthorizedDisconnect = prevSuppress;
+}
+
+void CSessionLockManager::terminateManagedLockClient() {
+    const bool prevSuppress        = m_suppressAuthorizedDisconnect;
+    m_suppressAuthorizedDisconnect = true;
+
+    detachAuthorizedClientListener();
+    detachManagedLockPidWatch();
+
+    if (m_managedLockPid > 0) {
+        const pid_t pid = std::exchange(m_managedLockPid, -1);
+        signalProcessGroupTerm(pid);
+        int status = 0;
+        ::waitpid(pid, &status, WNOHANG);
+    }
+
+    destroyAuthorizedLockClient();
+    m_suppressAuthorizedDisconnect = prevSuppress;
+}
+
+void CSessionLockManager::clearActiveInputForLock() {
+    if (g_pInputManager) {
+        g_pInputManager->cancelActiveGestures(0, true);
+        g_pInputManager->unconstrainMouse();
+    }
+    if (g_pMissionControl)
+        g_pMissionControl->close(false);
+    if (g_pShowDesktop)
+        g_pShowDesktop->restore(false);
+    LerpDecor::Pointer::resetOnLock();
+    if (g_pSeatManager)
+        g_pSeatManager->setGrab(nullptr);
+    if (Desktop::focusState())
+        Desktop::focusState()->rawSurfaceFocus(nullptr);
+    if (g_pSeatManager && g_pSeatManager->m_state.pointerFocus && g_pInputManager)
+        g_pSeatManager->setPointerFocus(nullptr, {});
+    if (g_pHyprRenderer && State::monitorState()) {
+        for (auto const& m : State::monitorState()->monitors())
+            g_pHyprRenderer->damageMonitor(m);
+    }
+}
+
 void CSessionLockManager::cancelRespawnTimer() {
     if (!m_respawnTimer)
         return;
@@ -111,6 +228,7 @@ void CSessionLockManager::cancelRespawnTimer() {
 
 void CSessionLockManager::resetManagedLockState(bool clearCrashHistory) {
     detachAuthorizedClientListener();
+    detachManagedLockPidWatch();
     cancelRespawnTimer();
     m_pAuthorizedLockClient = nullptr;
     m_managedLockActive     = false;
@@ -135,6 +253,10 @@ bool CSessionLockManager::isManagedLockActive() const {
     return m_managedLockActive;
 }
 
+bool CSessionLockManager::hasPendingManagedRespawn() const {
+    return m_respawnTimer != nullptr && !m_respawnTimer->cancelled();
+}
+
 bool CSessionLockManager::launchLockscreen() {
     if (isSessionLocked() || m_managedLockActive) {
         LOG(Log::DEBUG, "launchLockscreen: already locked or managed lock active, ignoring");
@@ -146,11 +268,20 @@ bool CSessionLockManager::launchLockscreen() {
         return false;
     }
 
+    static auto       PLOCKCMD = CConfigValue<std::string>("misc:lockscreen_cmd");
+    const std::string lockCmd  = Hyprutils::String::trim(*PLOCKCMD);
+    if (lockCmd.empty()) {
+        LOG(Log::ERR, "launchLockscreen: misc:lockscreen_cmd is empty");
+        return false;
+    }
+
     m_crashTimestamps.clear();
     m_managedLockActive = true;
+    forceLock();
 
     if (!spawnManagedLockscreen()) {
-        m_managedLockActive = false;
+        LOG(Log::ERR, "launchLockscreen: failed to spawn managed lockscreen; keeping session locked and scheduling respawn");
+        scheduleManagedRespawn(Time::steadyNow());
         return false;
     }
 
@@ -236,6 +367,7 @@ bool CSessionLockManager::spawnManagedLockscreen() {
 
     m_managedLockPid = pid;
     attachAuthorizedClient(client);
+    attachManagedLockPidWatch(pid);
 
     LOG(Log::DEBUG, "spawnManagedLockscreen: launched '{}' (pid {}, client {:x})", lockCmd, pid, (uintptr_t)client);
     return true;
@@ -252,6 +384,7 @@ bool CSessionLockManager::scheduleManagedRespawn(Time::steady_tp now) {
     }
 
     m_crashTimestamps.push_back(now);
+    m_forceLockTimer.reset();
     const auto delay = respawnBackoffForAttempt(m_crashTimestamps.size());
 
     LOG(Log::WARN, "Managed lockscreen disconnected while locked; scheduling respawn attempt {}/{} in {}ms", m_crashTimestamps.size(), MAX_RESPAWN_RETRIES, delay.count());
@@ -283,21 +416,46 @@ bool CSessionLockManager::scheduleManagedRespawn(Time::steady_tp now) {
     return true;
 }
 
-void CSessionLockManager::onAuthorizedClientDestroy() {
-    detachAuthorizedClientListener();
-    m_pAuthorizedLockClient = nullptr;
-    m_managedLockPid        = -1;
+void CSessionLockManager::onManagedLockPidExit() {
+    detachManagedLockPidWatch();
+    reapManagedLockChild();
+    m_managedLockPid = -1;
 
     if (m_suppressAuthorizedDisconnect || !m_managedLockActive)
         return;
 
-    if (!isSessionLocked()) {
-        LOG(Log::ERR, "Managed lockscreen exited before acquiring session lock; clearing managed lock state");
-        resetManagedLockState(true);
+    if (m_sessionLock && m_sessionLock->lock && m_sessionLock->lock->good())
         return;
+
+    destroyAuthorizedLockClient();
+
+    if (!isSessionLocked())
+        forceLock();
+
+    scheduleManagedRespawn(Time::steadyNow());
+}
+
+void CSessionLockManager::onAuthorizedClientDestroy() {
+    detachAuthorizedClientListener();
+    detachManagedLockPidWatch();
+    m_pAuthorizedLockClient = nullptr;
+
+    if (m_managedLockPid > 0) {
+        const pid_t pid = m_managedLockPid;
+        reapManagedLockChild();
+        if (m_managedLockPid == pid) {
+            signalProcessGroupTerm(pid);
+            reapManagedLockChild();
+            m_managedLockPid = -1;
+        }
     }
 
-    // Lockscreen crashed while session is locked: keep session locked and respawn with backoff.
+    if (m_suppressAuthorizedDisconnect || !m_managedLockActive)
+        return;
+
+    if (!isSessionLocked())
+        forceLock();
+
     scheduleManagedRespawn(Time::steadyNow());
 }
 
@@ -356,10 +514,12 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
 
     m_sessionLock->listeners.unlock = pLock->m_events.unlockAndDestroy.listen([this] {
         resetManagedLockState(true);
+        m_shieldRenderedMonitors.clear();
+        auto oldLock = std::move(m_sessionLock);
         m_events.unlock.emit();
         emitSocket2LockState(false);
 
-        m_sessionLock.reset();
+        oldLock.reset();
         if (g_pInputManager)
             g_pInputManager->refocus();
 
@@ -381,13 +541,12 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
     });
 
     m_events.lock.emit();
-    if (!wasLocked)
+    if (!wasLocked) {
+        m_shieldRenderedMonitors.clear();
         emitSocket2LockState(true);
+    }
 
-    if (Desktop::focusState())
-        Desktop::focusState()->rawSurfaceFocus(nullptr);
-    if (g_pSeatManager)
-        g_pSeatManager->setGrab(nullptr);
+    clearActiveInputForLock();
 
     const bool NOACTIVEMONS = std::ranges::all_of(State::monitorState()->monitors(), [](const auto& m) { return !m->m_enabled || !m->m_dpmsStatus; });
 
@@ -432,7 +591,7 @@ void CSessionLockManager::removeSendLockedTimer() {
 }
 
 bool CSessionLockManager::isSessionLocked() {
-    return PROTO::sessionLock->isLocked();
+    return (PROTO::sessionLock && PROTO::sessionLock->isLocked()) || (m_sessionLock && m_sessionLock->lock && m_sessionLock->lock->good());
 }
 
 WP<SSessionLockSurface> CSessionLockManager::getSessionLockSurfaceForMonitor(uint64_t id) {
@@ -452,6 +611,9 @@ WP<SSessionLockSurface> CSessionLockManager::getSessionLockSurfaceForMonitor(uin
 }
 
 void CSessionLockManager::onLockscreenRenderedOnMonitor(uint64_t id) {
+    if (isSessionLocked())
+        m_shieldRenderedMonitors.emplace(id);
+
     if (!m_sessionLock || m_sessionLock->hasSentLocked)
         return;
 
@@ -464,6 +626,31 @@ void CSessionLockManager::onLockscreenRenderedOnMonitor(uint64_t id) {
         m_sessionLock->lock->sendLocked();
         m_sessionLock->hasSentLocked = true;
     }
+}
+
+void CSessionLockManager::onLockShieldRenderedOnMonitor(uint64_t id) {
+    if (!isSessionLocked())
+        return;
+
+    m_shieldRenderedMonitors.emplace(id);
+}
+
+bool CSessionLockManager::isLockShieldRendered() const {
+    if (!PROTO::sessionLock || !PROTO::sessionLock->isLocked())
+        return false;
+
+    if (!State::monitorState())
+        return false;
+
+    return std::ranges::all_of(State::monitorState()->monitors(),
+                               [this](const auto& m) { return !m->m_enabled || !m->m_dpmsStatus || m_shieldRenderedMonitors.contains(m->m_id); });
+}
+
+bool CSessionLockManager::isLockRendered() {
+    if (!isSessionLocked())
+        return false;
+
+    return clientLocked() || isLockShieldRendered();
 }
 
 bool CSessionLockManager::isSurfaceSessionLock(SP<CWLSurfaceResource> pSurface) {
@@ -483,6 +670,13 @@ bool CSessionLockManager::isSurfaceSessionLock(SP<CWLSurfaceResource> pSurface) 
 
 bool CSessionLockManager::anySessionLockSurfacesPresent() {
     return m_sessionLock && std::ranges::any_of(m_sessionLock->vSessionLockSurfaces, [](const auto& surf) { return surf->mapped; });
+}
+
+size_t CSessionLockManager::sessionLockSurfaceCount() const {
+    if (!m_sessionLock)
+        return 0;
+
+    return sc<size_t>(std::ranges::count_if(m_sessionLock->vSessionLockSurfaces, [](const auto& surf) { return surf->mapped; }));
 }
 
 void CSessionLockManager::removeSessionLockSurface(SSessionLockSurface* pSLS) {
@@ -508,12 +702,14 @@ bool CSessionLockManager::clientLocked() {
 }
 
 void CSessionLockManager::clearSessionLock() {
+    m_shieldRenderedMonitors.clear();
+    auto oldLock = std::move(m_sessionLock);
     m_events.unlock.emit();
-    m_sessionLock = {};
 }
 
 void CSessionLockManager::forceUnlock() {
     const bool wasLocked = isSessionLocked();
+    terminateManagedLockClient();
     resetManagedLockState(true);
     PROTO::sessionLock->forceUnlock();
     clearSessionLock();
@@ -533,17 +729,24 @@ void CSessionLockManager::forceUnlock() {
 
 void CSessionLockManager::forceLock() {
     const bool wasLocked = isSessionLocked();
+    if (!wasLocked)
+        m_shieldRenderedMonitors.clear();
+    m_forceLockTimer.reset();
     PROTO::sessionLock->forceLock();
+    clearActiveInputForLock();
     m_events.lock.emit();
     if (!wasLocked)
         emitSocket2LockState(true);
 }
 
 bool CSessionLockManager::shallConsiderLockMissing() {
-    if (!m_sessionLock)
-        return true;
-
     static auto LOCKDEAD_SCREEN_DELAY = CConfigValue<Config::INTEGER>("misc:lockdead_screen_delay");
+
+    if (!m_sessionLock) {
+        if (m_managedLockActive && m_forceLockTimer.getMillis() <= *LOCKDEAD_SCREEN_DELAY)
+            return false;
+        return true;
+    }
 
     return m_sessionLock->lockTimer.getMillis() > *LOCKDEAD_SCREEN_DELAY;
 }

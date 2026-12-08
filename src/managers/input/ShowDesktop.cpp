@@ -6,6 +6,7 @@
 #include "../../desktop/view/window/Window.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../ipc/s2/S2.hpp"
+#include "../../managers/SessionLockManager.hpp"
 #include "../../managers/fullscreen/FullscreenController.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../render/decorations/DecorationPositioner.hpp"
@@ -58,7 +59,7 @@ namespace {
 }
 
 bool CShowDesktopController::begin() {
-    if (g_pSessionLockManager->isSessionLocked())
+    if (CSessionLockManager::locked())
         return false;
 
     if (m_active && !m_entries.empty()) {
@@ -97,6 +98,11 @@ bool CShowDesktopController::begin() {
 }
 
 void CShowDesktopController::setProgress(float progress) {
+    if (CSessionLockManager::locked()) {
+        restore(false);
+        return;
+    }
+
     if (!m_scrubbing || m_entries.empty())
         return;
 
@@ -104,9 +110,16 @@ void CShowDesktopController::setProgress(float progress) {
 }
 
 void CShowDesktopController::finish(bool show) {
-    m_scrubbing = false;
+    if (CSessionLockManager::locked()) {
+        restore(false);
+        m_scrubbing = false;
+        return;
+    }
 
-    if (m_entries.empty()) {
+    const bool hadSession = m_scrubbing || m_active;
+    m_scrubbing           = false;
+
+    if (!hadSession || m_entries.empty()) {
         m_active = false;
         clearListeners();
         return;
@@ -117,7 +130,8 @@ void CShowDesktopController::finish(bool show) {
         m_active             = true;
         applyPositions(true, false);
         installListeners();
-        Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+        if (Desktop::focusState())
+            Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
         if (!wasActive)
             postState(true);
         return;
@@ -130,14 +144,18 @@ void CShowDesktopController::restore(bool refocus) {
     if (m_restoring)
         return;
 
-    m_restoring = true;
+    if (!m_active && !m_scrubbing && m_entries.empty() && m_monitor.expired() && m_workspace.expired() && m_prevFocus.expired())
+        return;
+
+    const bool locked = CSessionLockManager::locked();
+    m_restoring       = true;
     clearListeners();
 
     const bool wasActive = m_active;
     m_active             = false;
     m_scrubbing          = false;
 
-    applyPositions(false, false);
+    applyPositions(false, locked);
 
     const auto prev = m_prevFocus.lock();
     m_entries.clear();
@@ -145,7 +163,7 @@ void CShowDesktopController::restore(bool refocus) {
     m_workspace.reset();
     m_prevFocus.reset();
 
-    if (refocus && prev && prev->mapped() && !prev->isMinimized())
+    if (refocus && !locked && prev && prev->mapped() && !prev->isMinimized() && Desktop::focusState())
         Desktop::focusState()->fullWindowFocus(prev, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 
     if (wasActive)
@@ -155,6 +173,11 @@ void CShowDesktopController::restore(bool refocus) {
 }
 
 void CShowDesktopController::toggle() {
+    if (CSessionLockManager::locked()) {
+        restore(false);
+        return;
+    }
+
     if (m_active) {
         restore(true);
         return;
@@ -217,5 +240,6 @@ void CShowDesktopController::clearListeners() {
 }
 
 void CShowDesktopController::postState(bool active) {
-    IPC::Socket2::sock()->postEvent({"showdesktop", active ? "1" : "0"});
+    if (IPC::Socket2::sock())
+        IPC::Socket2::sock()->postEvent({"showdesktop", active ? "1" : "0"});
 }

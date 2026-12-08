@@ -317,6 +317,9 @@ static int hlClearCrashedLockscreen(lua_State* L) {
     if (!g_pSessionLockManager->isSessionLocked())
         return Internal::configError(L, "hl.clear_crashed_lockscreen: session is not locked");
 
+    if (g_pSessionLockManager->isManagedLockActive() || g_pSessionLockManager->hasPendingManagedRespawn())
+        return Internal::configError(L, "hl.clear_crashed_lockscreen: session is under a managed lock, refusing to unlock");
+
     if (g_pSessionLockManager->clientLocked())
         return Internal::configError(L, "hl.clear_crashed_lockscreen: session is locked with a client, refusing to unlock");
 

@@ -1,6 +1,7 @@
 #include "PointerConstraintController.hpp"
 #include "InputManager.hpp"
 #include "../SeatManager.hpp"
+#include "../SessionLockManager.hpp"
 #include "../../desktop/view/Popup.hpp"
 #include "../../desktop/view/LayerSurface.hpp"
 #include "../../desktop/view/window/Window.hpp"
@@ -44,6 +45,9 @@ static bool surfaceVisible(SP<Desktop::View::CWLSurface> surface) {
 
 static bool eligible(SP<Desktop::View::CWLSurface> surface) {
     if (!surfaceVisible(surface))
+        return false;
+
+    if (CSessionLockManager::locked() && !g_pSessionLockManager->isSurfaceSessionLock(surface->resource()))
         return false;
 
     const auto OWNER = focusOwner(surface->resource());

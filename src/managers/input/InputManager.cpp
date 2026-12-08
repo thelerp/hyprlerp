@@ -335,38 +335,28 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     if (!pointerOnly && PMONITOR != Desktop::focusState()->monitor() && (*PMOUSEFOCUSMON || refocus) && m_forcedFocus.expired())
         Desktop::focusState()->rawMonitorFocus(PMONITOR);
 
-    // IME popups essentially always exist on the top - they are transient,
-    // and pretty much always need to be visible and accessible.
-    if (!foundSurface) {
-        auto popup = g_pInputManager->m_relay.popupFromCoords(mouseCoords);
-        if (popup) {
-            foundSurface = popup->getSurface();
-            surfacePos   = popup->globalBox().pos();
-        }
-    }
-
-    // check for windows that have focus priority like our permission popups
-    if (!foundSurface) {
-        pFoundWindow = Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::FOCUS_PRIORITY);
-        if (pFoundWindow)
-            foundSurface = Desktop::viewState()->hitTest().windowSurfaceAt(mouseCoords, pFoundWindow, surfaceCoords);
-    }
-
-    if (!foundSurface && g_pSessionLockManager->isSessionLocked()) {
-
-        // set keyboard focus on session lock surface regardless of layers
+    if (g_pSessionLockManager->isSessionLocked()) {
         const auto PSESSIONLOCKSURFACE = g_pSessionLockManager->getSessionLockSurfaceForMonitor(PMONITOR->m_id);
         const auto foundLockSurface    = PSESSIONLOCKSURFACE ? PSESSIONLOCKSURFACE->surface->surface() : nullptr;
 
         if (!pointerOnly)
             Desktop::focusState()->rawSurfaceFocus(foundLockSurface);
 
-        // search for interactable abovelock surfaces for pointer focus, or use session lock surface if not found
-        for (auto& lsl : PMONITOR->m_layerSurfaceLayers | std::views::reverse) {
-            foundSurface = Desktop::viewState()->hitTest().layerSurfaceAt(mouseCoords, &lsl, &surfaceCoords, &pFoundLayerSurface, true);
+        const auto KBFOCUS = Desktop::focusState()->surface();
+        if (KBFOCUS && g_pSessionLockManager->isSurfaceSessionLock(KBFOCUS)) {
+            if (auto popup = g_pInputManager->m_relay.popupFromCoords(mouseCoords); popup) {
+                foundSurface  = popup->getSurface();
+                surfaceCoords = mouseCoords - popup->globalBox().pos();
+            }
+        }
 
-            if (foundSurface)
-                break;
+        if (!foundSurface) {
+            for (auto& lsl : PMONITOR->m_layerSurfaceLayers | std::views::reverse) {
+                foundSurface = Desktop::viewState()->hitTest().layerSurfaceAt(mouseCoords, &lsl, &surfaceCoords, &pFoundLayerSurface, true);
+
+                if (foundSurface)
+                    break;
+            }
         }
 
         if (!foundSurface) {
@@ -385,6 +375,23 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             g_pSeatManager->sendPointerMotion(time, surfaceCoords);
 
         return;
+    }
+
+    // IME popups essentially always exist on the top - they are transient,
+    // and pretty much always need to be visible and accessible.
+    if (!foundSurface) {
+        auto popup = g_pInputManager->m_relay.popupFromCoords(mouseCoords);
+        if (popup) {
+            foundSurface = popup->getSurface();
+            surfacePos   = popup->globalBox().pos();
+        }
+    }
+
+    // check for windows that have focus priority like our permission popups
+    if (!foundSurface) {
+        pFoundWindow = Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::FOCUS_PRIORITY);
+        if (pFoundWindow)
+            foundSurface = Desktop::viewState()->hitTest().windowSurfaceAt(mouseCoords, pFoundWindow, surfaceCoords);
     }
 
     PHLWINDOW forcedFocus = m_forcedFocus.lock();
@@ -2420,7 +2427,45 @@ void CInputManager::recheckMouseWarpOnMouseInput() {
         Pointer::mgr()->warpTo(m_lastMousePos);
 }
 
+void CInputManager::cancelActiveGestures(uint32_t timeMs, bool notifyClient) {
+    m_pendingSwipeBegin.reset();
+    m_pendingSwipeDelta = {};
+    m_pendingPinchBegin.reset();
+    m_pendingPinchDelta = {};
+
+    if (g_pTrackpadGestures)
+        g_pTrackpadGestures->cancelActiveGestures();
+
+    if (m_swipeSentToClient) {
+        m_swipeSentToClient = false;
+        if (notifyClient && PROTO::pointerGestures)
+            PROTO::pointerGestures->swipeEnd(timeMs, true);
+    }
+
+    if (m_pinchSentToClient) {
+        m_pinchSentToClient = false;
+        if (notifyClient && PROTO::pointerGestures)
+            PROTO::pointerGestures->pinchEnd(timeMs, true);
+    }
+
+    if (m_holdSentToClient) {
+        m_holdSentToClient = false;
+        if (notifyClient && PROTO::pointerGestures)
+            PROTO::pointerGestures->holdEnd(timeMs, true);
+    }
+}
+
+bool CInputManager::cancelGestureIfLocked(uint32_t timeMs) {
+    if (!CSessionLockManager::locked())
+        return false;
+    cancelActiveGestures(timeMs, false);
+    return true;
+}
+
 void CInputManager::onSwipeBegin(IPointer::SSwipeBeginEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.swipe.begin.emit(e, info);
     if (info.cancelled)
@@ -2447,6 +2492,9 @@ void CInputManager::onSwipeBegin(IPointer::SSwipeBeginEvent e) {
 }
 
 void CInputManager::onSwipeUpdate(IPointer::SSwipeUpdateEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.swipe.update.emit(e, info);
     if (info.cancelled)
@@ -2483,6 +2531,9 @@ void CInputManager::onSwipeUpdate(IPointer::SSwipeUpdateEvent e) {
 }
 
 void CInputManager::onSwipeEnd(IPointer::SSwipeEndEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.swipe.end.emit(e, info);
     if (info.cancelled)
@@ -2499,6 +2550,9 @@ void CInputManager::onSwipeEnd(IPointer::SSwipeEndEvent e) {
 }
 
 void CInputManager::onPinchBegin(IPointer::SPinchBeginEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.pinch.begin.emit(e, info);
     if (info.cancelled)
@@ -2525,6 +2579,9 @@ void CInputManager::onPinchBegin(IPointer::SPinchBeginEvent e) {
 }
 
 void CInputManager::onPinchUpdate(IPointer::SPinchUpdateEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.pinch.update.emit(e, info);
     if (info.cancelled)
@@ -2561,6 +2618,9 @@ void CInputManager::onPinchUpdate(IPointer::SPinchUpdateEvent e) {
 }
 
 void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.pinch.end.emit(e, info);
     if (info.cancelled)
@@ -2577,6 +2637,9 @@ void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
 }
 
 void CInputManager::onHoldBegin(IPointer::SHoldBeginEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.hold.begin.emit(e, info);
     if (info.cancelled)
@@ -2594,6 +2657,9 @@ void CInputManager::onHoldBegin(IPointer::SHoldBeginEvent e) {
 }
 
 void CInputManager::onHoldEnd(IPointer::SHoldEndEvent e) {
+    if (cancelGestureIfLocked(e.timeMs))
+        return;
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.gesture.hold.end.emit(e, info);
     if (info.cancelled)

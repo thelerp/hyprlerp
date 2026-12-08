@@ -820,53 +820,55 @@ void CSeatManager::setGrab(SP<CSeatGrab> grab) {
 
         m_seatGrab.reset();
 
-        if (parentLayer && parentLayer->m_layerSurface->m_current.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
-            Desktop::focusState()->rawSurfaceFocus(parentLayer->wlSurface()->resource());
-        } else {
-            static auto PFOLLOWMOUSE = CConfigValue<Config::INTEGER>("input:follow_mouse");
-            if (*PFOLLOWMOUSE == 0 || *PFOLLOWMOUSE == 2 || *PFOLLOWMOUSE == 3) {
-                const auto PMONITOR = State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run();
+        if (!CSessionLockManager::locked()) {
+            if (parentLayer && parentLayer->m_layerSurface->m_current.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+                Desktop::focusState()->rawSurfaceFocus(parentLayer->wlSurface()->resource());
+            } else {
+                static auto PFOLLOWMOUSE = CConfigValue<Config::INTEGER>("input:follow_mouse");
+                if (*PFOLLOWMOUSE == 0 || *PFOLLOWMOUSE == 2 || *PFOLLOWMOUSE == 3) {
+                    const auto PMONITOR = State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run();
 
-                // If this was a popup grab, focus its parent window to maintain context
-                if (validMapped(parentWindow)) {
-                    Desktop::focusState()->rawWindowFocus(parentWindow, Desktop::FOCUS_REASON_FFM);
-                    LOG(Log::DEBUG, "[seatmgr] Refocused popup parent window {} (follow_mouse={})", parentWindow->metadata().title(), *PFOLLOWMOUSE);
+                    // If this was a popup grab, focus its parent window to maintain context
+                    if (validMapped(parentWindow)) {
+                        Desktop::focusState()->rawWindowFocus(parentWindow, Desktop::FOCUS_REASON_FFM);
+                        LOG(Log::DEBUG, "[seatmgr] Refocused popup parent window {} (follow_mouse={})", parentWindow->metadata().title(), *PFOLLOWMOUSE);
+                    } else
+                        g_pInputManager->refocusLastWindow(PMONITOR);
                 } else
-                    g_pInputManager->refocusLastWindow(PMONITOR);
-            } else
-                g_pInputManager->refocus();
-        }
-
-        auto                          currentFocus = m_state.keyboardFocus.lock();
-        auto                          refocus      = !currentFocus;
-
-        SP<Desktop::View::CWLSurface> surf;
-        PHLLS                         layer;
-
-        if (!refocus) {
-            surf  = Desktop::View::CWLSurface::fromResource(currentFocus);
-            layer = surf ? Desktop::View::CLayerSurface::fromView(surf->view()) : nullptr;
-        }
-
-        if (!refocus && !layer) {
-            auto popup = surf ? Desktop::View::CPopup::fromView(surf->view()) : nullptr;
-            if (popup) {
-                auto parent = popup->getT1Owner();
-                layer       = Desktop::View::CLayerSurface::fromView(parent->view());
+                    g_pInputManager->refocus();
             }
-        }
 
-        if (!refocus && layer)
-            refocus = layer->m_keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+            auto                          currentFocus = m_state.keyboardFocus.lock();
+            auto                          refocus      = !currentFocus;
 
-        if (refocus) {
-            auto candidate = Desktop::focusState()->window();
+            SP<Desktop::View::CWLSurface> surf;
+            PHLLS                         layer;
 
-            if (candidate && candidate->m_workspace && candidate->m_workspace->isVisibleNotCovered())
-                Desktop::focusState()->rawWindowFocus(candidate, Desktop::FOCUS_REASON_FFM);
-            else {
-                const auto PMONITOR = State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run();
-                g_pInputManager->refocusLastWindow(PMONITOR);
+            if (!refocus) {
+                surf  = Desktop::View::CWLSurface::fromResource(currentFocus);
+                layer = surf ? Desktop::View::CLayerSurface::fromView(surf->view()) : nullptr;
+            }
+
+            if (!refocus && !layer) {
+                auto popup = surf ? Desktop::View::CPopup::fromView(surf->view()) : nullptr;
+                if (popup) {
+                    auto parent = popup->getT1Owner();
+                    layer       = Desktop::View::CLayerSurface::fromView(parent->view());
+                }
+            }
+
+            if (!refocus && layer)
+                refocus = layer->m_keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+
+            if (refocus) {
+                auto candidate = Desktop::focusState()->window();
+
+                if (candidate && candidate->m_workspace && candidate->m_workspace->isVisibleNotCovered())
+                    Desktop::focusState()->rawWindowFocus(candidate, Desktop::FOCUS_REASON_FFM);
+                else {
+                    const auto PMONITOR = State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run();
+                    g_pInputManager->refocusLastWindow(PMONITOR);
+                }
             }
         }
 

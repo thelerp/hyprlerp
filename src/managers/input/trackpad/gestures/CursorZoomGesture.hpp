@@ -12,6 +12,7 @@ class CCursorZoomTrackpadGesture : public ITrackpadGesture {
     virtual void begin(const ITrackpadGesture::STrackpadGestureBegin& e);
     virtual void update(const ITrackpadGesture::STrackpadGestureUpdate& e);
     virtual void end(const ITrackpadGesture::STrackpadGestureEnd& e);
+    virtual void cancel() override;
 
   private:
     float         m_zoomValue = 1.0;

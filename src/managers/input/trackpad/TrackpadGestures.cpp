@@ -1,14 +1,36 @@
 #include "TrackpadGestures.hpp"
 
 #include "../InputManager.hpp"
+#include "../../SessionLockManager.hpp"
 #include "../../../config/ConfigValue.hpp"
 #include "../../../protocols/ShortcutsInhibit.hpp"
 
 #include <ranges>
 
 void CTrackpadGestures::clearGestures() {
+    cancelActiveGestures();
     m_gestures.clear();
-    m_activeHold.reset();
+}
+
+void CTrackpadGestures::cancelActiveGestures() {
+    m_currentTotalDelta = {};
+    m_pendingCandidate  = false;
+    m_gestureFindFailed = false;
+    m_holdStartTimeMs   = 0;
+
+    if (m_activeGesture) {
+        auto active = std::move(m_activeGesture);
+        m_activeGesture.reset();
+        if (active->gesture)
+            active->gesture->cancel();
+    }
+
+    if (m_activeHold) {
+        auto activeHold = std::move(m_activeHold);
+        m_activeHold.reset();
+        if (activeHold->gesture)
+            activeHold->gesture->cancel();
+    }
 }
 
 eTrackpadGestureDirection CTrackpadGestures::dirForString(const std::string_view& s) {
@@ -114,7 +136,17 @@ std::expected<void, std::string> CTrackpadGestures::removeGesture(size_t fingerC
     return {};
 }
 
+bool CTrackpadGestures::cancelIfLocked() {
+    if (!CSessionLockManager::locked())
+        return false;
+    cancelActiveGestures();
+    return true;
+}
+
 bool CTrackpadGestures::hasCandidate(size_t fingers, bool pinch) const {
+    if (CSessionLockManager::locked())
+        return false;
+
     static auto PDISABLEINHIBIT = CConfigValue<Config::INTEGER>("binds:disable_keybind_grabbing");
     const auto  MODS            = g_pInputManager->getModsFromAllKBs();
 
@@ -139,6 +171,9 @@ bool CTrackpadGestures::hasCandidate(size_t fingers, bool pinch) const {
 }
 
 void CTrackpadGestures::gestureBegin(const IPointer::SSwipeBeginEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     if (m_activeGesture) {
         LOG(Log::ERR, "CTrackpadGestures::gestureBegin (swipe) but m_activeGesture is already present");
         return;
@@ -150,6 +185,9 @@ void CTrackpadGestures::gestureBegin(const IPointer::SSwipeBeginEvent& e) {
 }
 
 void CTrackpadGestures::gestureUpdate(const IPointer::SSwipeUpdateEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     static auto PDISABLEINHIBIT = CConfigValue<Config::BOOL>("binds:disable_keybind_grabbing");
 
     if (m_gestureFindFailed)
@@ -206,6 +244,9 @@ void CTrackpadGestures::gestureUpdate(const IPointer::SSwipeUpdateEvent& e) {
 }
 
 void CTrackpadGestures::gestureEnd(const IPointer::SSwipeEndEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     m_pendingCandidate  = false;
     m_gestureFindFailed = false;
     if (!m_activeGesture)
@@ -217,6 +258,9 @@ void CTrackpadGestures::gestureEnd(const IPointer::SSwipeEndEvent& e) {
 }
 
 void CTrackpadGestures::gestureBegin(const IPointer::SPinchBeginEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     if (m_activeGesture) {
         LOG(Log::ERR, "CTrackpadGestures::gestureBegin (pinch) but m_activeGesture is already present");
         return;
@@ -227,6 +271,9 @@ void CTrackpadGestures::gestureBegin(const IPointer::SPinchBeginEvent& e) {
 }
 
 void CTrackpadGestures::gestureUpdate(const IPointer::SPinchUpdateEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     static auto PDISABLEINHIBIT = CConfigValue<Config::BOOL>("binds:disable_keybind_grabbing");
 
     if (m_gestureFindFailed)
@@ -276,6 +323,9 @@ void CTrackpadGestures::gestureUpdate(const IPointer::SPinchUpdateEvent& e) {
 }
 
 void CTrackpadGestures::gestureEnd(const IPointer::SPinchEndEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     m_pendingCandidate  = false;
     m_gestureFindFailed = false;
     if (!m_activeGesture)
@@ -287,6 +337,9 @@ void CTrackpadGestures::gestureEnd(const IPointer::SPinchEndEvent& e) {
 }
 
 void CTrackpadGestures::gestureBegin(const IPointer::SHoldBeginEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     static auto PDISABLEINHIBIT = CConfigValue<Config::INTEGER>("binds:disable_keybind_grabbing");
 
     m_activeHold.reset();
@@ -316,6 +369,9 @@ void CTrackpadGestures::gestureBegin(const IPointer::SHoldBeginEvent& e) {
 }
 
 void CTrackpadGestures::gestureEnd(const IPointer::SHoldEndEvent& e) {
+    if (cancelIfLocked())
+        return;
+
     if (!m_activeHold)
         return;
 

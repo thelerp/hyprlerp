@@ -2054,15 +2054,25 @@ static std::string dispatchDismissNotify(eHyprCtlOutputFormat format, std::strin
 }
 
 static std::string getIsLocked(eHyprCtlOutputFormat format, std::string request) {
-    std::string lockedStr = (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) ? "true" : "false";
-    if (format == eHyprCtlOutputFormat::FORMAT_JSON)
-        lockedStr = std::format(R"#(
-{{
-    "locked": {}
+    const bool   locked       = CSessionLockManager::locked();
+    const bool   clientLocked = g_pSessionLockManager && g_pSessionLockManager->clientLocked();
+    const bool   rendered     = g_pSessionLockManager && g_pSessionLockManager->isLockRendered();
+    const bool   managed      = g_pSessionLockManager && g_pSessionLockManager->isManagedLockActive();
+    const size_t surfaces     = g_pSessionLockManager ? g_pSessionLockManager->sessionLockSurfaceCount() : 0;
+
+    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+        return std::format(R"#({{
+    "locked": {},
+    "clientLocked": {},
+    "rendered": {},
+    "managed": {},
+    "surfaces": {}
 }}
 )#",
-                                lockedStr);
-    return lockedStr;
+                           locked ? "true" : "false", clientLocked ? "true" : "false", rendered ? "true" : "false", managed ? "true" : "false", surfaces);
+    }
+
+    return locked ? "true" : "false";
 }
 
 static std::string getDescriptions(eHyprCtlOutputFormat format, std::string request) {
