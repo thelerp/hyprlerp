@@ -341,6 +341,7 @@ namespace Desktop::View {
         void         destroyWindow();
         void         onUpdateState(const SBackendStateRequest& request);
         void         onUpdateMeta(const SBackendMetadata& metadata);
+        void         onUpdateTraits();
         void         onSurfaceChanged(SP<CWLSurfaceResource> surface);
         void         onConfigureRequest(const CBox& box);
         void         onGeometryChanged(const CBox& box);

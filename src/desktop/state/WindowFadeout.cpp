@@ -82,7 +82,7 @@ SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFram
     const bool OVERFULLSCREEN =
         window->isFloating() && window->shouldRenderOverFullscreen() && window->m_workspace && Fullscreen::controller()->hasFullscreen(window->m_workspace, true);
     fadeout->m_plane         = !window->isFloating() ? FADEOUT_PLANE_WINDOW_TILED : (OVERFULLSCREEN ? FADEOUT_PLANE_WINDOW_OVER_FULLSCREEN : FADEOUT_PLANE_WINDOW_FLOATING);
-    fadeout->m_rounding      = window->presentation().rounding();
+    fadeout->m_rounding      = window->presentation().surfaceRounding();
     fadeout->m_roundingPower = window->presentation().roundingPower();
     fadeout->m_blur          = shouldBlurWindow(window);
     fadeout->m_blurXray      = window->m_ruleApplicator->xray().valueOr(*PBLURXRAY != 0);

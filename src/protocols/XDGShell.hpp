@@ -19,6 +19,7 @@ class CSeatGrab;
 class CWLSeatResource;
 class CWLSurfaceResource;
 class CXDGDialogV1Resource;
+class CXDGDecoration;
 struct SEventLoopDoLaterLock;
 
 struct SXDGPositionerState {
@@ -158,6 +159,7 @@ class CXDGToplevelResource {
 
     WP<CXDGToplevelResource>              m_parent;
     WP<CXDGDialogV1Resource>              m_dialog;
+    WP<CXDGDecoration>                    m_decoration;
 
     std::optional<std::string>            m_toplevelTag;
     std::optional<std::string>            m_toplevelDescription;

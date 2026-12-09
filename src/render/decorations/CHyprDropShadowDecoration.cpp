@@ -188,11 +188,11 @@ bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, flo
     if (!anyActive)
         return false;
 
-    const auto  BORDERSIZE       = PWINDOW->presentation().borderSize();
-    const auto  ROUNDINGBASE     = PWINDOW->presentation().rounding();
-    const auto  ROUNDINGPOWER    = PWINDOW->presentation().roundingPower();
-    const auto  CORRECTIONOFFSET = (BORDERSIZE * (M_SQRT2 - 1) * std::max(2.0 - ROUNDINGPOWER, 0.0));
-    const float ROUNDING         = ROUNDINGBASE > 0 ? (ROUNDINGBASE + BORDERSIZE) - CORRECTIONOFFSET : 0;
+    const auto BORDERSIZE       = PWINDOW->presentation().borderSize();
+    const auto ROUNDINGBASE     = PWINDOW->presentation().rounding();
+    const auto ROUNDINGPOWER    = PWINDOW->presentation().roundingPower();
+    const auto CORRECTIONOFFSET = sc<float>(BORDERSIZE * (M_SQRT2 - 1) * std::max(2.0 - ROUNDINGPOWER, 0.0));
+    const auto ROUNDING         = ROUNDINGBASE.expanded(BORDERSIZE - CORRECTIONOFFSET);
 
     CBox fullBox = g_pDecorationPositioner->getBoxWithIncludedDecos(PWINDOW);
     fullBox.translate(-pMonitor->m_position + presentation.workspaceOffset);
@@ -214,7 +214,7 @@ bool CHyprDropShadowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, flo
     namespace BH = Render::BackdropHash;
     uint64_t h   = 0x534841444f57ULL;
     BH::mixBox(h, fullBox);
-    BH::mixFloat(h, ROUNDING);
+    BH::mixRadii(h, ROUNDING);
     BH::mixFloat(h, ROUNDINGPOWER);
     BH::mix(h, sc<uint64_t>(*PSHADOWSIZE));
     BH::mix(h, sc<uint64_t>(*PSHADOWPOWER));
@@ -243,6 +243,8 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
     const auto  ROUNDING         = ROUNDINGBASE.expanded(BORDERSIZE - CORRECTIONOFFSET);
     const auto  WORKSPACEOFFSET  = presentation.workspaceOffset;
 
+    updateWindow(PWINDOW);
+
     // draw the shadow
     CBox fullBox = m_lastWindowBoxWithDecos;
     fullBox.translate(-pMonitor->m_position + WORKSPACEOFFSET);
@@ -256,7 +258,14 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
     // scale the box in relation to the center of the box
     fullBox.scaleFromCenter(SHADOWSCALE).translate({(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y});
 
-    updateWindow(PWINDOW);
+    // Build the rendered box in device pixels from the window box, so it lines up with the surface and border.
+    const auto WINDOWORIGIN = m_lastWindowPos + WORKSPACEOFFSET + presentation.floatingOffset - pMonitor->m_position;
+    const auto DECOEXTENTS  = g_pDecorationPositioner->getLocalBoxWithIncludedDecos(PWINDOW).extentsFrom({{}, m_lastWindowSize});
+    CBox       renderBox    = CBox{WINDOWORIGIN, m_lastWindowSize}.scale(pMonitor->m_scale).round();
+    renderBox.addExtents((DECOEXTENTS * pMonitor->m_scale).round());
+    renderBox.expand(std::round(*PSHADOWSIZE * pMonitor->m_scale));
+    renderBox.scaleFromCenter(SHADOWSCALE).translate(Vector2D{(*PSHADOWOFFSET).x, (*PSHADOWOFFSET).y} * pMonitor->m_scale).round();
+
     m_lastWindowPos += WORKSPACEOFFSET;
     m_extents = {
         .topLeft =
@@ -271,18 +280,14 @@ SShadowRenderData CHyprDropShadowDecoration::getRenderData(Render::CRenderContex
             },
     };
 
-    fullBox.translate(presentation.floatingOffset);
-
     if (fullBox.width < 1 || fullBox.height < 1)
         return {}; // don't draw invisible shadows
 
     ctx.m_data.currentWindow = m_window;
 
-    fullBox.scale(pMonitor->m_scale).round();
-
     return {
         .valid         = true,
-        .fullBox       = fullBox,
+        .fullBox       = renderBox,
         .rounding      = ROUNDING,
         .roundingPower = ROUNDINGPOWER,
         .size          = *PSHADOWSIZE,

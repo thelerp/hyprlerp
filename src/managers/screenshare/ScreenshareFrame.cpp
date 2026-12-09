@@ -330,7 +330,7 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
 
             // Rounding doesn't align cleanly with region-capture offsets, so disable it when offset or fullscreen.
             const auto dontRound = m_session->m_captureBox.pos() != Vector2D() || Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_FULLSCREEN);
-            drawRedaction(noScreenShareBox, dontRound ? Math::SCornerRadii{} : w->presentation().rounding() * PMONITOR->m_scale,
+            drawRedaction(noScreenShareBox, dontRound ? Math::SCornerRadii{} : w->presentation().surfaceRounding() * PMONITOR->m_scale,
                           dontRound ? 2.0f : w->presentation().roundingPower());
 
             if (w->backend().isX11() || !w->popupHead())

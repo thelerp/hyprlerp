@@ -127,7 +127,7 @@ bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, floa
 
     outPhysBox = windowBox;
 
-    const auto ROUNDING      = PWINDOW->presentation().rounding().inset(1.F);
+    const auto ROUNDING      = PWINDOW->presentation().surfaceRounding().inset(1.F);
     const auto ROUNDINGPOWER = PWINDOW->presentation().roundingPower();
 
     namespace BH = Render::BackdropHash;
@@ -152,7 +152,7 @@ void CHyprInnerGlowDecoration::render(Render::CRenderContext& ctx, PHLMONITOR pM
     if (!validMapped(PWINDOW))
         return;
 
-    const auto ROUNDING      = Math::SCornerRadii{PWINDOW->presentation().rounding()};
+    const auto ROUNDING      = PWINDOW->presentation().surfaceRounding();
     const auto ROUNDINGPOWER = PWINDOW->presentation().roundingPower();
 
     CBox       windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};

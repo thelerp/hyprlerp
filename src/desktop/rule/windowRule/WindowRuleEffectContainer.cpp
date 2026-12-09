@@ -80,6 +80,8 @@ static const std::vector<std::string> EFFECT_STRINGS = {
     "stay_focused",           //
     "confine_pointer",        //
     "no_xdg_drags",           //
+    "decorations",            //
+    // hyprlerp
     "blur_variant",           //
     "blur_mask",              //
     "__internal_last_static", //
@@ -87,7 +89,7 @@ static const std::vector<std::string> EFFECT_STRINGS = {
 
 // This is here so that if we change the rules, we get reminded to update
 // the strings.
-static_assert(WINDOW_RULE_EFFECT_LAST_STATIC == 63);
+static_assert(WINDOW_RULE_EFFECT_LAST_STATIC == 64);
 
 static SP<Config::Values::IValue> boolValue(const char* name, Config::BOOL def = false) {
     return makeShared<CBoolValue>(name, "", def);
@@ -178,4 +180,9 @@ CWindowRuleEffectContainer::CWindowRuleEffectContainer() : IEffectContainer<eWin
     registerStaticEffect(WINDOW_RULE_EFFECT_STAY_FOCUSED, boolValue("stay_focused"));
     registerStaticEffect(WINDOW_RULE_EFFECT_CONFINE_POINTER, boolValue("confine_pointer"));
     registerStaticEffect(WINDOW_RULE_EFFECT_NO_XDG_DRAGS, boolValue("no_xdg_drags"));
+    registerStaticEffect(WINDOW_RULE_EFFECT_DECORATIONS, stringValue("decorations"));
+
+    // hyprlerp
+    registerStaticEffect(WINDOW_RULE_EFFECT_BLUR_VARIANT, stringValue("blur_variant"));
+    registerStaticEffect(WINDOW_RULE_EFFECT_BLUR_MASK, floatValue("blur_mask", 0.F, 0.F, 1.F));
 }

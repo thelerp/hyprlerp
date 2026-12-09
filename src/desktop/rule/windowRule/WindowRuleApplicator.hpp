@@ -137,6 +137,9 @@ namespace Desktop::Rule {
         DEFINE_PROP(Config::FLOAT, scrollTouchpad, {std::string("input:touchpad:scroll_factor")}, WINDOW_RULE_EFFECT_SCROLL_TOUCHPAD)
 
         DEFINE_PROP(std::string, animationStyle, std::string(""), WINDOW_RULE_EFFECT_ANIMATION)
+        // space-separated toolkit decoration names
+        DEFINE_PROP(std::string, decorations, std::string(""), WINDOW_RULE_EFFECT_DECORATIONS)
+        // hyprlerp
         DEFINE_PROP(std::string, blurVariant, std::string(""), WINDOW_RULE_EFFECT_BLUR_VARIANT)
         DEFINE_PROP(Config::FLOAT, blurMask, 0.F, WINDOW_RULE_EFFECT_BLUR_MASK)
 

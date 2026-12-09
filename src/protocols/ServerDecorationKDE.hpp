@@ -18,6 +18,7 @@ class CServerDecorationKDE {
     uint32_t               m_mostRecentlyRequested = 0;
 
     bool                   good();
+    bool                   wantsCSD() const;
 
   private:
     uint32_t                        kdeDefaultModeCSD();
@@ -25,6 +26,8 @@ class CServerDecorationKDE {
     uint32_t                        kdeModeOnReleaseCSD();
 
     SP<COrgKdeKwinServerDecoration> m_resource;
+
+    uint32_t                        m_requestsSent = 0;
 };
 
 class CServerDecorationKDEProtocol : public IWaylandProtocol {

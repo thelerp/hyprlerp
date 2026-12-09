@@ -82,6 +82,7 @@ namespace Desktop::View {
             CHyprSignalListener resourceChange;
             CHyprSignalListener state;
             CHyprSignalListener metadata;
+            CHyprSignalListener decorations;
             CHyprSignalListener configureRequest;
             CHyprSignalListener setGeometry;
             CHyprSignalListener activate;

@@ -349,18 +349,23 @@ void CXWM::readProp(SP<CXWaylandSurface> XSURF, uint32_t atom, xcb_get_property_
     };
 
     auto handleMotifHints = [&]() {
-        bool wants = true;
-        if (reply->format == 32 && reply->value_len >= 3) {
-            constexpr uint32_t MWM_HINTS_DECORATIONS = 1u << 1;
-            constexpr uint32_t MWM_DECOR_ALL         = 1u << 0;
-            constexpr uint32_t MWM_DECOR_TITLE       = 1u << 3;
-            const auto*        hints                 = rc<const uint32_t*>(value);
-            wants                                    = !(hints[0] & MWM_HINTS_DECORATIONS) || ((hints[2] & (MWM_DECOR_ALL | MWM_DECOR_TITLE)) != 0);
-        }
-        if (XSURF->m_motifWantsTitleBar != wants) {
-            XSURF->m_motifWantsTitleBar = wants;
-            XSURF->m_events.stateChanged.emit();
-        }
+        // fields: flags, functions, decorations, input mode, status
+        constexpr uint32_t MWM_HINTS_DECORATIONS = 1u << 1;
+        constexpr uint32_t MWM_DECOR_ALL         = 1u << 0;
+        constexpr uint32_t MWM_DECOR_TITLE       = 1u << 3;
+
+        const auto*        hints         = rc<const uint32_t*>(value);
+        const bool         VALID         = reply->format == 32 && reply->value_len >= 3;
+        const bool         NODECORATIONS = VALID && (hints[0] & MWM_HINTS_DECORATIONS) && hints[2] == 0;
+        const bool         WANTS_TITLE   = !VALID || !(hints[0] & MWM_HINTS_DECORATIONS) || ((hints[2] & (MWM_DECOR_ALL | MWM_DECOR_TITLE)) != 0);
+
+        const bool         DECOS_CHANGED = XSURF->m_noDecorations != NODECORATIONS;
+        const bool         TITLE_CHANGED = XSURF->m_motifWantsTitleBar != WANTS_TITLE;
+        XSURF->m_noDecorations           = NODECORATIONS;
+        XSURF->m_motifWantsTitleBar      = WANTS_TITLE;
+
+        if (DECOS_CHANGED || TITLE_CHANGED)
+            XSURF->m_events.decorationsChanged.emit();
     };
 
     if (atom == XCB_ATOM_WM_CLASS)
@@ -1235,9 +1240,16 @@ void CXWM::onNewResource(SP<CXWaylandSurfaceResource> resource) {
 
 void CXWM::readWindowData(SP<CXWaylandSurface> surf) {
     const std::array<xcb_atom_t, 10> interestingProps = {
-        XCB_ATOM_WM_CLASS,          XCB_ATOM_WM_NAME,          XCB_ATOM_WM_TRANSIENT_FOR,        HYPRATOMS["WM_HINTS"],
-        HYPRATOMS["_NET_WM_STATE"], HYPRATOMS["_NET_WM_NAME"], HYPRATOMS["_NET_WM_WINDOW_TYPE"], HYPRATOMS["WM_NORMAL_HINTS"],
-        HYPRATOMS["WM_PROTOCOLS"],  HYPRATOMS["_MOTIF_WM_HINTS"],
+        XCB_ATOM_WM_CLASS,
+        XCB_ATOM_WM_NAME,
+        XCB_ATOM_WM_TRANSIENT_FOR,
+        HYPRATOMS["WM_HINTS"],
+        HYPRATOMS["_NET_WM_STATE"],
+        HYPRATOMS["_NET_WM_NAME"],
+        HYPRATOMS["_NET_WM_WINDOW_TYPE"],
+        HYPRATOMS["WM_NORMAL_HINTS"],
+        HYPRATOMS["WM_PROTOCOLS"],
+        HYPRATOMS["_MOTIF_WM_HINTS"],
     };
 
     for (size_t i = 0; i < interestingProps.size(); i++) {

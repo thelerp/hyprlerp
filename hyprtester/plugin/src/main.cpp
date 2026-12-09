@@ -81,6 +81,7 @@ extern "C" {
 #include "SpecialWorkspaceGestures.hpp"
 #include "XWaylandSelection.hpp"
 #include "XWaylandPointer.hpp"
+#include "XWaylandMotifHints.hpp"
 #include "FractionalSubsurface.hpp"
 
 // Do NOT change this function.

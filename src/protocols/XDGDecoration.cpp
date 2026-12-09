@@ -82,6 +82,10 @@ bool CXDGDecoration::good() {
     return m_resource->resource();
 }
 
+bool CXDGDecoration::wantsCSD() const {
+    return mostRecentlyRequested == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+}
+
 wl_resource* CXDGDecoration::toplevelResource() {
     return m_toplevelResource;
 }
@@ -122,13 +126,16 @@ void CXDGDecorationProtocol::onGetDecoration(CZxdgDecorationManagerV1* pMgr, uin
         return;
     }
 
-    const auto CLIENT = pMgr->client();
-    const auto RESOURCE =
-        m_decorations.emplace(xdgToplevel, makeUnique<CXDGDecoration>(makeShared<CZxdgToplevelDecorationV1>(CLIENT, pMgr->version(), id), xdgToplevel)).first->second.get();
+    const auto CLIENT   = pMgr->client();
+    const auto RESOURCE = WP<CXDGDecoration>{
+        m_decorations.emplace(xdgToplevel, makeUnique<CXDGDecoration>(makeShared<CZxdgToplevelDecorationV1>(CLIENT, pMgr->version(), id), xdgToplevel)).first->second};
 
     if UNLIKELY (!RESOURCE->good()) {
         pMgr->noMemory();
         m_decorations.erase(xdgToplevel);
         return;
     }
+
+    if (const auto TOPLEVEL = CXDGToplevelResource::fromResource(xdgToplevel); TOPLEVEL)
+        TOPLEVEL->m_decoration = RESOURCE;
 }
