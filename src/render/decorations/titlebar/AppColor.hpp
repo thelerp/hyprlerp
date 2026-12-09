@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <optional>
 
-namespace LerpDecor::AppColor {
+namespace TitleBarDecor::AppColor {
     inline constexpr size_t MAX_SAMPLE_WIDTH = 4096;
 
     struct SSampleSpan {

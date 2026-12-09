@@ -1,4 +1,5 @@
 #include "LayerRuleEffectContainer.hpp"
+#include "../BlurRuleEffects.hpp"
 #include "../../../config/values/types/BoolValue.hpp"
 #include "../../../config/values/types/IntValue.hpp"
 #include "../../../config/values/types/FloatValue.hpp"
@@ -26,16 +27,12 @@ static const std::vector<std::string> EFFECT_STRINGS = {
     "order",                  //
     "above_lock",             //
     "no_screen_share",        //
-    "liquid",                 //
-    "blur_mask",              //
-    "blur_variant",           //
-    "blur_input_region",      //
     "__internal_last_static", //
 };
 
 // This is here so that if we change the rules, we get reminded to update
 // the strings.
-static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 15);
+static_assert(LAYER_RULE_EFFECT_LAST_STATIC == 11);
 
 static SP<Config::Values::IValue> boolValue(const char* name) {
     return makeShared<CBoolValue>(name, "", false);
@@ -64,10 +61,5 @@ CLayerRuleEffectContainer::CLayerRuleEffectContainer() : IEffectContainer<eLayer
     registerStaticEffect(LAYER_RULE_EFFECT_ORDER, intValue("order", 0));
     registerStaticEffect(LAYER_RULE_EFFECT_ABOVE_LOCK, intValue("above_lock", 0, 0, 2));
     registerStaticEffect(LAYER_RULE_EFFECT_NO_SCREEN_SHARE, boolValue("no_screen_share"));
-
-    // hyprlerp
-    registerStaticEffect(LAYER_RULE_EFFECT_LIQUID, boolValue("liquid"));
-    registerStaticEffect(LAYER_RULE_EFFECT_BLUR_MASK, floatValue("blur_mask", 0.F, 0.F, 1.F));
-    registerStaticEffect(LAYER_RULE_EFFECT_BLUR_VARIANT, stringValue("blur_variant"));
-    registerStaticEffect(LAYER_RULE_EFFECT_BLUR_INPUT_REGION, boolValue("blur_input_region"));
+    BlurEffects::registerLayerEffects(*this);
 }

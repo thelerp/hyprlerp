@@ -7,7 +7,7 @@
 
 #include <type_traits>
 
-namespace LerpDecor {
+namespace TitleBarDecor {
     // Native rect/texture passes leave explicit clip boxes in output coordinates
     // when a transformer renders into a cropped framebuffer. Keep the title bar's
     // clip in the same coordinate system as its drawing, including Genie/wobble.
@@ -29,7 +29,7 @@ namespace LerpDecor {
         bool                disableSimplification(Render::CRenderContext&) override { return true; }
         std::optional<CBox> boundingBox(Render::CRenderContext& ctx) override { return m_data.box.copy().scale(1 / ctx.m_data.pMonitor->m_scale); }
         ePassElementType    type() override { return EK_CUSTOM; }
-        const char*         passName() override { return "CLerpClippedPass"; }
+        const char*         passName() override { return "CClippedTitleBarPass"; }
 
       private:
         Data m_data;

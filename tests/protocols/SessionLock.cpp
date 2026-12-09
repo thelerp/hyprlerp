@@ -16,7 +16,7 @@
 #include <managers/input/ShowDesktop.hpp>
 #include <managers/input/trackpad/TrackpadGestures.hpp>
 #include <managers/overview/MissionControl.hpp>
-#include <render/decorations/lerp/LerpTitleBar.hpp>
+#include <render/decorations/titlebar/TitleBar.hpp>
 #include <protocols/CursorShape.hpp>
 #include <protocols/IdleInhibit.hpp>
 #include <protocols/InputMethodV2.hpp>
@@ -854,7 +854,7 @@ namespace {
         std::filesystem::remove_all(tmpDir, ec);
     }
 
-    TEST_F(CSessionLockProtocolTest, LockClearsLerpDecorPointerAndBlocksMissionControlGrab) {
+    TEST_F(CSessionLockProtocolTest, LockClearsTitleBarDecorPointerAndBlocksMissionControlGrab) {
         auto prevMC = std::move(g_pMissionControl);
         auto prevSD = std::move(g_pShowDesktop);
         g_pMissionControl = makeUnique<CMissionControl>();
@@ -865,23 +865,23 @@ namespace {
         EXPECT_FALSE(g_pMissionControl->isActive());
         EXPECT_FALSE(g_pMissionControl->handlesInput());
 
-        // Populate LerpDecor pointer state before lock.
-        auto& decorState = LerpDecor::state();
+        // Populate TitleBarDecor pointer state before lock.
+        auto& decorState = TitleBarDecor::state();
         decorState.held.push_back(272);
         decorState.armed       = 1;
         decorState.overButtons = true;
 
         g_pSessionLockManager->forceLock();
 
-        // Session lock resets LerpDecor pointer state immediately.
+        // Session lock resets TitleBarDecor pointer state immediately.
         EXPECT_TRUE(decorState.held.empty());
         EXPECT_EQ(decorState.armed, -1);
         EXPECT_FALSE(decorState.overButtons);
 
-        // Pointer button & move events while locked must be ignored by LerpDecor.
+        // Pointer button & move events while locked must be ignored by TitleBarDecor.
         Event::SCallbackInfo cbInfo{};
-        LerpDecor::Pointer::button(IPointer::SButtonEvent{.button = 272, .state = WL_POINTER_BUTTON_STATE_PRESSED}, cbInfo);
-        LerpDecor::Pointer::move({100.0, 2.0}, cbInfo);
+        TitleBarDecor::Pointer::button(IPointer::SButtonEvent{.button = 272, .state = WL_POINTER_BUTTON_STATE_PRESSED}, cbInfo);
+        TitleBarDecor::Pointer::move({100.0, 2.0}, cbInfo);
         EXPECT_TRUE(decorState.held.empty());
         EXPECT_EQ(decorState.armed, -1);
 

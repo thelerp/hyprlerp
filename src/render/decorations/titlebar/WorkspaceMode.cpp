@@ -1,7 +1,7 @@
-#include "LerpWorkspaceMode.hpp"
+#include "WorkspaceMode.hpp"
 
-#include "LerpStateFile.hpp"
-#include "LerpWindowMath.hpp"
+#include "StateFile.hpp"
+#include "WindowMath.hpp"
 
 #include "../../../config/shared/actions/ConfigActions.hpp"
 #include "../../../desktop/state/FocusState.hpp"
@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace {
-    using namespace LerpDecor;
+    using namespace TitleBarDecor;
 
     std::unordered_map<std::string, bool>                 g_modes;
     std::vector<std::pair<PHLWINDOWREF, PHLWORKSPACEREF>> g_pendingMoves;
@@ -101,7 +101,7 @@ namespace {
     }
 }
 
-namespace LerpDecor::WorkspaceMode {
+namespace TitleBarDecor::WorkspaceMode {
     void init() {
         load();
         g_moveTimer = makeShared<CEventLoopTimer>(

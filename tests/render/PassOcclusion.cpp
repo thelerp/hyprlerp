@@ -10,7 +10,7 @@
 #include <render/pass/BackdropScopePassElement.hpp>
 #include <render/pass/Pass.hpp>
 
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 #include <aquamarine/backend/Backend.hpp>
 #include <gtest/gtest.h>
@@ -41,7 +41,7 @@ namespace {
         }
     };
 
-    class CPassOcclusionRenderer : public LerpTest::CNullRenderer {
+    class CPassOcclusionRenderer : public TestMocks::CNullRenderer {
       public:
         explicit CPassOcclusionRenderer(float blurRadius) : m_blurRadius(blurRadius) {}
 

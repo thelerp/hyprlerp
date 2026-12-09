@@ -12,7 +12,7 @@
 #include <layout/supplementary/DragController.hpp>
 #undef protected
 #undef private
-#include "../../helpers/LerpTestMocks.hpp"
+#include "../../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -111,7 +111,7 @@ namespace {
         }
     };
 
-    class CSizeChangeStubBackend : public LerpTest::CStubWindowBackend {
+    class CSizeChangeStubBackend : public TestMocks::CStubWindowBackend {
       public:
         explicit CSizeChangeStubBackend(eBackendType type = eBackendType::WINDOW_BACKEND_WAYLAND, SP<CWLSurfaceResource> surf = nullptr) :
             m_type(type), m_surface(std::move(surf)) {}
@@ -166,7 +166,7 @@ namespace {
         }
     };
 
-    class CSizeChangeTestRenderer : public LerpTest::CNullRenderer {
+    class CSizeChangeTestRenderer : public TestMocks::CNullRenderer {
       public:
         bool m_allowSnapshot = true;
 

@@ -5,7 +5,7 @@
 #define private public
 #include <desktop/view/window/Window.hpp>
 #undef private
-#include "../../helpers/LerpTestMocks.hpp"
+#include "../../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -73,7 +73,7 @@ namespace {
         }
     };
 
-    class CMinimizeTestBackend : public LerpTest::CStubWindowBackend {
+    class CMinimizeTestBackend : public TestMocks::CStubWindowBackend {
       public:
         explicit CMinimizeTestBackend(eBackendType backendType = eBackendType::WINDOW_BACKEND_WAYLAND, SP<CWLSurfaceResource> surf = nullptr) :
             m_type(backendType), m_surface(std::move(surf)) {}
@@ -108,7 +108,7 @@ namespace {
         std::vector<bool>      m_minimizedCalls;
     };
 
-    using CMinimizeTestRenderer = LerpTest::CNullRenderer;
+    using CMinimizeTestRenderer = TestMocks::CNullRenderer;
 
     class CWindowMinimizeTest : public ::testing::Test {
       protected:

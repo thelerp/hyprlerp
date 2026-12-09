@@ -12,7 +12,7 @@
 #include <managers/eventLoop/EventLoopManager.hpp>
 #undef protected
 #undef private
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -76,7 +76,7 @@ namespace {
         }
     };
 
-    class CPlacementStubBackend : public LerpTest::CStubWindowBackend {
+    class CPlacementStubBackend : public TestMocks::CStubWindowBackend {
       public:
         pid_t pid() const override {
             return 2000;
@@ -110,7 +110,7 @@ namespace {
         }
     };
 
-    using CNullRenderer = LerpTest::CNullRenderer;
+    using CNullRenderer = TestMocks::CNullRenderer;
 
     class DefaultFloatingPlacementUnit : public ::testing::Test {
       protected:

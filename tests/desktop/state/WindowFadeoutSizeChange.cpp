@@ -6,7 +6,7 @@
 #include <desktop/state/WindowFadeout.hpp>
 #include <desktop/view/window/Window.hpp>
 #undef private
-#include "../../helpers/LerpTestMocks.hpp"
+#include "../../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -92,7 +92,7 @@ namespace {
         }
     };
 
-    class CSizeChangeFadeoutBackend : public LerpTest::CStubWindowBackend {
+    class CSizeChangeFadeoutBackend : public TestMocks::CStubWindowBackend {
       public:
         pid_t pid() const override {
             return 1001;
@@ -102,7 +102,7 @@ namespace {
         }
     };
 
-    class CSizeChangeFadeoutRenderer : public LerpTest::CNullRenderer {
+    class CSizeChangeFadeoutRenderer : public TestMocks::CNullRenderer {
       public:
         SP<IFramebuffer> createFB(const std::string&) override {
             return makeShared<CSizeChangeFadeoutFB>();

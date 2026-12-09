@@ -1,6 +1,6 @@
 #pragma once
 
-// Pure geometry, Motif hints, and state-file helpers for native LERP decorations.
+// Pure geometry, Motif hints, and state-file helpers for native titlebar decorations.
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-namespace LerpDecor::WindowMath {
+namespace TitleBarDecor::WindowMath {
     struct Vec2 {
         double x = 0;
         double y = 0;

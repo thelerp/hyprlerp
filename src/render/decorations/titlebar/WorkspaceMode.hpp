@@ -4,7 +4,7 @@
 
 #include <optional>
 
-namespace LerpDecor::WorkspaceMode {
+namespace TitleBarDecor::WorkspaceMode {
     void                init();
     void                exit();
     void                applyAll();

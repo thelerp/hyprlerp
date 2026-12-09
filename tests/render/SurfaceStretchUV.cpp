@@ -8,7 +8,7 @@
 #include <layout/supplementary/DragController.hpp>
 #include <render/ElementRenderer.hpp>
 #undef private
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -112,9 +112,9 @@ namespace {
         void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
     };
 
-    class CStretchTestRenderer : public LerpTest::CNullRenderer {
+    class CStretchTestRenderer : public TestMocks::CNullRenderer {
       public:
-        CStretchTestRenderer() : LerpTest::CNullRenderer(nullptr), m_elements(makeUnique<CStretchTestElementRenderer>()) {}
+        CStretchTestRenderer() : TestMocks::CNullRenderer(nullptr), m_elements(makeUnique<CStretchTestElementRenderer>()) {}
 
         WP<IElementRenderer> elementRenderer() override {
             return m_elements;

@@ -7,16 +7,16 @@ namespace Render {
     class CRenderContext;
 }
 
-namespace LerpDecor {
+namespace TitleBarDecor {
     // Native Genie transition manager (zero function-hook trampolines; architecture-independent).
-    class CLerpWindowMotion {
+    class CWindowMotion {
       public:
-        CLerpWindowMotion();
-        ~CLerpWindowMotion();
+        CWindowMotion();
+        ~CWindowMotion();
 
         bool suppressed(PHLWINDOW window) const;
         bool isHiddenByMotion(const Render::CRenderContext& ctx, PHLWINDOW window) const;
     };
 
-    inline UP<CLerpWindowMotion> g_pLerpWindowMotion;
+    inline UP<CWindowMotion> g_pWindowMotion;
 }

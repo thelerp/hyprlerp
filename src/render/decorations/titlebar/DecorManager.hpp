@@ -2,7 +2,7 @@
 
 #include <lua.hpp>
 
-namespace LerpDecor {
+namespace TitleBarDecor {
     void init();
     void exit();
 

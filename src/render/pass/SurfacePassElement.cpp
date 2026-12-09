@@ -1,4 +1,5 @@
 #include "SurfacePassElement.hpp"
+#include "../../desktop/rule/BlurRuleEffects.hpp"
 #include "../OpenGL.hpp"
 #include "../../desktop/view/WLSurface.hpp"
 #include "../../desktop/view/LayerSurface.hpp"
@@ -205,7 +206,7 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
     }
 
     // Clip blur_input_region layers to their padded input region so hidden/click-through areas don't break occlusion.
-    if (m_data.pLS && m_data.pLS->m_ruleApplicator->blurInputRegion().valueOrDefault() && m_data.surface && !m_data.surface->m_current.inputIsInfinite &&
+    if (m_data.pLS && Desktop::Rule::BlurEffects::layerBlurInputRegion(m_data.pLS->m_ruleApplicator.get()) && m_data.surface && !m_data.surface->m_current.inputIsInfinite &&
         m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
         if (!m_data.surface->m_current.input.empty()) {
             CRegion roi = m_data.surface->m_current.input;

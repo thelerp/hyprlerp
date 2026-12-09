@@ -2,8 +2,8 @@
 #include <config/values/types/BoolValue.hpp>
 #include <config/values/types/FloatValue.hpp>
 #include <config/values/types/IntValue.hpp>
-#include <render/decorations/lerp/LerpAppColor.hpp>
-#include <render/decorations/lerp/LerpWindowMath.hpp>
+#include <render/decorations/titlebar/AppColor.hpp>
+#include <render/decorations/titlebar/WindowMath.hpp>
 
 #include <gtest/gtest.h>
 
@@ -13,10 +13,10 @@
 #include <limits>
 #include <string_view>
 
-using namespace LerpDecor;
+using namespace TitleBarDecor;
 using namespace Config::Values;
 
-TEST(LerpDecorUnit, WindowMathBarAndButtons) {
+TEST(TitleBarDecorUnit, WindowMathBarAndButtons) {
     const WindowMath::Rect win{100, 200, 800, 600};
 
     const auto aboveHalf = WindowMath::barBox(win, true, 28.0, 0.5);
@@ -45,7 +45,7 @@ TEST(LerpDecorUnit, WindowMathBarAndButtons) {
     EXPECT_DOUBLE_EQ(closeX + 12.0, 900.0 - 12.0);
 }
 
-TEST(LerpDecorUnit, MotifHintsAndWorkspaceModeParser) {
+TEST(TitleBarDecorUnit, MotifHintsAndWorkspaceModeParser) {
     EXPECT_TRUE(WindowMath::motifWantsTitleBar(0, 0));
     EXPECT_FALSE(WindowMath::motifWantsTitleBar(1u << 1, 0));
     EXPECT_TRUE(WindowMath::motifWantsTitleBar(1u << 1, 1u << 0));
@@ -59,7 +59,7 @@ TEST(LerpDecorUnit, MotifHintsAndWorkspaceModeParser) {
     EXPECT_FALSE(WindowMath::parseWorkspaceMode("invalid").has_value());
 }
 
-TEST(LerpDecorUnit, ConfigValues) {
+TEST(TitleBarDecorUnit, ConfigValues) {
     const auto findVal = [](std::string_view name) {
         const auto it = std::ranges::find_if(CONFIG_VALUES, [&](const auto& v) { return std::string_view{v->name()} == name; });
         return it == CONFIG_VALUES.end() ? nullptr : *it;
@@ -78,7 +78,7 @@ TEST(LerpDecorUnit, ConfigValues) {
     EXPECT_FLOAT_EQ(glyphScale->defaultVal(), 0.65F);
 }
 
-TEST(LerpDecorUnit, AppColorSampleSpanBoundsUntrustedGeometry) {
+TEST(TitleBarDecorUnit, AppColorSampleSpanBoundsUntrustedGeometry) {
     // Normal surface without client geometry.
     const auto normal = AppColor::computeSampleSpan({1000.0, 600.0});
     ASSERT_TRUE(normal.has_value());

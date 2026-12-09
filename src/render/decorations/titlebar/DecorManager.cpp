@@ -1,10 +1,10 @@
-#include "LerpDecorManager.hpp"
-#include "LerpAppColor.hpp"
-#include "LerpDecorStyle.hpp"
-#include "LerpDockTargets.hpp"
-#include "LerpTitleBar.hpp"
-#include "LerpWindowMotion.hpp"
-#include "LerpWorkspaceMode.hpp"
+#include "DecorManager.hpp"
+#include "AppColor.hpp"
+#include "DecorStyle.hpp"
+#include "DockTargets.hpp"
+#include "TitleBar.hpp"
+#include "WindowMotion.hpp"
+#include "WorkspaceMode.hpp"
 
 #include "../../../config/shared/actions/ConfigActions.hpp"
 #include "../../../desktop/state/FocusState.hpp"
@@ -26,30 +26,30 @@
 #include <ranges>
 #include <string_view>
 
-namespace LerpDecor {
+namespace TitleBarDecor {
     namespace {
         UP<SState> g_state;
         bool       g_initialized = false;
 
-        // Persisted across early Lua config evaluation before LerpDecor::init() runs.
+        // Persisted across early Lua config evaluation before TitleBarDecor::init() runs.
         std::vector<std::string> g_earlyHiddenFor;
         std::vector<std::string> g_earlyForcedFor;
 
-        void forEachBar(const std::function<void(CLerpTitleBar*)>& fn) {
+        void forEachBar(const std::function<void(CTitleBar*)>& fn) {
             if (!g_state)
                 return;
             for (const auto& ref : g_state->decorated)
                 if (const auto W = ref.lock(); W && W->mapped())
-                    if (const auto BAR = CLerpTitleBar::of(W))
+                    if (const auto BAR = CTitleBar::of(W))
                         fn(BAR);
         }
 
         void onOpen(PHLWINDOW window) {
             if (!g_state || !window)
                 return;
-            if (CLerpTitleBar::of(window) || !CLerpTitleBar::wanted(window) || CLerpTitleBar::hiddenFor(window) || !Style::bars())
+            if (CTitleBar::of(window) || !CTitleBar::wanted(window) || CTitleBar::hiddenFor(window) || !Style::bars())
                 return;
-            auto       bar = makeShared<CLerpTitleBar>(window);
+            auto       bar = makeShared<CTitleBar>(window);
             const auto BAR = bar.get();
             window->presentation().addDecoration(std::move(bar));
             std::erase_if(g_state->decorated, [](const auto& w) { return w.expired(); });
@@ -71,7 +71,7 @@ namespace LerpDecor {
                 return;
             for (const auto& ref : g_state->decorated)
                 if (const auto W = ref.lock())
-                    if (const auto BAR = CLerpTitleBar::of(W))
+                    if (const auto BAR = CTitleBar::of(W))
                         W->presentation().removeDecoration(BAR);
             g_state->decorated.clear();
         }
@@ -89,13 +89,13 @@ namespace LerpDecor {
                 return;
             for (const auto& ref : g_state->decorated) {
                 const auto W = ref.lock();
-                if (W && (CLerpTitleBar::hiddenFor(W) || !CLerpTitleBar::wanted(W)))
-                    if (const auto BAR = CLerpTitleBar::of(W))
+                if (W && (CTitleBar::hiddenFor(W) || !CTitleBar::wanted(W)))
+                    if (const auto BAR = CTitleBar::of(W))
                         W->presentation().removeDecoration(BAR);
             }
             std::erase_if(g_state->decorated, [](const auto& ref) {
                 const auto W = ref.lock();
-                return !W || !CLerpTitleBar::of(W);
+                return !W || !CTitleBar::of(W);
             });
             if (Style::bars())
                 decorateOpen();
@@ -112,7 +112,7 @@ namespace LerpDecor {
                 g_state->waiting.reset();
             if (g_state->dragging.lock() == window)
                 g_state->dragging.reset();
-            if (const auto BAR = CLerpTitleBar::of(window)) {
+            if (const auto BAR = CTitleBar::of(window)) {
                 window->presentation().removeDecoration(BAR);
                 if (g_pHyprRenderer && window->mapped())
                     g_pHyprRenderer->damageWindow(window);
@@ -126,8 +126,8 @@ namespace LerpDecor {
         void syncBar(PHLWINDOW window) {
             if (!g_state || !window)
                 return;
-            const bool want = window->mapped() && !window->isHidden() && Style::bars() && CLerpTitleBar::wanted(window) && !CLerpTitleBar::hiddenFor(window);
-            const auto BAR  = CLerpTitleBar::of(window);
+            const bool want = window->mapped() && !window->isHidden() && Style::bars() && CTitleBar::wanted(window) && !CTitleBar::hiddenFor(window);
+            const auto BAR  = CTitleBar::of(window);
             if (want && !BAR) {
                 onOpen(window);
             } else if (!want && BAR) {
@@ -157,14 +157,14 @@ namespace LerpDecor {
                 return;
             for (const auto& ref : g_state->decorated) {
                 const auto W   = ref.lock();
-                const auto BAR = W ? CLerpTitleBar::of(W) : nullptr;
-                if (BAR && (!g_pLerpWindowMotion || !g_pLerpWindowMotion->suppressed(W)) && BAR->overFullscreen(event.monitor))
+                const auto BAR = W ? CTitleBar::of(W) : nullptr;
+                if (BAR && (!g_pWindowMotion || !g_pWindowMotion->suppressed(W)) && BAR->overFullscreen(event.monitor))
                     BAR->paint(event.context->get(), event.monitor, 1.F, W->presentation().renderPresentation());
             }
         }
 
         void animateWindow(PHLWINDOW window) {
-            if (const auto BAR = window ? CLerpTitleBar::of(window) : nullptr)
+            if (const auto BAR = window ? CTitleBar::of(window) : nullptr)
                 BAR->animate();
         }
 
@@ -207,9 +207,9 @@ namespace LerpDecor {
         Style::init();
         WorkspaceMode::init();
         Pointer::init();
-        g_pLerpWindowMotion = makeUnique<CLerpWindowMotion>();
+        g_pWindowMotion = makeUnique<CWindowMotion>();
 
-        g_state->resample = makeShared<CEventLoopTimer>(std::nullopt, [](SP<CEventLoopTimer>, void*) { forEachBar([](CLerpTitleBar* bar) { bar->retry(); }); }, nullptr);
+        g_state->resample = makeShared<CEventLoopTimer>(std::nullopt, [](SP<CEventLoopTimer>, void*) { forEachBar([](CTitleBar* bar) { bar->retry(); }); }, nullptr);
         if (g_pEventLoopManager)
             g_pEventLoopManager->addTimer(g_state->resample);
 
@@ -220,7 +220,7 @@ namespace LerpDecor {
                 onOpen(w);
             }),
             events.window.title.listen([](PHLWINDOW w) {
-                if (const auto BAR = w ? CLerpTitleBar::of(w) : nullptr)
+                if (const auto BAR = w ? CTitleBar::of(w) : nullptr)
                     BAR->damageEntire();
             }),
             // Never call alterZOrder() here: its synthetic pointer move recurses into title-bar drags.
@@ -248,7 +248,7 @@ namespace LerpDecor {
                 Style::reloaded();
                 g_state->clearGlyphCache();
                 applyBars();
-                forEachBar([](CLerpTitleBar* bar) {
+                forEachBar([](CTitleBar* bar) {
                     bar->resample();
                     bar->reposition();
                     bar->animate();
@@ -258,7 +258,7 @@ namespace LerpDecor {
             events.config.props_refreshed.listen([](bool) {
                 Style::restyle();
                 applyBars();
-                forEachBar([](CLerpTitleBar* bar) {
+                forEachBar([](CTitleBar* bar) {
                     bar->reposition();
                     bar->animate();
                     bar->damageEntire();
@@ -267,7 +267,7 @@ namespace LerpDecor {
             // Reset per-frame AppColor glReadPixels budget and disable direct scanout while a title bar is shown over fullscreen.
             events.render.preChecks.listen([](PHLMONITOR m) {
                 g_state->sampledThisFrame = false;
-                forEachBar([&](CLerpTitleBar* bar) {
+                forEachBar([&](CTitleBar* bar) {
                     if (bar->overFullscreen(m))
                         m->m_solitaryClient.reset();
                 });
@@ -290,7 +290,7 @@ namespace LerpDecor {
 
         g_initialized = false;
         WorkspaceMode::exit();
-        g_pLerpWindowMotion.reset();
+        g_pWindowMotion.reset();
         if (g_state) {
             g_state->listeners.clear();
             Pointer::exit();
@@ -331,7 +331,7 @@ namespace LerpDecor {
         Style::restyle();
         g_state->clearGlyphCache();
         applyBars();
-        forEachBar([](CLerpTitleBar* bar) {
+        forEachBar([](CTitleBar* bar) {
             bar->resample();
             bar->reposition();
             bar->animate();

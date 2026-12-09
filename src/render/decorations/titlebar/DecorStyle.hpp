@@ -7,7 +7,7 @@
 #include <array>
 #include <string>
 
-namespace LerpDecor::Style {
+namespace TitleBarDecor::Style {
     // Close, minimize, zoom.
     inline constexpr int BUTTONS = 3;
 

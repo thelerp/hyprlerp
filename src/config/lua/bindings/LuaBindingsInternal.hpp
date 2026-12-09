@@ -144,6 +144,7 @@ namespace Config::Lua::Bindings::Internal {
     void registerQueryBindings(lua_State* L);
     void registerNotificationBindings(lua_State* L);
     void registerJsonBindings(lua_State* L);
+    void registerExtensionBindings(lua_State* L);
     void registerConfigRuleBindings(lua_State* L, CConfigManager* mgr);
     void registerBindingsImpl(lua_State* L, CConfigManager* mgr);
     void registerDispatcherBindings(lua_State* L);

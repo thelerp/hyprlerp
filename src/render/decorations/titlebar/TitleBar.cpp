@@ -1,6 +1,6 @@
-#include "LerpTitleBar.hpp"
-#include "LerpDecorStyle.hpp"
-#include "LerpWindowMath.hpp"
+#include "TitleBar.hpp"
+#include "DecorStyle.hpp"
+#include "WindowMath.hpp"
 
 #include "../../../animation/AnimationManager.hpp"
 #include "../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
@@ -16,7 +16,7 @@
 
 #include <algorithm>
 
-using namespace LerpDecor;
+using namespace TitleBarDecor;
 
 namespace {
     bool isFullscreen(PHLWINDOW window) {
@@ -28,7 +28,7 @@ namespace {
     }
 }
 
-CLerpTitleBar::CLerpTitleBar(PHLWINDOW window) : IHyprWindowDecoration(window), m_window(window) {
+CTitleBar::CTitleBar(PHLWINDOW window) : IHyprWindowDecoration(window), m_window(window) {
     m_above = goesAbove();
     Animation::mgr()->createAnimation(m_above ? 1.F : 0.F, m_roll, Style::rollOut(), window, AVARDAMAGE_NONE);
     Animation::mgr()->createAnimation(0.F, m_reveal, Style::fade(), window, AVARDAMAGE_NONE);
@@ -47,16 +47,16 @@ CLerpTitleBar::CLerpTitleBar(PHLWINDOW window) : IHyprWindowDecoration(window), 
     listen();
 }
 
-CLerpTitleBar* CLerpTitleBar::of(PHLWINDOW window) {
+CTitleBar* CTitleBar::of(PHLWINDOW window) {
     if (!window)
         return nullptr;
     for (const auto& deco : window->presentation().decorations())
-        if (const auto bar = dynamic_cast<CLerpTitleBar*>(deco.get()))
+        if (const auto bar = dynamic_cast<CTitleBar*>(deco.get()))
             return bar;
     return nullptr;
 }
 
-bool CLerpTitleBar::wanted(PHLWINDOW window) {
+bool CTitleBar::wanted(PHLWINDOW window) {
     if (!window)
         return false;
     if (forcedFor(window))
@@ -69,33 +69,33 @@ bool CLerpTitleBar::wanted(PHLWINDOW window) {
     return !backend.clientDecorated();
 }
 
-bool CLerpTitleBar::hiddenFor(PHLWINDOW window) {
+bool CTitleBar::hiddenFor(PHLWINDOW window) {
     return window && hasState() && std::ranges::contains(state().hiddenFor, window->metadata().appID());
 }
 
-bool CLerpTitleBar::forcedFor(PHLWINDOW window) {
+bool CTitleBar::forcedFor(PHLWINDOW window) {
     return window && hasState() && std::ranges::contains(state().forcedFor, window->metadata().appID());
 }
 
-bool CLerpTitleBar::decorated() const {
+bool CTitleBar::decorated() const {
     const auto w = m_window.lock();
     return validMapped(w) && w->m_ruleApplicator->decorate().valueOrDefault() && !hiddenFor(w);
 }
 
-bool CLerpTitleBar::goesAbove() const {
+bool CTitleBar::goesAbove() const {
     const auto w = m_window.lock();
     return w && w->isFloating() && decorated() && !isFullscreen(w);
 }
 
-bool CLerpTitleBar::above() const {
+bool CTitleBar::above() const {
     return m_roll->value() > 0;
 }
 
-bool CLerpTitleBar::shown() const {
+bool CTitleBar::shown() const {
     return decorated() && (above() || (hasState() && state().revealed.lock() == m_window.lock()));
 }
 
-SDecorationPositioningInfo CLerpTitleBar::getPositioningInfo() {
+SDecorationPositioningInfo CTitleBar::getPositioningInfo() {
     const auto w = m_window.lock();
     m_above      = goesAbove() || (Style::always() && decorated() && w && !isFullscreen(w));
 
@@ -118,9 +118,9 @@ SDecorationPositioningInfo CLerpTitleBar::getPositioningInfo() {
     return info;
 }
 
-void CLerpTitleBar::onPositioningReply(const SDecorationPositioningReply&) {}
+void CTitleBar::onPositioningReply(const SDecorationPositioningReply&) {}
 
-void CLerpTitleBar::reposition() {
+void CTitleBar::reposition() {
     if (g_pDecorationPositioner)
         g_pDecorationPositioner->repositionDeco(this);
     damageEntire();
@@ -129,7 +129,7 @@ void CLerpTitleBar::reposition() {
         w->layoutTarget()->space()->recalculate();
 }
 
-void CLerpTitleBar::placeUnderGrab(const Vector2D& pointer) {
+void CTitleBar::placeUnderGrab(const Vector2D& pointer) {
     const auto w      = m_window.lock();
     const auto target = w ? w->layoutTarget() : nullptr;
     if (!target || !w->isFloating() || !Fullscreen::controller()->isFullscreen(w) || !hasState())
@@ -143,7 +143,7 @@ void CLerpTitleBar::placeUnderGrab(const Vector2D& pointer) {
     target->warpPositionSize();
 }
 
-void CLerpTitleBar::keepOnScreen() {
+void CTitleBar::keepOnScreen() {
     const auto w      = m_window.lock();
     const auto target = w ? w->layoutTarget() : nullptr;
     if (!m_above || !target || !target->space() || Fullscreen::controller()->isFullscreen(w) || g_layoutManager->dragController()->target() == target)
@@ -159,7 +159,7 @@ void CLerpTitleBar::keepOnScreen() {
     g_layoutManager->setTargetGeom(box, target);
 }
 
-CBox CLerpTitleBar::windowBox() const {
+CBox CTitleBar::windowBox() const {
     const auto w = m_window.lock();
     if (!validMapped(w))
         return {};
@@ -169,7 +169,7 @@ CBox CLerpTitleBar::windowBox() const {
     return box;
 }
 
-CBox CLerpTitleBar::barBox() const {
+CBox CTitleBar::barBox() const {
     if (!validMapped(m_window.lock()))
         return {};
     const auto win = windowBox();
@@ -177,27 +177,27 @@ CBox CLerpTitleBar::barBox() const {
     return {box.x, box.y, box.w, box.h};
 }
 
-CBox CLerpTitleBar::buttonBox(int button) const {
+CBox CTitleBar::buttonBox(int button) const {
     const auto                   bar = barBox();
     const WindowMath::BarMetrics metrics{Style::height(), Style::button(), Style::gap(), Style::inset(), Style::buttonsRight()};
     const auto                   box = WindowMath::buttonBox({bar.x, bar.y, bar.w, bar.h}, metrics, button);
     return {box.x, box.y, box.w, box.h};
 }
 
-CBox CLerpTitleBar::edgeBox() const {
+CBox CTitleBar::edgeBox() const {
     const auto win = windowBox();
     return {win.x, win.y - Style::height(), win.w, Style::height() + Style::edge()};
 }
 
-bool CLerpTitleBar::onBar(const Vector2D& pos) const {
+bool CTitleBar::onBar(const Vector2D& pos) const {
     return decorated() && (barBox().containsPoint(pos) || revealsAt(pos));
 }
 
-bool CLerpTitleBar::revealsAt(const Vector2D& pos) const {
+bool CTitleBar::revealsAt(const Vector2D& pos) const {
     return decorated() && !m_above && edgeBox().containsPoint(pos);
 }
 
-int CLerpTitleBar::buttonAt(const Vector2D& pos) const {
+int CTitleBar::buttonAt(const Vector2D& pos) const {
     if (!Style::bars())
         return -1;
     for (int i = 0; i < Style::BUTTONS; ++i)
@@ -206,7 +206,7 @@ int CLerpTitleBar::buttonAt(const Vector2D& pos) const {
     return -1;
 }
 
-void CLerpTitleBar::animate() {
+void CTitleBar::animate() {
     const auto w = m_window.lock();
     if (!w || !hasState())
         return;
@@ -227,15 +227,15 @@ void CLerpTitleBar::animate() {
     ease(m_focus, Desktop::focusState()->window() == w ? 1.F : 0.F, Style::fade());
 }
 
-eDecorationType CLerpTitleBar::getDecorationType() {
+eDecorationType CTitleBar::getDecorationType() {
     return DECORATION_CUSTOM;
 }
 
-void CLerpTitleBar::updateWindow(PHLWINDOW) {
+void CTitleBar::updateWindow(PHLWINDOW) {
     damageEntire();
 }
 
-void CLerpTitleBar::damageEntire() {
+void CTitleBar::damageEntire() {
     const auto w = m_window.lock();
     if (!validMapped(w) || !g_pHyprRenderer)
         return;
@@ -247,14 +247,14 @@ void CLerpTitleBar::damageEntire() {
     g_pHyprRenderer->damageBox(dmg.expand(1.0));
 }
 
-eDecorationLayer CLerpTitleBar::getDecorationLayer() {
+eDecorationLayer CTitleBar::getDecorationLayer() {
     return above() ? DECORATION_LAYER_UNDER : DECORATION_LAYER_OVERLAY;
 }
 
-uint64_t CLerpTitleBar::getDecorationFlags() {
+uint64_t CTitleBar::getDecorationFlags() {
     return DECORATION_PART_OF_MAIN_WINDOW | (shown() ? DECORATION_ALLOWS_MOUSE_INPUT : 0);
 }
 
-std::string CLerpTitleBar::getDisplayName() {
-    return "LerpTitleBar";
+std::string CTitleBar::getDisplayName() {
+    return "TitleBar";
 }

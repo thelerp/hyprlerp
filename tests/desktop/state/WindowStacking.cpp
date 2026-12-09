@@ -13,7 +13,7 @@
 #include <state/MonitorState.hpp>
 #undef protected
 #undef private
-#include "../../helpers/LerpTestMocks.hpp"
+#include "../../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -88,7 +88,7 @@ namespace {
         }
     };
 
-    class CStackingStubBackend : public LerpTest::CStubWindowBackend {
+    class CStackingStubBackend : public TestMocks::CStubWindowBackend {
       public:
         pid_t pid() const override {
             return 5000;
@@ -118,7 +118,7 @@ namespace {
         }
     };
 
-    using CStackingNullRenderer = LerpTest::CNullRenderer;
+    using CStackingNullRenderer = TestMocks::CNullRenderer;
 
     class CMockViewStateTracker : public IViewStateTracker {
       public:

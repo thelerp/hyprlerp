@@ -15,15 +15,15 @@
 #include <unordered_map>
 #include <vector>
 
-namespace LerpDecor {
-    class CLerpTitleBar : public IHyprWindowDecoration {
+namespace TitleBarDecor {
+    class CTitleBar : public IHyprWindowDecoration {
       public:
-        explicit CLerpTitleBar(PHLWINDOW window);
+        explicit CTitleBar(PHLWINDOW window);
 
         static bool                wanted(PHLWINDOW window);
         static bool                hiddenFor(PHLWINDOW window);
         static bool                forcedFor(PHLWINDOW window);
-        static CLerpTitleBar*      of(PHLWINDOW window);
+        static CTitleBar*      of(PHLWINDOW window);
 
         SDecorationPositioningInfo getPositioningInfo() override;
         void                       onPositioningReply(const SDecorationPositioningReply& reply) override;

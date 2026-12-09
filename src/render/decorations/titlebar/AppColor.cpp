@@ -1,4 +1,4 @@
-#include "LerpAppColor.hpp"
+#include "AppColor.hpp"
 
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../protocols/core/Compositor.hpp"
@@ -214,7 +214,7 @@ namespace {
     }
 }
 
-std::optional<LerpDecor::AppColor::SSampleSpan> LerpDecor::AppColor::computeSampleSpan(const Vector2D& rootSize, const std::optional<CBox>& clientGeometry) {
+std::optional<TitleBarDecor::AppColor::SSampleSpan> TitleBarDecor::AppColor::computeSampleSpan(const Vector2D& rootSize, const std::optional<CBox>& clientGeometry) {
     if (!std::isfinite(rootSize.x) || !std::isfinite(rootSize.y) || rootSize.x <= 0.0 || rootSize.y <= 0.0)
         return std::nullopt;
 
@@ -246,7 +246,7 @@ std::optional<LerpDecor::AppColor::SSampleSpan> LerpDecor::AppColor::computeSamp
     };
 }
 
-std::optional<CHyprColor> LerpDecor::AppColor::top(PHLWINDOW window) {
+std::optional<CHyprColor> TitleBarDecor::AppColor::top(PHLWINDOW window) {
     const auto root = window ? window->resource() : nullptr;
     if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0)
         return std::nullopt;
@@ -282,7 +282,7 @@ std::optional<CHyprColor> LerpDecor::AppColor::top(PHLWINDOW window) {
     return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), 1.F};
 }
 
-void LerpDecor::AppColor::cleanup() {
+void TitleBarDecor::AppColor::cleanup() {
     if (g_readFB == 0 && g_scratchFB == 0 && g_scratchTex == 0) {
         g_scratchW = 0;
         return;

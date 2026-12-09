@@ -291,19 +291,7 @@ static std::expected<WindowRuleEffectValue, std::string> parseWindowRuleEffect(C
         case WINDOW_RULE_EFFECT_GROUP:
         case WINDOW_RULE_EFFECT_ANIMATION:
         case WINDOW_RULE_EFFECT_DECORATIONS:
-        case WINDOW_RULE_EFFECT_BLUR_VARIANT:
         case WINDOW_RULE_EFFECT_TAG: return std::string{raw};
-
-        case WINDOW_RULE_EFFECT_BLUR_MASK: {
-            if (raw.empty() || raw == "on" || raw == "true")
-                return 1.F;
-            if (raw == "off" || raw == "false")
-                return 0.F;
-            auto parsed = parseFloat(EFFECT_NAME, raw);
-            if (!parsed)
-                return std::unexpected(parsed.error());
-            return std::clamp(*parsed, 0.F, 1.F);
-        }
 
         case WINDOW_RULE_EFFECT_SUPPRESSEVENT: return parseStringList(raw);
 

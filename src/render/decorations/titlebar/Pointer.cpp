@@ -1,5 +1,5 @@
-#include "LerpTitleBar.hpp"
-#include "LerpDecorStyle.hpp"
+#include "TitleBar.hpp"
+#include "DecorStyle.hpp"
 
 #include "../../../config/shared/actions/ConfigActions.hpp"
 #include "../../../desktop/state/FocusState.hpp"
@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cmath>
 
-using namespace LerpDecor;
+using namespace TitleBarDecor;
 
 namespace {
     void toggleMaximize(PHLWINDOW window) {
@@ -34,7 +34,7 @@ namespace {
     }
 
     void animate(PHLWINDOW window) {
-        if (const auto bar = window ? CLerpTitleBar::of(window) : nullptr)
+        if (const auto bar = window ? CTitleBar::of(window) : nullptr)
             bar->animate();
     }
 
@@ -61,7 +61,7 @@ namespace {
         auto       window = Desktop::viewState()->hitTest().windowAt(pos, props);
         if (!window)
             window = Desktop::viewState()->hitTest().windowAt({pos.x, pos.y + Style::height()}, props);
-        return window && CLerpTitleBar::of(window) ? window : nullptr;
+        return window && CTitleBar::of(window) ? window : nullptr;
     }
 
     void wait(PHLWINDOW window) {
@@ -92,12 +92,12 @@ namespace {
         if (!hasState())
             return;
         if (CSessionLockManager::locked()) {
-            LerpDecor::Pointer::resetOnLock();
+            TitleBarDecor::Pointer::resetOnLock();
             return;
         }
         auto&      st  = state();
         const auto w   = st.waiting.lock();
-        const auto bar = w ? CLerpTitleBar::of(w) : nullptr;
+        const auto bar = w ? CTitleBar::of(w) : nullptr;
         st.waiting.reset();
         if (!bar || !bar->revealsAt(st.pointer) || !st.held.empty())
             return;
@@ -161,12 +161,12 @@ SP<Render::ITexture>& SState::cacheSlot(const std::string& key, bool& inserted) 
     return it->second;
 }
 
-void LerpDecor::Pointer::init() {
+void TitleBarDecor::Pointer::init() {
     state().dwell  = makeTimer(onDwell);
     state().linger = makeTimer(onLinger);
 }
 
-void LerpDecor::Pointer::exit() {
+void TitleBarDecor::Pointer::exit() {
     if (!hasState() || !g_pEventLoopManager)
         return;
     auto& st = state();
@@ -178,7 +178,7 @@ void LerpDecor::Pointer::exit() {
     }
 }
 
-void LerpDecor::Pointer::resetOnLock() {
+void TitleBarDecor::Pointer::resetOnLock() {
     if (!hasState())
         return;
     auto& st = state();
@@ -194,7 +194,7 @@ void LerpDecor::Pointer::resetOnLock() {
     st.reveal(nullptr);
 }
 
-void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
+void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
     if (!hasState())
         return;
     if (CSessionLockManager::locked()) {
@@ -215,7 +215,7 @@ void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
             st.dragging.reset();
         } else if ((pos - st.dragStart).size() >= 4.0) {
             if (!Fullscreen::controller()->isFullscreen(w) || w->isFloating()) {
-                if (const auto bar = CLerpTitleBar::of(w))
+                if (const auto bar = CTitleBar::of(w))
                     bar->placeUnderGrab(pos);
                 g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
             }
@@ -224,7 +224,7 @@ void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
     }
 
     const auto window  = windowAt(pos);
-    const auto bar     = window ? CLerpTitleBar::of(window) : nullptr;
+    const auto bar     = window ? CTitleBar::of(window) : nullptr;
     const bool out     = bar && (bar->above() || st.revealed.lock() == window);
     auto       on      = out && bar->onBar(pos) ? window : nullptr;
     const bool holding = !st.held.empty();
@@ -238,7 +238,7 @@ void LerpDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& info) {
         st.armed = -1;
 }
 
-void LerpDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event::SCallbackInfo& info) {
+void TitleBarDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event::SCallbackInfo& info) {
     if (!hasState())
         return;
     if (CSessionLockManager::locked()) {
@@ -259,7 +259,7 @@ void LerpDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event::SC
         st.dragging.reset();
         if (st.armed != -1) {
             const auto w         = st.hovered.lock();
-            const auto bar       = w ? CLerpTitleBar::of(w) : nullptr;
+            const auto bar       = w ? CTitleBar::of(w) : nullptr;
             const bool visible   = bar && (bar->above() || st.revealed.lock() == w);
             const bool willClick = !info.cancelled && visible && bar->onBar(st.pointer) && bar->buttonAt(st.pointer) == st.armed;
             if (!willClick)
@@ -274,8 +274,8 @@ void LerpDecor::Pointer::button(const IPointer::SButtonEvent& e, const Event::SC
     }
 }
 
-void LerpDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
-    const auto bar = CLerpTitleBar::of(window);
+void TitleBarDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
+    const auto bar = CTitleBar::of(window);
     if (!bar || !hasState())
         return;
     auto& st = state();
@@ -291,7 +291,7 @@ void LerpDecor::Pointer::modeChanged(PHLWINDOW window, bool floated) {
     bar->animate();
 }
 
-bool CLerpTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::any data) {
+bool CTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::any data) {
     if (CSessionLockManager::locked() || type != INPUT_TYPE_BUTTON || !shown() || !barBox().containsPoint(pos) || !hasState())
         return false;
 
@@ -342,7 +342,7 @@ bool CLerpTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, st
     return true;
 }
 
-void CLerpTitleBar::act(int button) {
+void CTitleBar::act(int button) {
     const auto w = m_window.lock();
     if (!w)
         return;

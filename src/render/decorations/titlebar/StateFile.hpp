@@ -13,7 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-namespace LerpDecor::StateFile {
+namespace TitleBarDecor::StateFile {
     inline std::filesystem::path path(std::string_view name) {
         if (const char* state = std::getenv("XDG_STATE_HOME"); state && *state)
             return std::filesystem::path{state} / "hyprdecor" / name;

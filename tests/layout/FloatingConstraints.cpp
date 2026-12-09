@@ -10,7 +10,7 @@
 #include <state/MonitorState.hpp>
 #undef protected
 #undef private
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -66,7 +66,7 @@ namespace {
         }
     };
 
-    class CConstraintStubBackend : public LerpTest::CStubWindowBackend {
+    class CConstraintStubBackend : public TestMocks::CStubWindowBackend {
       public:
         pid_t pid() const override {
             return 3000;
@@ -92,7 +92,7 @@ namespace {
         }
     };
 
-    using CNullRenderer = LerpTest::CNullRenderer;
+    using CNullRenderer = TestMocks::CNullRenderer;
 
     class FloatingConstraintsUnit : public ::testing::Test {
       protected:

@@ -4,7 +4,7 @@
 #define private public
 #include <desktop/view/window/Window.hpp>
 #undef private
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -41,7 +41,7 @@ using namespace Layout;
 using namespace Render;
 
 namespace {
-    using CStubWindowBackend = LerpTest::CStubWindowBackend;
+    using CStubWindowBackend = TestMocks::CStubWindowBackend;
 
     class CMockTiledAlgorithm : public ITiledAlgorithm {
       public:
@@ -97,7 +97,7 @@ namespace {
         std::vector<WP<ITarget>> m_removeCalls;
     };
 
-    using CNullRenderer = LerpTest::CNullRenderer;
+    using CNullRenderer = TestMocks::CNullRenderer;
 
     class CAlgorithmMinimizeTest : public ::testing::Test {
       protected:

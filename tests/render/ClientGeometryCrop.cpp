@@ -29,7 +29,7 @@
 #include <utility>
 
 #include <gtest/gtest.h>
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 using namespace Hyprutils::OS;
 using namespace Render;
@@ -95,9 +95,9 @@ namespace {
         void draw(CRenderContext&, WP<CTextureMatteElement>, const CRegion&) override {}
     };
 
-    class CCropTestRenderer : public LerpTest::CNullRenderer {
+    class CCropTestRenderer : public TestMocks::CNullRenderer {
       public:
-        CCropTestRenderer() : LerpTest::CNullRenderer(nullptr), m_elements(makeUnique<CCropTestElementRenderer>()) {}
+        CCropTestRenderer() : TestMocks::CNullRenderer(nullptr), m_elements(makeUnique<CCropTestElementRenderer>()) {}
 
         WP<IElementRenderer> elementRenderer() override {
             return m_elements;

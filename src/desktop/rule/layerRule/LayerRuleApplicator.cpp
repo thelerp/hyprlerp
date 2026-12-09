@@ -35,8 +35,7 @@ void CLayerRuleApplicator::removeCustomProp(CLayerRuleEffectContainer::storageTy
 
 void CLayerRuleApplicator::resetProps(std::underlying_type_t<eRuleProperty> props, Types::eOverridePriority prio) {
     std::apply([&](auto&... prop) { (resetRuleProp(prop, props, prio), ...); },
-               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_liquid, m_blurInputRegion, m_order, m_aboveLock, m_ignoreAlpha,
-                                     m_blurMask, m_animationStyle, m_blurVariant));
+               std::forward_as_tuple(m_noanim, m_blur, m_blurPopups, m_dimAround, m_xray, m_noScreenShare, m_order, m_aboveLock, m_ignoreAlpha, m_animationStyle));
 
     if (prio == Types::PRIORITY_WINDOW_RULE)
         std::erase_if(m_otherProps.props, [props](const auto& el) { return !el.second || el.second->propMask & props; });
@@ -106,16 +105,6 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
                 m_noScreenShare.second |= rule->getPropertiesMask();
                 break;
             }
-            case LAYER_RULE_EFFECT_LIQUID: {
-                m_liquid.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
-                m_liquid.second |= rule->getPropertiesMask();
-                break;
-            }
-            case LAYER_RULE_EFFECT_BLUR_INPUT_REGION: {
-                m_blurInputRegion.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
-                m_blurInputRegion.second |= rule->getPropertiesMask();
-                break;
-            }
             case LAYER_RULE_EFFECT_ORDER: {
                 m_order.first.set(std::get<int64_t>(value), Types::PRIORITY_WINDOW_RULE);
                 m_order.second |= rule->getPropertiesMask();
@@ -131,19 +120,9 @@ void CLayerRuleApplicator::applyDynamicRule(const SP<CLayerRule>& rule) {
                 m_ignoreAlpha.second |= rule->getPropertiesMask();
                 break;
             }
-            case LAYER_RULE_EFFECT_BLUR_MASK: {
-                m_blurMask.first.set(std::get<float>(value), Types::PRIORITY_WINDOW_RULE);
-                m_blurMask.second |= rule->getPropertiesMask();
-                break;
-            }
             case LAYER_RULE_EFFECT_ANIMATION: {
                 m_animationStyle.first.set(std::get<std::string>(value), Types::PRIORITY_WINDOW_RULE);
                 m_animationStyle.second |= rule->getPropertiesMask();
-                break;
-            }
-            case LAYER_RULE_EFFECT_BLUR_VARIANT: {
-                m_blurVariant.first.set(std::get<std::string>(value), Types::PRIORITY_WINDOW_RULE);
-                m_blurVariant.second |= rule->getPropertiesMask();
                 break;
             }
         }

@@ -1,8 +1,8 @@
-#include "LerpTitleBar.hpp"
-#include "LerpAppColor.hpp"
-#include "LerpClippedPass.hpp"
-#include "LerpDecorStyle.hpp"
-#include "LerpHugeicons.hpp"
+#include "TitleBar.hpp"
+#include "AppColor.hpp"
+#include "ClippedPass.hpp"
+#include "DecorStyle.hpp"
+#include "Hugeicons.hpp"
 
 #include "../../../debug/log/Logger.hpp"
 #include "../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
@@ -24,7 +24,7 @@
 #include <cmath>
 #include <format>
 
-using namespace LerpDecor;
+using namespace TitleBarDecor;
 
 namespace {
     constexpr auto SAMPLE_EVERY            = std::chrono::milliseconds(350);
@@ -146,16 +146,16 @@ namespace {
     }
 }
 
-void CLerpTitleBar::resample() {
+void CTitleBar::resample() {
     m_sampleDue = true;
 }
 
-void CLerpTitleBar::retry() {
+void CTitleBar::retry() {
     if (m_sampleDue)
         damageEntire();
 }
 
-void CLerpTitleBar::sample(bool opening) {
+void CTitleBar::sample(bool opening) {
     if (!m_sampleDue || !hasState())
         return;
 
@@ -185,7 +185,7 @@ void CLerpTitleBar::sample(bool opening) {
         listen();
 }
 
-void CLerpTitleBar::listen() {
+void CTitleBar::listen() {
     m_commits.clear();
     const auto w = m_window.lock();
     if (!w || !w->resource())
@@ -194,7 +194,7 @@ void CLerpTitleBar::listen() {
                                 nullptr);
 }
 
-void CLerpTitleBar::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
+void CTitleBar::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
     if (!Style::bars())
         return;
     const auto w = m_window.lock();
@@ -202,7 +202,7 @@ void CLerpTitleBar::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float 
         paint(ctx, monitor, a, presentation);
 }
 
-bool CLerpTitleBar::overFullscreen(PHLMONITOR monitor) const {
+bool CTitleBar::overFullscreen(PHLMONITOR monitor) const {
     if (!Style::bars() || CSessionLockManager::locked())
         return false;
     const auto w = m_window.lock();
@@ -210,7 +210,7 @@ bool CLerpTitleBar::overFullscreen(PHLMONITOR monitor) const {
         w->m_workspace->visible() && (m_reveal->value() > 0 || m_reveal->goal() > 0);
 }
 
-void CLerpTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, const Render::SWindowRenderPresentation& presentation) {
+void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, const Render::SWindowRenderPresentation& presentation) {
     const auto w    = m_window.lock();
     const bool away = !above() && m_reveal->value() <= 0;
     if (!validMapped(w) || !decorated())
@@ -308,7 +308,7 @@ void CLerpTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float
     g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, title));
 }
 
-void CLerpTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha) {
+void CTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha) {
     if (!hasState())
         return;
     const int size     = std::max(1, sc<int>(std::round(Style::button() * scale)));
@@ -320,7 +320,7 @@ void CLerpTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBo
         Hyprgraphics::CImage image(std::span<const uint8_t>{reinterpret_cast<const uint8_t*>(svg.data()), svg.size()}, Hyprgraphics::IMAGE_FORMAT_SVG, {glyph, glyph});
         const auto          mask = image.cairoSurface();
         if (!image.success() || !mask || mask->status() != CAIRO_STATUS_SUCCESS) {
-            LOG(Log::ERR, "[lerp-decor] Could not draw Hugeicons glyph {}: {}", button, image.getError());
+            LOG(Log::ERR, "[titlebar] Could not draw Hugeicons glyph {}: {}", button, image.getError());
             return;
         }
         const auto   surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
@@ -333,7 +333,7 @@ void CLerpTitleBar::drawGlyph(Render::CRenderContext& ctx, int button, const CBo
         if (status == CAIRO_STATUS_SUCCESS)
             tex = g_pHyprRenderer->createTexture(surface);
         else
-            LOG(Log::ERR, "[lerp-decor] Could not tint Hugeicons glyph {}: {}", button, cairo_status_to_string(status));
+            LOG(Log::ERR, "[titlebar] Could not tint Hugeicons glyph {}: {}", button, cairo_status_to_string(status));
         cairo_destroy(cr);
         cairo_surface_destroy(surface);
     }

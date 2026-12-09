@@ -16,6 +16,7 @@
 #include <fstream>
 #include <string_view>
 #include "Window.hpp"
+#include "../../rule/BlurRuleEffects.hpp"
 #include "WindowEffectsController.hpp"
 #include "WindowFullscreenPolicy.hpp"
 #include "WindowGroupMembership.hpp"
@@ -679,7 +680,8 @@ bool CWindow::shouldBlur(const Render::SWindowRenderPresentation& presentation) 
     if (this->presentation().opaque(presentation))
         return false;
 
-    const bool RULE_EXPLICIT = m_ruleApplicator->blurMask().valueOrDefault() > 0.F || !m_ruleApplicator->blurVariant().valueOrDefault().empty();
+    const bool RULE_EXPLICIT =
+        Desktop::Rule::BlurEffects::windowBlurMask(m_ruleApplicator.get()) > 0.F || !Desktop::Rule::BlurEffects::windowBlurVariant(m_ruleApplicator.get()).empty();
     if (RULE_EXPLICIT)
         return true;
 

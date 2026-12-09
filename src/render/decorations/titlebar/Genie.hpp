@@ -1,6 +1,6 @@
 #pragma once
 
-#include "LerpDecorStyle.hpp"
+#include "DecorStyle.hpp"
 #include "../../../desktop/DesktopTypes.hpp"
 #include "../../../helpers/AnimatedVariable.hpp"
 #include "../../../output/MonitorTypes.hpp"
@@ -10,7 +10,7 @@ namespace Render {
     class CRenderContext;
 }
 
-namespace LerpDecor {
+namespace TitleBarDecor {
     // A bounded Genie mesh presentation of one live window.
     class CGenie {
       public:

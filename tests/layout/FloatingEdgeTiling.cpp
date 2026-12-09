@@ -13,7 +13,7 @@
 #include <state/MonitorState.hpp>
 #undef protected
 #undef private
-#include "../helpers/LerpTestMocks.hpp"
+#include "../helpers/TestMocks.hpp"
 
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
@@ -88,7 +88,7 @@ namespace {
         }
     };
 
-    class CEdgeTileStubBackend : public LerpTest::CStubWindowBackend {
+    class CEdgeTileStubBackend : public TestMocks::CStubWindowBackend {
       public:
         pid_t pid() const override {
             return 4000;
@@ -117,7 +117,7 @@ namespace {
         }
     };
 
-    using CNullRenderer = LerpTest::CNullRenderer;
+    using CNullRenderer = TestMocks::CNullRenderer;
 
     class FloatingEdgeTilingUnit : public ::testing::Test {
       protected:

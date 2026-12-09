@@ -1,7 +1,7 @@
-#include "LerpWindowMotion.hpp"
-#include "LerpDockTargets.hpp"
-#include "LerpGenie.hpp"
-#include "LerpWindowMath.hpp"
+#include "WindowMotion.hpp"
+#include "DockTargets.hpp"
+#include "Genie.hpp"
+#include "WindowMath.hpp"
 
 #include "../../../animation/AnimationManager.hpp"
 #include "../../../config/shared/animation/AnimationTree.hpp"
@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-using namespace LerpDecor;
+using namespace TitleBarDecor;
 
 namespace {
     std::vector<CHyprSignalListener>              g_listeners;
@@ -52,7 +52,7 @@ namespace {
             return;
         const char* kind = minimizing ? "minimize" : "restore";
         if (!Style::motionEnabled()) {
-            LOG(Log::DEBUG, "[lerp-decor] genie fallback ({}): window motion is off", kind);
+            LOG(Log::DEBUG, "[titlebar] genie fallback ({}): window motion is off", kind);
             return;
         }
         if (minimizing)
@@ -66,7 +66,7 @@ namespace {
         if (minimizing) {
             snapshot = window->minimizeSnapshot();
             if (!snapshot) {
-                LOG(Log::DEBUG, "[lerp-decor] genie fallback (minimize): the core offered no snapshot");
+                LOG(Log::DEBUG, "[titlebar] genie fallback (minimize): the core offered no snapshot");
                 return;
             }
         } else {
@@ -77,9 +77,9 @@ namespace {
             window->takeOverMinimizeVisual();
             effect->toward(minimizing);
             g_effects.insert_or_assign(window, std::move(effect));
-            LOG(Log::DEBUG, "[lerp-decor] genie played ({})", kind);
+            LOG(Log::DEBUG, "[titlebar] genie played ({})", kind);
         } else
-            LOG(Log::DEBUG, "[lerp-decor] genie fallback ({}): capture failed", kind);
+            LOG(Log::DEBUG, "[titlebar] genie fallback ({}): capture failed", kind);
     }
 
     void finishShadow(PHLWINDOW window) {
@@ -181,7 +181,7 @@ namespace {
     }
 }
 
-CLerpWindowMotion::CLerpWindowMotion() {
+CWindowMotion::CWindowMotion() {
     auto& events = Event::bus()->m_events;
     g_listeners.emplace_back(events.render.preChecks.listen(beforeFrame));
     g_listeners.emplace_back(events.render.stage.listen(paint));
@@ -211,7 +211,7 @@ CLerpWindowMotion::CLerpWindowMotion() {
     }));
 }
 
-CLerpWindowMotion::~CLerpWindowMotion() {
+CWindowMotion::~CWindowMotion() {
     g_listeners.clear();
     g_opening.clear();
     g_effects.clear();
@@ -220,10 +220,10 @@ CLerpWindowMotion::~CLerpWindowMotion() {
     CGenie::clearPass();
 }
 
-bool CLerpWindowMotion::suppressed(PHLWINDOW window) const {
+bool CWindowMotion::suppressed(PHLWINDOW window) const {
     return window && g_effects.contains(window) && Style::motionEnabled();
 }
 
-bool CLerpWindowMotion::isHiddenByMotion(const Render::CRenderContext& ctx, PHLWINDOW window) const {
+bool CWindowMotion::isHiddenByMotion(const Render::CRenderContext& ctx, PHLWINDOW window) const {
     return normalRender(ctx) && suppressed(window);
 }

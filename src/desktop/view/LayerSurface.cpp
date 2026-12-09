@@ -1,4 +1,5 @@
 #include "LayerSurface.hpp"
+#include "../rule/BlurRuleEffects.hpp"
 #include "../state/FocusState.hpp"
 #include "../state/FadingOutState.hpp"
 #include "../state/LayerState.hpp"
@@ -363,7 +364,7 @@ std::optional<CBox> CLayerSurface::commitDamageClipBox() const {
 }
 
 std::optional<CBox> CLayerSurface::computeInputDamageBox(const CBox& geom) const {
-    if (!m_ruleApplicator || !m_ruleApplicator->blurInputRegion().valueOrDefault())
+    if (!m_ruleApplicator || !Desktop::Rule::BlurEffects::layerBlurInputRegion(m_ruleApplicator.get()))
         return std::nullopt;
 
     if (!m_layerSurface || !m_layerSurface->m_surface || geom.width <= 0.0 || geom.height <= 0.0)
@@ -636,8 +637,8 @@ bool CLayerSurface::shouldBlur() const {
     if (!*PBLUR)
         return false;
 
-    const bool RULE_BLUR = m_ruleApplicator->blur().valueOrDefault() || m_ruleApplicator->liquid().valueOrDefault() ||
-        m_ruleApplicator->blurMask().valueOrDefault() > 0.F || !m_ruleApplicator->blurVariant().valueOrDefault().empty();
+    const bool RULE_BLUR = m_ruleApplicator->blur().valueOrDefault() || Desktop::Rule::BlurEffects::layerLiquid(m_ruleApplicator.get()) ||
+        Desktop::Rule::BlurEffects::layerBlurMask(m_ruleApplicator.get()) > 0.F || !Desktop::Rule::BlurEffects::layerBlurVariant(m_ruleApplicator.get()).empty();
     if (RULE_BLUR)
         return true;
 

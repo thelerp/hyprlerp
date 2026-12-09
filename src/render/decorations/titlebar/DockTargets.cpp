@@ -1,4 +1,4 @@
-#include "LerpDockTargets.hpp"
+#include "DockTargets.hpp"
 
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../desktop/view/window/WindowMetadata.hpp"
@@ -44,7 +44,7 @@ namespace {
     }
 }
 
-int LerpDecor::DockTargets::publishLua(lua_State* L) {
+int TitleBarDecor::DockTargets::publishLua(lua_State* L) {
     // Return cleanly on bad data so Lua longjmp never skips container destructors.
     if (!lua_istable(L, 1))
         return 0;
@@ -134,7 +134,7 @@ int LerpDecor::DockTargets::publishLua(lua_State* L) {
     return 0;
 }
 
-std::optional<CBox> LerpDecor::DockTargets::find(PHLWINDOW window, bool pinnedOnly) {
+std::optional<CBox> TitleBarDecor::DockTargets::find(PHLWINDOW window, bool pinnedOnly) {
     const auto MONITOR = window ? window->m_monitor.lock() : nullptr;
     if (!MONITOR)
         return std::nullopt;
@@ -150,18 +150,18 @@ std::optional<CBox> LerpDecor::DockTargets::find(PHLWINDOW window, bool pinnedOn
     return target && (!pinnedOnly || target->pinned) ? std::make_optional(target->box) : std::nullopt;
 }
 
-void LerpDecor::DockTargets::forget(PHLWINDOW window) {
+void TitleBarDecor::DockTargets::forget(PHLWINDOW window) {
     if (!window)
         return;
     for (auto& [_, entries] : g_targets)
         entries.windows.erase(rc<uintptr_t>(window.get()));
 }
 
-void LerpDecor::DockTargets::forget(PHLMONITOR monitor) {
+void TitleBarDecor::DockTargets::forget(PHLMONITOR monitor) {
     if (monitor)
         g_targets.erase(monitor->m_name);
 }
 
-void LerpDecor::DockTargets::clear() {
+void TitleBarDecor::DockTargets::clear() {
     g_targets.clear();
 }

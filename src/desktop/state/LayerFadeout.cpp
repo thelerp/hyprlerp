@@ -1,4 +1,5 @@
 #include "LayerFadeout.hpp"
+#include "../rule/BlurRuleEffects.hpp"
 #include "../view/LayerSurface.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../config/shared/animation/AnimationTree.hpp"
@@ -64,7 +65,7 @@ SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> sn
     fadeout->m_framebuffer = snapshot;
     fadeout->m_geometry    = layer->m_geometry;
     fadeout->m_clipLocal   = {{}, layer->m_geometry.size()};
-    if (layer->m_ruleApplicator->blurInputRegion().valueOrDefault() && layer->m_layerSurface && layer->m_layerSurface->m_surface &&
+    if (Desktop::Rule::BlurEffects::layerBlurInputRegion(layer->m_ruleApplicator.get()) && layer->m_layerSurface && layer->m_layerSurface->m_surface &&
         !layer->m_layerSurface->m_surface->m_current.inputIsInfinite && layer->m_layerSurface->m_surface->m_current.size.x > 0 &&
         layer->m_layerSurface->m_surface->m_current.size.y > 0 && !layer->m_layerSurface->m_surface->m_current.input.empty()) {
         const auto& surf = layer->m_layerSurface->m_surface->m_current;
@@ -91,8 +92,8 @@ SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> sn
     if (fadeout->m_effects.textureBlur.enabled) {
         auto& tb       = fadeout->m_effects.textureBlur;
         tb.ignoreAlpha = layer->m_ruleApplicator->ignoreAlpha().valueOr(0.01F);
-        tb.blurMask    = layer->m_ruleApplicator->blurMask().valueOrDefault();
-        if (const auto bv = Render::parseBlurVariant(layer->m_ruleApplicator->blurVariant().valueOrDefault()); bv.has_value())
+        tb.blurMask    = Desktop::Rule::BlurEffects::layerBlurMask(layer->m_ruleApplicator.get());
+        if (const auto bv = Render::parseBlurVariant(Desktop::Rule::BlurEffects::layerBlurVariant(layer->m_ruleApplicator.get())); bv.has_value())
             tb.blurVariant = *bv;
         if (auto surf = layer->wlSurface(); surf && surf->m_backdrop.active && !surf->m_backdrop.disabled) {
             if (!tb.blurVariant && surf->m_backdrop.variant)

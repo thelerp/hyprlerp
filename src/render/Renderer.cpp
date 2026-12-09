@@ -1,4 +1,5 @@
 #include "Renderer.hpp"
+#include "../desktop/rule/BlurRuleEffects.hpp"
 #include "../desktop/view/Subsurface.hpp"
 #include "SurfaceDamage.hpp"
 #include "transformer/Transformer.hpp"
@@ -16,7 +17,7 @@
 #include <unistd.h>
 #include <xf86drmMode.h>
 #include <filesystem>
-#include "decorations/lerp/LerpWindowMotion.hpp"
+#include "decorations/titlebar/WindowMotion.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../pointer/cursor/CursorManager.hpp"
@@ -888,7 +889,7 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
 
 void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONITOR pMonitor, const SWindowRenderPresentation& presentation, const Time::steady_tp& time,
                                  bool decorate, eRenderPassMode mode, bool ignorePosition, bool standalone) {
-    if (LerpDecor::g_pLerpWindowMotion && LerpDecor::g_pLerpWindowMotion->isHiddenByMotion(ctx, pWindow))
+    if (TitleBarDecor::g_pWindowMotion && TitleBarDecor::g_pWindowMotion->isHiddenByMotion(ctx, pWindow))
         return;
 
     if (!ctx.shouldRenderContent(pWindow->m_ruleApplicator->noScreenShare().valueOrDefault()))
@@ -1021,8 +1022,8 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
 
         static auto PBLUR          = CConfigValue<Config::BOOL>("decoration:blur:enabled");
         static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
-        const auto  WIN_BLUR_VAR   = Render::parseBlurVariant(pWindow->m_ruleApplicator->blurVariant().valueOrDefault());
-        const float WIN_BLUR_MASK  = pWindow->m_ruleApplicator->blurMask().valueOrDefault();
+        const auto  WIN_BLUR_VAR   = Render::parseBlurVariant(Desktop::Rule::BlurEffects::windowBlurVariant(pWindow->m_ruleApplicator.get()));
+        const float WIN_BLUR_MASK  = Desktop::Rule::BlurEffects::windowBlurMask(pWindow->m_ruleApplicator.get());
         const bool  WIN_NO_BLUR    = pWindow->m_ruleApplicator->noBlur().valueOrDefault() || pWindow->m_ruleApplicator->RGBX().valueOrDefault();
         const bool  WIN_CAN_BLUR   = !standalone && !ctx.m_renderingSnapshot && !TRANSFORMEDWINDOW && *PBLUR && !WIN_NO_BLUR;
 
@@ -1370,9 +1371,9 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
     if (!popups) {
         static auto PBLUR           = CConfigValue<Config::BOOL>("decoration:blur:enabled");
         static auto PLIQUIDENABLED  = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
-        const auto  LAYER_BLUR_VAR  = Render::parseBlurVariant(pLayer->m_ruleApplicator->blurVariant().valueOrDefault());
-        const float LAYER_BLUR_MASK = pLayer->m_ruleApplicator->blurMask().valueOrDefault();
-        const bool  LIQUID_RULE     = !ctx.m_renderingSnapshot && pLayer->m_ruleApplicator->liquid().valueOrDefault() && *PLIQUIDENABLED;
+        const auto  LAYER_BLUR_VAR  = Render::parseBlurVariant(Desktop::Rule::BlurEffects::layerBlurVariant(pLayer->m_ruleApplicator.get()));
+        const float LAYER_BLUR_MASK = Desktop::Rule::BlurEffects::layerBlurMask(pLayer->m_ruleApplicator.get());
+        const bool  LIQUID_RULE     = !ctx.m_renderingSnapshot && Desktop::Rule::BlurEffects::layerLiquid(pLayer->m_ruleApplicator.get()) && *PLIQUIDENABLED;
         const bool  RULE_OVERRIDES  = LIQUID_RULE || LAYER_BLUR_MASK > 0.F || LAYER_BLUR_VAR.has_value();
 
         if (!LIQUID_RULE && !ctx.m_renderingSnapshot && pLayer->m_liquidMaskCache->finalFB) {

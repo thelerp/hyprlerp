@@ -1,4 +1,4 @@
-#include "LerpGenie.hpp"
+#include "Genie.hpp"
 
 #include "../../../animation/AnimationManager.hpp"
 #include "../../../debug/log/Logger.hpp"
@@ -16,7 +16,7 @@
 #include <cmath>
 #include <unordered_map>
 
-using namespace LerpDecor;
+using namespace TitleBarDecor;
 
 namespace {
     constexpr uint32_t GENIE_BLUR_IDLE_RELEASE_FRAMES = 300;
@@ -189,7 +189,7 @@ namespace {
 
         bool                needsLiveBlur(Render::CRenderContext&) override { return false; }
         bool                needsPrecomputeBlur(Render::CRenderContext&) override { return false; }
-        const char*         passName() override { return "CLerpGeniePass"; }
+        const char*         passName() override { return "CGeniePass"; }
         ePassElementType    type() override { return EK_CUSTOM; }
         std::optional<CBox> boundingBox(Render::CRenderContext&) override { return m_bounds; }
 
@@ -210,22 +210,22 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
         window->m_ruleApplicator->noAnim().valueOrDefault() ? "noanim rule" :
                                                               nullptr;
     if (WHY) {
-        LOG(Log::DEBUG, "[lerp-decor] genie capture refused: {}", WHY);
+        LOG(Log::DEBUG, "[titlebar] genie capture refused: {}", WHY);
         return nullptr;
     }
     const auto BOX = target.intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
     if (BOX.empty()) {
-        LOG(Log::DEBUG, "[lerp-decor] genie capture refused: target box {}x{}+{}+{} is outside the monitor", target.w, target.h, target.x, target.y);
+        LOG(Log::DEBUG, "[titlebar] genie capture refused: target box {}x{}+{}+{} is outside the monitor", target.w, target.h, target.x, target.y);
         return nullptr;
     }
     const auto SNAPSHOT = provided ? provided : g_pHyprRenderer->makeSnapshotFB(window);
     if (!SNAPSHOT || !SNAPSHOT->isAllocated()) {
-        LOG(Log::DEBUG, "[lerp-decor] genie capture refused: snapshot not allocated");
+        LOG(Log::DEBUG, "[titlebar] genie capture refused: snapshot not allocated");
         return nullptr;
     }
     auto effect = UP<CGenie>(new CGenie(window, BOX, SNAPSHOT, from));
     if (effect->m_source.empty() || effect->m_frame.empty()) {
-        LOG(Log::DEBUG, "[lerp-decor] genie capture refused: empty {} (source {}x{}, frame {}x{})", effect->m_source.empty() ? "source" : "frame", effect->m_source.w,
+        LOG(Log::DEBUG, "[titlebar] genie capture refused: empty {} (source {}x{}, frame {}x{})", effect->m_source.empty() ? "source" : "frame", effect->m_source.w,
             effect->m_source.h, effect->m_frame.w, effect->m_frame.h);
         return nullptr;
     }
@@ -403,7 +403,7 @@ void CGenie::clearPass() {
     if (!g_pHyprRenderer)
         return;
     auto& ctx = g_pHyprRenderer->context();
-    ctx.m_pass.removeAllOfType("CLerpGeniePass");
+    ctx.m_pass.removeAllOfType("CGeniePass");
     if (ctx.m_currentPass && ctx.m_currentPass != &ctx.m_pass)
-        ctx.m_currentPass->removeAllOfType("CLerpGeniePass");
+        ctx.m_currentPass->removeAllOfType("CGeniePass");
 }

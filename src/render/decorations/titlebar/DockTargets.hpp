@@ -7,7 +7,7 @@
 #include <lua.hpp>
 #include <optional>
 
-namespace LerpDecor::DockTargets {
+namespace TitleBarDecor::DockTargets {
     // Lua C callback for dock_targets(table).
     int                 publishLua(lua_State* L);
     // Close targets only persistent pins; minimize/restore also use running icons.

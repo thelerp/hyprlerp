@@ -1,4 +1,4 @@
-#include "LerpDecorStyle.hpp"
+#include "DecorStyle.hpp"
 
 #include "../../../animation/AnimationManager.hpp"
 #include "../../../config/ConfigValue.hpp"
@@ -9,7 +9,7 @@
 #include <sstream>
 
 namespace {
-    using namespace LerpDecor;
+    using namespace TitleBarDecor;
 
     struct SCurve {
         const char*                   name;

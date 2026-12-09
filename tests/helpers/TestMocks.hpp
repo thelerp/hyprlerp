@@ -4,7 +4,7 @@
 #include "../../src/render/ElementRenderer.hpp"
 #include "../../src/render/Renderer.hpp"
 
-namespace LerpTest {
+namespace TestMocks {
 
     class CStubWindowBackend : public Desktop::View::IWindowBackend {
       public:

@@ -1,4 +1,5 @@
 #include "ElementRenderer.hpp"
+#include "../desktop/rule/BlurRuleEffects.hpp"
 #include "SceneResources.hpp"
 #include "Renderer.hpp"
 #include "../layout/LayoutManager.hpp"
@@ -504,7 +505,7 @@ namespace {
     // Returns false when nothing overlaps the current damage and the blur pass can be skipped.
     bool clipBlurToInputRegion(const CTexPassElement::SRenderData& data, SRenderModifData& renderModif, const CBox& surfaceBox, CRegion& inverseOpaque, CBox* liquidBox) {
         const auto ls = data.currentLS.lock();
-        if (!ls || !ls->m_ruleApplicator->blurInputRegion().valueOrDefault())
+        if (!ls || !Desktop::Rule::BlurEffects::layerBlurInputRegion(ls->m_ruleApplicator.get()))
             return true;
 
         const auto& surface = data.surface;

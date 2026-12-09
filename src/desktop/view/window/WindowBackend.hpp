@@ -122,7 +122,9 @@ namespace Desktop::View {
         virtual SBackendClientID       clientID() const = 0;
 
         virtual bool                   initialCommit() const                    = 0;
-        virtual bool                   clientDecorated() const                  = 0;
+        virtual bool                   clientDecorated() const {
+            return traits().csd;
+        }
         virtual bool                   hasPendingResize() const                 = 0;
         virtual SClientGeometry        geometry() const                         = 0;
         virtual SGeometryHints         geometryHints(eBackendState state) const = 0;
