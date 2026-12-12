@@ -1,6 +1,6 @@
 #pragma once
 
-// Hugeicons Stroke Rounded (MIT, Copyright (c) 2024 Halal Labs).
+// Hugeicons Stroke Rounded (MIT, Copyright (c) 2025 Hugeicons; see LICENSES/MIT-Hugeicons.txt).
 #include <array>
 #include <string_view>
 
