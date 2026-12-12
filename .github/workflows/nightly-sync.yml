@@ -1,0 +1,115 @@
+name: Nightly Upstream Sync
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test merge and build without pushing to main"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: nightly-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream Hyprland -> main
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux
+    outputs:
+      updated: ${{ steps.merge.outputs.updated }}
+      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
+      failure_stage: ${{ steps.stage.outputs.stage }}
+    steps:
+      - name: Track stage
+        id: stage
+        run: echo "stage=checkout" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository actions
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Setup base
+        uses: ./.github/actions/setup_base
+        with:
+          INSTALL_XORG_PKGS: true
+
+      - name: Fetch upstream and merge into detached work branch
+        id: merge
+        run: |
+          echo "stage=merge" >> "$GITHUB_OUTPUT"
+          git fetch --unshallow origin main 2>/dev/null || git fetch origin main
+          git checkout -B sync-work origin/main
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream https://github.com/hyprwm/Hyprland.git
+          git fetch upstream main
+          up_sha=$(git rev-parse upstream/main)
+          short_sha=$(git rev-parse --short upstream/main)
+          echo "upstream_sha=$up_sha" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$up_sha" HEAD; then
+            echo "Already up to date with upstream/main ($short_sha)"
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "lerp-bot"
+          git config user.email "bot@thelerp.org"
+          git merge --no-edit upstream/main -m "Merge Hyprland main ($short_sha)"
+          git submodule update --init --recursive
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build and run hyprland_gtests
+        if: steps.merge.outputs.updated == 'true'
+        run: |
+          echo "stage=build-and-test" >> "$GITHUB_OUTPUT"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DWITH_TESTS=ON -DNO_UWSM=ON
+          cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure -R hyprland_gtests
+
+      - name: Push updated main
+        if: steps.merge.outputs.updated == 'true' && inputs.dry_run != true
+        run: |
+          echo "stage=push" >> "$GITHUB_OUTPUT"
+          git push origin HEAD:refs/heads/main
+
+  notify:
+    name: Update nightly-sync-blocked issue status
+    needs: sync
+    if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.updated == 'true')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ensure label and update or close issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SYNC_RESULT: ${{ needs.sync.result }}
+          SYNC_UPDATED: ${{ needs.sync.outputs.updated }}
+          UPSTREAM_SHA: ${{ needs.sync.outputs.upstream_sha }}
+          FAILURE_STAGE: ${{ needs.sync.outputs.failure_stage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          existing=$(gh issue list --repo "$REPO" --label nightly-sync-blocked --state open --json number --jq '.[0].number // empty')
+          if [ "$SYNC_RESULT" = "success" ] && [ "$SYNC_UPDATED" = "true" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --repo "$REPO" --comment "Nightly sync succeeded at upstream \`${UPSTREAM_SHA}\` ([run](${RUN_URL}))."
+            fi
+            exit 0
+          fi
+          if [ "$SYNC_RESULT" = "failure" ]; then
+            gh label create nightly-sync-blocked --repo "$REPO" --color d93f0b --description "Upstream nightly sync failed or hit merge conflicts" 2>/dev/null || true
+            body=$(printf 'Automated upstream sync from `hyprwm/Hyprland` (`main` @ `%s`) failed during stage `%s`.\n\nBranch `main` was left untouched.\n\nWorkflow run: %s\n' "${UPSTREAM_SHA:-unknown}" "${FAILURE_STAGE:-unknown}" "$RUN_URL")
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --repo "$REPO" --body "$body"
+            else
+              gh issue create --repo "$REPO" --title "Nightly upstream sync blocked (hyprlerp)" --label nightly-sync-blocked --body "$body"
+            fi
+          fi
