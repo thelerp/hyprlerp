@@ -59,8 +59,10 @@ namespace TitleBarDecor {
         PHLANIMVAR<CHyprColor>                m_color;
 
         std::optional<CHyprColor>             m_appColor;
-        bool                                  m_sampleDue = true;
-        std::chrono::steady_clock::time_point m_created   = std::chrono::steady_clock::now();
+        bool                                  m_sampleDue       = true;
+        uint8_t                               m_unchangedStreak = 0;
+        uint8_t                               m_nullStreak      = 0;
+        std::chrono::steady_clock::time_point m_created         = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point m_sampled;
         std::vector<CHyprSignalListener>      m_commits;
 
@@ -79,6 +81,7 @@ namespace TitleBarDecor {
         CBox                                  edgeBox() const;
         CBox                                  buttonBox(int button) const;
         void                                  act(int button);
+        std::chrono::milliseconds             remainingCooldown(std::chrono::steady_clock::time_point now) const;
         void                                  sample(bool opening);
         void                                  listen();
         void                                  drawGlyph(Render::CRenderContext& ctx, int button, const CBox& box, const CBox& clip, const CHyprColor& color, float scale, float alpha);
@@ -98,7 +101,8 @@ namespace TitleBarDecor {
         PHLWINDOWREF            active;
         std::vector<uint32_t>   held;
 
-        SP<CEventLoopTimer>     dwell, linger, resample;
+        SP<CEventLoopTimer>                                  dwell, linger, resample;
+        std::optional<std::chrono::steady_clock::time_point> resampleDeadline;
 
         // Track every decorated window, including closing ones still fading out.
         std::vector<PHLWINDOWREF>                             decorated;
@@ -113,6 +117,7 @@ namespace TitleBarDecor {
 
         void hover(PHLWINDOW window, bool overButtons);
         void reveal(PHLWINDOW window);
+        void scheduleResample(std::chrono::steady_clock::time_point now, std::chrono::milliseconds delay);
         void clearGlyphCache();
         SP<Render::ITexture>& cacheSlot(const std::string& key, bool& inserted);
     };

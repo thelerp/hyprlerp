@@ -6,6 +6,7 @@
 
 #include "../../../debug/log/Logger.hpp"
 #include "../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
+#include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 #include "../../../managers/SessionLockManager.hpp"
@@ -22,15 +23,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <format>
+#include <utility>
 
 using namespace TitleBarDecor;
 
 namespace {
-    constexpr auto SAMPLE_EVERY            = std::chrono::milliseconds(350);
-    constexpr auto RUNTIME_SAMPLE_COOLDOWN = std::chrono::milliseconds(1000);
-    constexpr auto SETTLE_WINDOW           = std::chrono::milliseconds(1500);
-    constexpr auto STAGGER_DELAY           = std::chrono::milliseconds(16);
+    constexpr auto    IDLE_RESET          = std::chrono::milliseconds(200);
+    constexpr auto    SPAM_COOLDOWN       = std::chrono::milliseconds(120);
+    constexpr auto    SETTLE_WINDOW       = std::chrono::milliseconds(1500);
+    constexpr auto    STAGGER_DELAY       = std::chrono::milliseconds(16);
+    constexpr uint8_t FAST_STREAK         = 3;
+    constexpr uint8_t NULL_STREAK         = 10;
+    constexpr size_t  MAX_TRACKED_COMMITS = 64;
+
+    bool sameColor(const CHyprColor& a, const CHyprColor& b) {
+        constexpr float EPS = 0.004F;
+        return std::abs(a.r - b.r) <= EPS && std::abs(a.g - b.g) <= EPS && std::abs(a.b - b.b) <= EPS;
+    }
+
+    struct SCommitTracker {
+        std::deque<std::pair<WP<SSurfaceState>, bool>> pending;
+        uint64_t                                       lastCommitSerial = 0;
+    };
+
+    bool isFocused(const PHLWINDOW& w) {
+        return w && Desktop::focusState() && Desktop::focusState()->window() == w;
+    }
 
     bool windowCornerOpaque(const PHLWINDOW& w, float drawAlpha, const Render::SWindowRenderPresentation& presentation, const CBox& cornerInWindow) {
         if (!w || drawAlpha < 0.99F || w->presentation().alphaTotal() < 0.99F || presentation.workspaceAlpha < 0.99F)
@@ -146,12 +166,25 @@ namespace {
     }
 }
 
+std::chrono::milliseconds CTitleBar::remainingCooldown(std::chrono::steady_clock::time_point now) const {
+    const bool throttled = isFocused(m_window.lock()) ? (m_nullStreak >= NULL_STREAK) : (m_unchangedStreak >= FAST_STREAK);
+    if (!throttled || m_sampled == std::chrono::steady_clock::time_point{} || (now - m_sampled) >= IDLE_RESET)
+        return std::chrono::milliseconds(0);
+    const auto since = now - m_sampled;
+    if (since >= SPAM_COOLDOWN)
+        return std::chrono::milliseconds(0);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(SPAM_COOLDOWN - since) + std::chrono::milliseconds(1);
+}
+
 void CTitleBar::resample() {
     m_sampleDue = true;
+    // Dirty visible bars on commit so the color matches the app on the same frame.
+    if (shown() && remainingCooldown(std::chrono::steady_clock::now()).count() == 0)
+        damageEntire();
 }
 
 void CTitleBar::retry() {
-    if (m_sampleDue)
+    if (m_sampleDue && shown())
         damageEntire();
 }
 
@@ -159,39 +192,94 @@ void CTitleBar::sample(bool opening) {
     if (!m_sampleDue || !hasState())
         return;
 
-    auto&      st       = state();
-    const auto now      = std::chrono::steady_clock::now();
-    const auto since    = now - m_sampled;
-    const auto cooldown = (now - m_created) < SETTLE_WINDOW ? SAMPLE_EVERY : RUNTIME_SAMPLE_COOLDOWN;
-    if (!opening && since < cooldown) {
-        if (st.resample && !st.resample->armed())
-            st.resample->updateTimeout(std::chrono::duration_cast<Time::steady_dur>(cooldown - since));
-        return;
+    auto&      st  = state();
+    const auto now = std::chrono::steady_clock::now();
+    if (m_sampled != std::chrono::steady_clock::time_point{} && (now - m_sampled) >= IDLE_RESET) {
+        m_unchangedStreak = 0;
+        m_nullStreak      = 0;
     }
 
-    // Stagger synchronous glReadPixels to at most 1 window per frame.
-    if (st.sampledThisFrame) {
-        if (st.resample && !st.resample->armed())
-            st.resample->updateTimeout(std::chrono::duration_cast<Time::steady_dur>(STAGGER_DELAY));
+    if (!opening) {
+        const auto wait = remainingCooldown(now);
+        if (wait.count() > 0) {
+            st.scheduleResample(now, wait);
+            return;
+        }
+    }
+
+    const auto w = m_window.lock();
+    if (!isFocused(w) && st.sampledThisFrame) {
+        st.scheduleResample(now, STAGGER_DELAY);
         return;
     }
 
     st.sampledThisFrame = true;
     m_sampleDue         = false;
     m_sampled           = now;
-    if (const auto read = AppColor::top(m_window.lock()))
-        m_appColor = read;
+    if (const auto read = AppColor::top(w)) {
+        const bool changed = !m_appColor.has_value() || !sameColor(*read, *m_appColor);
+        m_unchangedStreak  = changed ? 0 : std::min<uint8_t>(m_unchangedStreak + 1, FAST_STREAK);
+        m_nullStreak       = 0;
+        m_appColor         = read;
+    } else {
+        m_unchangedStreak = std::min<uint8_t>(m_unchangedStreak + 1, FAST_STREAK);
+        m_nullStreak      = std::min<uint8_t>(m_nullStreak + 1, NULL_STREAK);
+    }
     if ((now - m_created) < SETTLE_WINDOW || m_commits.empty())
         listen();
 }
 
 void CTitleBar::listen() {
     m_commits.clear();
-    const auto w = m_window.lock();
-    if (!w || !w->resource())
+    const auto w    = m_window.lock();
+    const auto root = w ? w->resource() : nullptr;
+    if (!root)
         return;
-    w->resource()->breadthfirst([this](SP<CWLSurfaceResource> surface, const Vector2D&, void*) { m_commits.emplace_back(surface->m_events.commit.listen([this] { resample(); })); },
-                                nullptr);
+    root->breadthfirst(
+        [this](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) {
+            auto                         tracker = makeShared<SCommitTracker>();
+            const WP<CWLSurfaceResource> surfRef = surface;
+            tracker->lastCommitSerial            = surface->commitSerial();
+
+            m_commits.emplace_back(surface->m_events.stateCommit.listen([this, surfRef, offset, tracker](WP<SSurfaceState> state) {
+                const auto surface = surfRef.lock();
+                if (!state || !surface || state->rejected)
+                    return;
+                const auto& u = state->updated.bits;
+                if (!u.buffer && !u.damage && !u.viewport && !u.scale && !u.transform && !u.offset)
+                    return;
+
+                const bool touches = !m_appColor.has_value() || AppColor::commitTouchesTop(m_window.lock(), surface, offset, *state);
+                while (!tracker->pending.empty() && !tracker->pending.front().first)
+                    tracker->pending.pop_front();
+                if (tracker->pending.size() >= MAX_TRACKED_COMMITS)
+                    tracker->pending.pop_front();
+                tracker->pending.emplace_back(state, touches);
+            }));
+
+            m_commits.emplace_back(surface->m_events.commit.listen([this, surfRef, tracker] {
+                const auto surface = surfRef.lock();
+                if (!surface)
+                    return;
+                const auto serial = surface->commitSerial();
+                if (serial == tracker->lastCommitSerial)
+                    return;
+                tracker->lastCommitSerial = serial;
+
+                while (!tracker->pending.empty() && !tracker->pending.front().first)
+                    tracker->pending.pop_front();
+                if (tracker->pending.empty()) {
+                    resample();
+                    return;
+                }
+
+                const bool touches = tracker->pending.front().second;
+                tracker->pending.pop_front();
+                if (!m_appColor.has_value() || touches)
+                    resample();
+            }));
+        },
+        nullptr);
 }
 
 void CTitleBar::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
@@ -220,11 +308,12 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
 
     const auto color = m_appColor.value_or(Style::system());
     if (!(m_color->goal() == color)) {
-        if (away || opening)
+        if (away || opening || m_appColor.has_value())
             m_color->setValueAndWarp(color);
         else {
             m_color->setConfig(Style::fade());
             *m_color = color;
+            damageEntire();
         }
     }
 

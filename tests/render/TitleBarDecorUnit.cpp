@@ -119,3 +119,34 @@ TEST(TitleBarDecorUnit, AppColorSampleSpanBoundsUntrustedGeometry) {
     EXPECT_FALSE(AppColor::computeSampleSpan({9.0, 100.0}).has_value());
     EXPECT_FALSE(AppColor::computeSampleSpan({100.0, 2.0}).has_value());
 }
+
+TEST(TitleBarDecorUnit, AppColorDamageTouchesSampleSpan) {
+    const auto span = AppColor::computeSampleSpan({1000.0, 600.0});
+    ASSERT_TRUE(span.has_value());
+
+    const CBox unitSource{0.0, 0.0, 1000.0, 600.0};
+
+    // Damage strictly below the top sample row does not retrigger sampling.
+    EXPECT_FALSE(AppColor::damageTouchesSampleSpan(*span, {0.0, 0.0}, {1000.0, 600.0}, CRegion{0.0, 40.0, 1000.0, 460.0}, CRegion{}, unitSource, 1,
+                                                   WL_OUTPUT_TRANSFORM_NORMAL));
+
+    // Damage intersecting the top sample row (y = 2) triggers sampling.
+    EXPECT_TRUE(AppColor::damageTouchesSampleSpan(*span, {0.0, 0.0}, {1000.0, 600.0}, CRegion{120.0, 0.0, 40.0, 28.0}, CRegion{}, unitSource, 1,
+                                                  WL_OUTPUT_TRANSFORM_NORMAL));
+
+    // Buffer-damage-only commits at 2x buffer scale map surface band -> buffer coords accurately.
+    EXPECT_TRUE(AppColor::damageTouchesSampleSpan(*span, {0.0, 0.0}, {1000.0, 600.0}, CRegion{}, CRegion{200.0, 2.0, 80.0, 8.0}, unitSource, 2,
+                                                  WL_OUTPUT_TRANSFORM_NORMAL));
+    EXPECT_FALSE(AppColor::damageTouchesSampleSpan(*span, {0.0, 0.0}, {1000.0, 600.0}, CRegion{}, CRegion{200.0, 80.0, 80.0, 200.0}, unitSource, 2,
+                                                   WL_OUTPUT_TRANSFORM_NORMAL));
+
+    // Subsurfaces below the top row ignore damage; overlapping subsurfaces respect top-band hit.
+    EXPECT_FALSE(AppColor::damageTouchesSampleSpan(*span, {0.0, 50.0}, {800.0, 500.0}, CRegion{0.0, 0.0, 800.0, 500.0}, CRegion{}, CBox{0.0, 0.0, 800.0, 500.0}, 1,
+                                                   WL_OUTPUT_TRANSFORM_NORMAL));
+    EXPECT_TRUE(AppColor::damageTouchesSampleSpan(*span, {0.0, 0.0}, {800.0, 500.0}, CRegion{150.0, 1.0, 50.0, 4.0}, CRegion{}, CBox{0.0, 0.0, 800.0, 500.0}, 1,
+                                                  WL_OUTPUT_TRANSFORM_NORMAL));
+
+    // Non-normal transforms conservatively trigger sampling when the surface overlaps the span.
+    EXPECT_TRUE(AppColor::damageTouchesSampleSpan(*span, {0.0, 0.0}, {1000.0, 600.0}, CRegion{0.0, 40.0, 1000.0, 460.0}, CRegion{}, unitSource, 1,
+                                                  WL_OUTPUT_TRANSFORM_90));
+}

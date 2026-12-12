@@ -23,6 +23,24 @@ namespace {
 
     using Shown = std::vector<std::optional<std::array<double, 3>>>;
 
+    bool finiteVec(const Vector2D& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y);
+    }
+
+    bool finitePos(const Vector2D& v) {
+        return finiteVec(v) && v.x > 0.0 && v.y > 0.0;
+    }
+
+    bool finiteBox(const CBox& b) {
+        return std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.w) && std::isfinite(b.h);
+    }
+
+    std::optional<CBox> clientGeometryOf(const PHLWINDOW& window) {
+        if (!window || window->backend().isX11() || window->backend().geometry().box.empty())
+            return std::nullopt;
+        return window->backend().geometry().box;
+    }
+
     GLuint g_readFB     = 0;
     GLuint g_scratchFB  = 0;
     GLuint g_scratchTex = 0;
@@ -215,16 +233,15 @@ namespace {
 }
 
 std::optional<TitleBarDecor::AppColor::SSampleSpan> TitleBarDecor::AppColor::computeSampleSpan(const Vector2D& rootSize, const std::optional<CBox>& clientGeometry) {
-    if (!std::isfinite(rootSize.x) || !std::isfinite(rootSize.y) || rootSize.x <= 0.0 || rootSize.y <= 0.0)
+    if (!finitePos(rootSize))
         return std::nullopt;
 
     CBox box = {{}, rootSize};
     if (clientGeometry.has_value()) {
-        const auto& g = *clientGeometry;
-        if (!std::isfinite(g.x) || !std::isfinite(g.y) || !std::isfinite(g.w) || !std::isfinite(g.h))
+        if (!finiteBox(*clientGeometry))
             return std::nullopt;
-        if (!g.empty())
-            box = g.intersection(box);
+        if (!clientGeometry->empty())
+            box = clientGeometry->intersection(box);
     }
 
     if (box.empty() || box.h <= SAMPLE_Y || box.y + SAMPLE_Y >= rootSize.y)
@@ -246,17 +263,67 @@ std::optional<TitleBarDecor::AppColor::SSampleSpan> TitleBarDecor::AppColor::com
     };
 }
 
+bool TitleBarDecor::AppColor::damageTouchesSampleSpan(const SSampleSpan& span, const Vector2D& surfaceOffset, const Vector2D& surfaceSize, const CRegion& surfaceDamage,
+                                                      const CRegion& bufferDamage, const CBox& bufferSource, int bufferScale, wl_output_transform transform) {
+    if (span.count == 0 || !std::isfinite(span.x0) || !std::isfinite(span.y) || !std::isfinite(span.step) || span.step <= 0.0 || !finiteVec(surfaceOffset) ||
+        !finitePos(surfaceSize))
+        return false;
+
+    CBox localBand = CBox{span.x0 - surfaceOffset.x, span.y - 1.0 - surfaceOffset.y, span.step * sc<double>(span.count), 3.0}.intersection(CBox{{}, surfaceSize});
+    if (localBand.empty())
+        return false;
+
+    if (transform != WL_OUTPUT_TRANSFORM_NORMAL)
+        return true;
+
+    if (!surfaceDamage.empty() && !surfaceDamage.copy().intersect(localBand.x, localBand.y, localBand.w, localBand.h).empty())
+        return true;
+
+    if (!bufferDamage.empty()) {
+        if (!finiteBox(bufferSource) || bufferSource.w <= 0.0 || bufferSource.h <= 0.0)
+            return true;
+
+        const double   scale = sc<double>(std::max(1, bufferScale));
+        const Vector2D ratio = bufferSource.size() / surfaceSize;
+        const double   bx0   = std::floor((bufferSource.x + localBand.x * ratio.x) * scale);
+        const double   by0   = std::floor((bufferSource.y + localBand.y * ratio.y) * scale);
+        const double   bx1   = std::ceil((bufferSource.x + (localBand.x + localBand.w) * ratio.x) * scale);
+        const double   by1   = std::ceil((bufferSource.y + (localBand.y + localBand.h) * ratio.y) * scale);
+        if (!bufferDamage.copy().intersect(bx0, by0, std::max(1.0, bx1 - bx0), std::max(1.0, by1 - by0)).empty())
+            return true;
+    }
+
+    return false;
+}
+
+bool TitleBarDecor::AppColor::commitTouchesTop(PHLWINDOW window, const SP<CWLSurfaceResource>& surface, const Vector2D& offset, const SSurfaceState& pending) {
+    const auto& u = pending.updated.bits;
+    if (u.viewport || u.scale || u.transform || u.offset || !surface->m_current.texture)
+        return true;
+
+    const auto root = window ? window->resource() : nullptr;
+    if (!root)
+        return false;
+
+    const Vector2D rootSize = (surface == root && finitePos(pending.size)) ? pending.size : root->m_current.size;
+    const auto     span     = computeSampleSpan(rootSize, clientGeometryOf(window));
+    if (!span)
+        return false;
+
+    const Vector2D surfSize = finitePos(pending.size) ? pending.size : surface->m_current.size;
+    const Vector2D bufSize  = finitePos(pending.bufferSize) ? pending.bufferSize : surface->m_current.bufferSize;
+    const int      bufScale = std::max(1, surface->m_current.scale);
+    const auto&    vp       = surface->m_current.viewport;
+    const CBox     srcBox   = vp.hasSource ? vp.source : CBox{{}, bufSize / bufScale};
+    return damageTouchesSampleSpan(*span, offset, surfSize, pending.damage, pending.bufferDamage, srcBox, bufScale, surface->m_current.transform);
+}
+
 std::optional<CHyprColor> TitleBarDecor::AppColor::top(PHLWINDOW window) {
     const auto root = window ? window->resource() : nullptr;
     if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0)
         return std::nullopt;
 
-    // Exclude client-drawn shadow margins via XDG geometry when present, clamped to surface bounds.
-    std::optional<CBox> clientGeom;
-    if (!window->backend().isX11() && !window->backend().geometry().box.empty())
-        clientGeom = window->backend().geometry().box;
-
-    const auto span = computeSampleSpan(root->m_current.size, clientGeom);
+    const auto span = computeSampleSpan(root->m_current.size, clientGeometryOf(window));
     if (!span)
         return std::nullopt;
 

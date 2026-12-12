@@ -209,7 +209,14 @@ namespace TitleBarDecor {
         Pointer::init();
         g_pWindowMotion = makeUnique<CWindowMotion>();
 
-        g_state->resample = makeShared<CEventLoopTimer>(std::nullopt, [](SP<CEventLoopTimer>, void*) { forEachBar([](CTitleBar* bar) { bar->retry(); }); }, nullptr);
+        g_state->resample = makeShared<CEventLoopTimer>(
+            std::nullopt,
+            [](SP<CEventLoopTimer>, void*) {
+                if (g_state)
+                    g_state->resampleDeadline.reset();
+                forEachBar([](CTitleBar* bar) { bar->retry(); });
+            },
+            nullptr);
         if (g_pEventLoopManager)
             g_pEventLoopManager->addTimer(g_state->resample);
 
@@ -353,5 +360,16 @@ namespace TitleBarDecor {
 
     int luaDockTargets(lua_State* L) {
         return DockTargets::publishLua(L);
+    }
+
+    void SState::scheduleResample(std::chrono::steady_clock::time_point now, std::chrono::milliseconds delay) {
+        if (!resample)
+            return;
+        delay               = std::max(delay, std::chrono::milliseconds(1));
+        const auto deadline = now + delay;
+        if (!resample->armed() || !resampleDeadline || deadline < *resampleDeadline) {
+            resampleDeadline = deadline;
+            resample->updateTimeout(std::chrono::duration_cast<Time::steady_dur>(delay));
+        }
     }
 }
