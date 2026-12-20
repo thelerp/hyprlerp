@@ -156,74 +156,77 @@ namespace {
         if (!pose.visible())
             return {};
 
-        constexpr int                COLS   = 2;
-        constexpr int                STRIPS = 20;
-        const double                 INV_OX = 1.0 / output.x;
-        const double                 INV_OY = 1.0 / output.y;
-
-        std::array<double, COLS + 1> colT{}, colU{};
-        for (int c = 0; c <= COLS; ++c) {
-            const double X = source.x + source.w * (sc<double>(c) / COLS);
-            colT[c]        = (X - frame.x) / frame.w;
-            colU[c]        = X * INV_OX;
-        }
+        // Horizontal UV mapping is reconstructed analytically per pixel in surface.frag (SH_FEAT_GENIE_WARP),
+        // so a single column of horizontal strips has mathematically zero affine trapezoid Z-distortion.
+        constexpr int    STRIPS         = 24;
+        constexpr double SILHOUETTE_PAD = 2.0; // encloses max cosine-chord sagitta across 24 strips; clipped smoothly by genieEdgeA
+        const double     INV_OX         = 1.0 / output.x;
+        const double     INV_OY         = 1.0 / output.y;
+        const double     colT0          = (source.x - frame.x) / frame.w;
+        const double     colT1          = (source.x + source.w - frame.x) / frame.w;
 
         struct SRow {
-            double left, right, yPos, vUv;
+            double x0, x1, yPos, vUv;
         };
         std::array<SRow, STRIPS + 1> rows{};
         for (int r = 0; r <= STRIPS; ++r) {
             const double Y = std::lerp(pose.visY0, pose.visY1, sc<double>(r) / STRIPS);
             const auto   E = rowEdges(pose, frame, target, Y);
             rows[r]        = {
-                .left  = E.left,
-                .right = E.right,
-                .yPos  = E.screenY * INV_OY,
-                .vUv   = Y * INV_OY,
+                .x0   = std::lerp(E.left, E.right, colT0) - SILHOUETTE_PAD,
+                .x1   = std::lerp(E.left, E.right, colT1) + SILHOUETTE_PAD,
+                .yPos = E.screenY * INV_OY,
+                .vUv  = Y * INV_OY,
             };
         }
 
-        const auto vertex = [&](int c, int r) -> SMeshRenderVertex {
-            const auto& ROW = rows[r];
-            return {sc<float>(std::lerp(ROW.left, ROW.right, colT[c]) * INV_OX), sc<float>(ROW.yPos), sc<float>(colU[c]), sc<float>(ROW.vUv)};
+        const auto vertex = [&](double screenX, const SRow& row) -> SMeshRenderVertex {
+            const float sx = sc<float>(screenX * INV_OX);
+            return {sx, sc<float>(row.yPos), sx, sc<float>(row.vUv)};
         };
 
-        out.reserve(out.size() + sc<size_t>(COLS) * STRIPS * 6);
+        out.reserve(out.size() + sc<size_t>(STRIPS) * 6);
         for (int r = 0; r < STRIPS; ++r) {
-            for (int c = 0; c < COLS; ++c) {
-                const auto P00 = vertex(c, r);
-                const auto P01 = vertex(c, r + 1);
-                const auto P10 = vertex(c + 1, r);
-                const auto P11 = vertex(c + 1, r + 1);
-                if (((r + c) & 1) == 0) {
-                    out.push_back(P00);
-                    out.push_back(P01);
-                    out.push_back(P10);
-                    out.push_back(P10);
-                    out.push_back(P01);
-                    out.push_back(P11);
-                } else {
-                    out.push_back(P00);
-                    out.push_back(P01);
-                    out.push_back(P11);
-                    out.push_back(P00);
-                    out.push_back(P11);
-                    out.push_back(P10);
-                }
-            }
+            const auto P00 = vertex(rows[r].x0, rows[r]);
+            const auto P01 = vertex(rows[r + 1].x0, rows[r + 1]);
+            const auto P10 = vertex(rows[r].x1, rows[r]);
+            const auto P11 = vertex(rows[r + 1].x1, rows[r + 1]);
+            out.push_back(P00);
+            out.push_back(P01);
+            out.push_back(P10);
+            out.push_back(P10);
+            out.push_back(P01);
+            out.push_back(P11);
         }
 
         const auto&  top  = rows.front();
         const auto&  bot  = rows.back();
-        const double x00  = std::lerp(top.left, top.right, colT.front());
-        const double x10  = std::lerp(top.left, top.right, colT.back());
-        const double x01  = std::lerp(bot.left, bot.right, colT.front());
-        const double x11  = std::lerp(bot.left, bot.right, colT.back());
-        const double minX = std::min({x00, x10, x01, x11});
-        const double maxX = std::max({x00, x10, x01, x11});
+        const double minX = std::min(top.x0, bot.x0);
+        const double maxX = std::max(top.x1, bot.x1);
         const double minY = pose.screenY(pose.visY0);
         const double maxY = pose.screenY(pose.visY1);
         return {minX, minY, maxX - minX, maxY - minY};
+    }
+
+    Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieWarpData computeGenieWarp(const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target,
+                                                                                     const Vector2D& output) {
+        const double invOx   = 1.0 / std::max(1.0, output.x);
+        const double invSpan = 1.0 / std::max(1.0, pose.funnelSpan);
+        const double baseY   = pose.topFrameY - pose.frameY * pose.yScale;
+        const double sSlope  = (pose.downward ? 1.0 : -1.0) * (output.y * pose.yScale) * invSpan;
+        const double sOffset = (pose.downward ? (baseY - pose.funnelOrigin) : (pose.funnelOrigin - baseY)) * invSpan;
+        return {
+            .enabled  = true,
+            .sSlope   = sc<float>(sSlope),
+            .sOffset  = sc<float>(sOffset),
+            .bend     = sc<float>(pose.bend),
+            .frameX0  = sc<float>(frame.x * invOx),
+            .frameX1  = sc<float>((frame.x + frame.w) * invOx),
+            .targetX0 = sc<float>(target.x * invOx),
+            .targetX1 = sc<float>((target.x + target.w) * invOx),
+            .boundU0  = sc<float>(source.x * invOx),
+            .boundU1  = sc<float>((source.x + source.w) * invOx),
+        };
     }
 
     CRegion computeGenieOpaqueRegion(const SGeniePose& pose, const CBox& opaqueBox, const CBox& frame, const CBox& target, const Vector2D& output,
@@ -274,7 +277,8 @@ namespace {
       public:
         CGeniePass(SP<Render::IFramebuffer> snapshot, SP<bool> mipsReady, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& opaqueBox, const CBox& target,
                    const Vector2D& output, const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
-            m_snapshot(std::move(snapshot)), m_mipsReady(std::move(mipsReady)), m_genieBlur(genieBlur), m_private(privateContent) {
+            m_snapshot(std::move(snapshot)), m_mipsReady(std::move(mipsReady)), m_genieBlur(genieBlur), m_genieWarp(computeGenieWarp(pose, source, frame, target, output)),
+            m_private(privateContent) {
             m_bounds       = appendMesh(m_vertices, pose, source, frame, target, output).intersection({0, 0, output.x, output.y});
             m_opaqueRegion = computeGenieOpaqueRegion(pose, opaqueBox, frame, target, output, genieBlur);
         }
@@ -315,7 +319,11 @@ namespace {
             }
 
             GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices,
-                                  {.damage = &compositeDamage, .opaqueDamage = opaqueDmg.empty() ? nullptr : &opaqueDmg, .allowDim = false, .genieBlur = m_genieBlur});
+                                  {.damage       = &compositeDamage,
+                                   .opaqueDamage = opaqueDmg.empty() ? nullptr : &opaqueDmg,
+                                   .allowDim     = false,
+                                   .genieBlur    = m_genieBlur,
+                                   .genieWarp    = m_genieWarp});
             return {};
         }
 
@@ -345,6 +353,7 @@ namespace {
         CRegion                                                         m_opaqueRegion;
         std::vector<SMeshRenderVertex>                                  m_vertices;
         Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData m_genieBlur;
+        Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieWarpData m_genieWarp;
         bool                                                            m_private;
     };
 }

@@ -63,6 +63,12 @@ uniform int   motionSamples;
 #include "motion_blur.glsl"
 #endif
 
+#if USE_GENIE_WARP
+uniform vec3 genieWarpFunnel;
+uniform vec4 genieWarpEdges;
+uniform vec2 genieWarpBounds;
+#endif
+
 #if USE_GENIE_BLUR
 uniform vec4 genieUVRect;
 uniform vec3 genieVel;
@@ -102,6 +108,21 @@ vec4 sampleSurface(sampler2D s, vec2 uv) {
 }
 
 void main() {
+#if USE_GENIE_WARP
+    float genieS     = clamp(genieWarpFunnel.x * v_texcoord.y + genieWarpFunnel.y, 0.0, 1.0);
+    float geniePull  = genieWarpFunnel.z * (0.5 - 0.5 * cos(3.14159265359 * genieS));
+    float genieLeft  = mix(genieWarpEdges.x, genieWarpEdges.z, geniePull);
+    float genieRight = mix(genieWarpEdges.y, genieWarpEdges.w, geniePull);
+    float genieColT  = (v_texcoord.x - genieLeft) / max(genieRight - genieLeft, 1e-5);
+    float genieRawU  = mix(genieWarpEdges.x, genieWarpEdges.y, genieColT);
+    float genieFw    = max(fwidth(genieRawU), 1e-5);
+    float genieEdgeA = smoothstep(genieWarpBounds.x - genieFw * 0.5, genieWarpBounds.x + genieFw * 0.5, genieRawU) *
+        (1.0 - smoothstep(genieWarpBounds.y - genieFw * 0.5, genieWarpBounds.y + genieFw * 0.5, genieRawU));
+    vec2  texUV = vec2(clamp(genieRawU, genieWarpBounds.x, genieWarpBounds.y), v_texcoord.y);
+#else
+    vec2  texUV = v_texcoord;
+#endif
+
 #if USE_MOTION_BLUR
     vec4 pixColor = motionBlurSample(tex, motionPrevBox, motionCurrBox, motionSourceBox, motionSourceTexOrigin, motionSourceTexSize, motionSamples, USE_RGBA == 1);
 #if USE_BLUR_MATTE
@@ -109,14 +130,14 @@ void main() {
         clamp(motionBlurSample(blurAlphaMatte, motionPrevBox, motionCurrBox, motionSourceBox, motionSourceTexOrigin, motionSourceTexSize, motionSamples, true).r, 0.0, 1.0);
 #endif
 #elif USE_GENIE_BLUR
-    vec2  genieUVNorm = clamp((v_texcoord - genieUVRect.xy) / max(genieUVRect.zw - genieUVRect.xy, vec2(1e-5)), 0.0, 1.0);
+    vec2  genieUVNorm = clamp((texUV - genieUVRect.xy) / max(genieUVRect.zw - genieUVRect.xy, vec2(1e-5)), 0.0, 1.0);
     float genieXSide  = genieUVNorm.x * 2.0 - 1.0;
     vec2  genieV      = vec2((genieVel.y + genieVel.z * genieXSide) * genieUVNorm.y, genieVel.x);
     vec2  geniePixV   = genieV * vec2(textureSize(tex, 0));
     float geniePixLen = length(geniePixV);
     vec4  pixColor;
     if (geniePixLen < 1.5) {
-        pixColor = texture(tex, clamp(v_texcoord, genieUVRect.xy, genieUVRect.zw));
+        pixColor = texture(tex, clamp(texUV, genieUVRect.xy, genieUVRect.zw));
 #if !USE_RGBA
         pixColor.a = 1.0;
 #endif
@@ -128,7 +149,7 @@ void main() {
         for (int i = 0; i < 5; ++i) {
             float t   = float(i - 2) * 0.2;
             float w   = 1.0 - abs(t) * 1.5;
-            vec2  uv  = v_texcoord - genieV * t;
+            vec2  uv  = texUV - genieV * t;
             vec2  inB = step(genieUVRect.xy, uv) * step(uv, genieUVRect.zw);
 #if USE_EXTERNAL
             vec4  s   = texture(tex, clamp(uv, genieUVRect.xy, genieUVRect.zw));
@@ -142,14 +163,20 @@ void main() {
         }
         pixColor = genieAcc * (1.0 / 3.2);
     }
+#if USE_GENIE_WARP
+    pixColor *= genieEdgeA;
+#endif
 #else
 #if USE_RGBA
-    vec4 pixColor = sampleSurface(tex, v_texcoord);
+    vec4 pixColor = sampleSurface(tex, texUV);
 #else
-    vec4 pixColor = vec4(sampleSurface(tex, v_texcoord).rgb, 1.0);
+    vec4 pixColor = vec4(sampleSurface(tex, texUV).rgb, 1.0);
+#endif
+#if USE_GENIE_WARP
+    pixColor *= genieEdgeA;
 #endif
 #if USE_BLUR_MATTE
-    float blurAlphaMask = clamp(texture(blurAlphaMatte, v_texcoord).r, 0.0, 1.0);
+    float blurAlphaMask = clamp(texture(blurAlphaMatte, texUV).r, 0.0, 1.0);
 #endif
 #endif
 

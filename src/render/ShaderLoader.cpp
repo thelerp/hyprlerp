@@ -75,6 +75,7 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_DOWNSCALE_AA", SH_FEAT_DOWNSCALE_AA},
         {"USE_GENIE_BLUR", SH_FEAT_GENIE_BLUR},
         {"USE_GRADIENT", SH_FEAT_GRADIENT},
+        {"USE_GENIE_WARP", SH_FEAT_GENIE_WARP},
     });
 
     std::string           res;

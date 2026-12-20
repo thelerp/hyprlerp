@@ -34,6 +34,7 @@ namespace Render {
         SH_FEAT_DOWNSCALE_AA  = (1u << 26), // condition: significant surface downscale (e.g. Mission Control cards)
         SH_FEAT_GENIE_BLUR    = (1u << 27), // condition: single-pass directional Genie motion blur directly in surface.frag
         SH_FEAT_GRADIENT      = (1u << 28), // condition: multi-stop or animated gradient shadow/border
+        SH_FEAT_GENIE_WARP    = (1u << 29), // condition: exact per-pixel analytic Genie funnel UV mapping (zero affine trapezoid Z-distortion)
 
         // uniforms: targetPrimariesXYZ; condition: SH_FEAT_TONEMAP || SH_FEAT_SDR_MOD
     };

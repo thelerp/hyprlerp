@@ -1711,6 +1711,9 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     else if (data.genieBlur.enabled)
         shaderFeatures |= SH_FEAT_GENIE_BLUR;
 
+    if (data.genieWarp.enabled)
+        shaderFeatures |= SH_FEAT_GENIE_WARP;
+
     if (data.discardActive)
         shaderFeatures |= SH_FEAT_DISCARD;
 
@@ -1885,6 +1888,12 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat4(SHADER_GENIE_UV_RECT, sc<float>(data.genieBlur.uvRect.x), sc<float>(data.genieBlur.uvRect.y),
                                  sc<float>(data.genieBlur.uvRect.x + data.genieBlur.uvRect.w), sc<float>(data.genieBlur.uvRect.y + data.genieBlur.uvRect.h));
         shader->setUniformFloat3(SHADER_GENIE_VEL, data.genieBlur.velY, data.genieBlur.velX, data.genieBlur.velXPinch);
+    }
+
+    if (shaderFeatures & SH_FEAT_GENIE_WARP) {
+        shader->setUniformFloat3(SHADER_GENIE_WARP_FUNNEL, data.genieWarp.sSlope, data.genieWarp.sOffset, data.genieWarp.bend);
+        shader->setUniformFloat4(SHADER_GENIE_WARP_EDGES, data.genieWarp.frameX0, data.genieWarp.frameX1, data.genieWarp.targetX0, data.genieWarp.targetX1);
+        shader->setUniformFloat2(SHADER_GENIE_WARP_BOUNDS, data.genieWarp.boundU0, data.genieWarp.boundU1);
     }
 
     if (data.allowDim && ctx.m_data.currentWindow) {
