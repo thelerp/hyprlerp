@@ -252,7 +252,9 @@ eDecorationLayer CTitleBar::getDecorationLayer() {
 }
 
 uint64_t CTitleBar::getDecorationFlags() {
-    return DECORATION_PART_OF_MAIN_WINDOW | (shown() ? DECORATION_ALLOWS_MOUSE_INPUT : 0);
+    const auto w         = m_window.lock();
+    const bool sitsAbove = Style::bars() && decorated() && w && !isFullscreen(w) && (goesAbove() || Style::always() || above());
+    return DECORATION_PART_OF_MAIN_WINDOW | (shown() ? DECORATION_ALLOWS_MOUSE_INPUT : 0) | (sitsAbove ? DECORATION_INSIDE_BORDER : 0);
 }
 
 std::string CTitleBar::getDisplayName() {

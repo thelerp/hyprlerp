@@ -53,26 +53,6 @@ namespace {
         return w && Desktop::focusState() && Desktop::focusState()->window() == w;
     }
 
-    bool windowCornerOpaque(const PHLWINDOW& w, float drawAlpha, const Render::SWindowRenderPresentation& presentation, const CBox& cornerInWindow) {
-        if (!w || drawAlpha < 0.99F || w->presentation().alphaTotal() < 0.99F || presentation.workspaceAlpha < 0.99F)
-            return false;
-        const auto surf = w->wlSurface();
-        const auto res  = w->resource();
-        if (!surf || !res || !res->m_current.texture)
-            return false;
-        if (surf->m_alphaModifier < 0.99F || surf->m_overallOpacity < 0.99F)
-            return false;
-        if (w->m_ruleApplicator->opaque().valueOrDefault() || res->m_current.texture->m_opaque || w->presentation().opaque(presentation))
-            return true;
-        if (w->backend().isX11() || res->m_current.opaque.empty() || res->m_current.size.x <= 0 || res->m_current.size.y <= 0)
-            return false;
-        const CBox srcBox = w->clientGeometryCrop().value_or(CBox{{}, res->m_current.size});
-        const CBox corner = cornerInWindow.copy().translate(srcBox.pos()).intersection(srcBox);
-        if (corner.empty())
-            return false;
-        return CRegion{corner}.subtract(res->m_current.opaque).empty();
-    }
-
     CHyprColor withAlpha(CHyprColor color, float a) {
         color.a *= a;
         return color;
@@ -423,18 +403,6 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
         Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
     };
     addRect(clip);
-    if (above()) {
-        const auto addCornerPlug = [&](const CBox& plug) {
-            CRectPassElement::SRectData data;
-            data.box   = plug;
-            data.color = withAlpha(m_color->value(), alpha);
-            Render::renderer()->addPassElement(ctx, clippedPass(ctx, data));
-        };
-        if (radii.topLeft > 0.F && windowCornerOpaque(w, a, presentation, {0.0, 0.0, radii.topLeft, radii.topLeft}))
-            addCornerPlug(toLocal({bar.x, bar.y + bar.h, radii.topLeft, radii.topLeft}));
-        if (radii.topRight > 0.F && windowCornerOpaque(w, a, presentation, {bar.w - radii.topRight, 0.0, radii.topRight, radii.topRight}))
-            addCornerPlug(toLocal({bar.x + bar.w - radii.topRight, bar.y + bar.h, radii.topRight, radii.topRight}));
-    }
 
     const auto  ink = Style::inkOn(color);
     const float lit = std::max(m_focus->value(), m_hover->value());
