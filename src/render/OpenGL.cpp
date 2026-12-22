@@ -3035,7 +3035,7 @@ void CHyprOpenGLImpl::scheduleShaderCompilerRelease() {
     m_shaderCompilerReleaseTimer->updateTimeout(SHADER_COMPILER_RELEASE_DELAY);
 }
 
-static constexpr auto IDLE_VRAM_TRIM_DELAY = std::chrono::seconds(10);
+static constexpr auto IDLE_VRAM_TRIM_DELAY = std::chrono::seconds(120);
 
 void                  CHyprOpenGLImpl::scheduleIdleVramTrim() {
     if (m_idleVramTrimTimer && !m_idleVramTrimTimer->armed())

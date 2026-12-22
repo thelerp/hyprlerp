@@ -572,7 +572,7 @@ void CHyprGLRenderer::trimIdleVram(const PHLMONITOR& monitor, bool aggressive) {
         return;
 
     const auto now     = std::chrono::steady_clock::now();
-    const auto maxIdle = std::chrono::seconds(10);
+    const auto maxIdle = std::chrono::seconds(120);
 
     Render::GL::gl()->makeEGLCurrent();
     bool anyRemaining = false;
