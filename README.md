@@ -2,14 +2,13 @@
 
 A [Hyprland](https://github.com/hyprwm/Hyprland) fork built for the [Lerp](https://github.com/thelerp/lerp) desktop. Not affiliated with Hyprland or hyprwm.
 
-It tracks upstream Hyprland releases and carries Lerp's compositor-side patches:
+It tracks upstream Hyprland and carries Lerp's compositor-side additions:
 
-- Compositor Liquid Glass shader pass (`decoration.lerp_liquid.*`) and `lerp-blur-v1` Wayland protocol
-- In-tree compositor titlebar decorations, traffic-light/button chrome, genie minimize, and window motion (`src/render/decorations/titlebar/`, formerly the archived `hyprdecor` plugin)
-- Floating window edge/corner snapping, paired split resize, and 8-way border resize
-- Native minimize, shared floating/maximized stacking, and modal parent handling
-- Mission Control workspace/window overview
-- `xdg-session-management` persistence and dead-locker recovery (`misc.allow_session_lock_restore`)
+- **Floating-first windowing:** first-class `floating` layout, edge/corner snapping, paired split and 8-way border resize, native minimize, Show Desktop, modal stacking, and CSD margin cropping
+- **Decorations & visual materials:** dynamic SSD/CSD negotiation with self-framed CSD detection, in-tree compositor titlebars and Genie minimize/restore (`src/render/decorations/titlebar/`), plus `lerp-blur-v1` and the Liquid Glass shader pass (`decoration.lerp_liquid.*`)
+- **Overview, gestures & shell integration:** Mission Control and Exposé, scrubbable trackpad and hold/tap gestures, dock occlusion IPC, and extended Lua bindings
+- **Renderer & frame pacing:** JIT vblank scheduling with explicit-sync fence timing, occlusion culling, cached blur/backdrop and FBO pools, async opacity/alpha probes, and shader caching
+- **Session lifecycle & compatibility:** `xdg-session-management-v1` persistence, supervised lockscreen and dead-locker recovery, seamless greeter handover, in-session restart (`SIGUSR1`), and Wayland/XWayland protocol fixes
 
 ## Build
 
@@ -37,6 +36,8 @@ ctest --test-dir build-lerp-test --output-on-failure -R hyprland_gtests
 ## Related Repositories
 
 - [`thelerp/lerp`](https://github.com/thelerp/lerp): Desktop engine (`Lerp.*` QML SDK, `SettingsCore`, `SysHelper`, greeter backend, `lerp-portal`, `lerp-up`, packaging, docs)
+- [`thelerp/lerpkit`](https://github.com/thelerp/lerpkit): Pure C++23 desktop UI toolkit and standby pool runtime
+- [`thelerp/aquamarine`](https://github.com/thelerp/aquamarine): Aquamarine fork used by `hyprlerp`
 - [`thelerp/mac`](https://github.com/thelerp/mac): macOS-inspired Look implementing `look.toml`
 - [`thelerp/quicklerp`](https://github.com/thelerp/quicklerp): Quickshell fork
 - [`thelerp/greetlerp`](https://github.com/thelerp/greetlerp): `greetd` fork with opt-in seamless Wayland VT handover
