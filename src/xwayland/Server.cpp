@@ -3,6 +3,8 @@
 
 #include <format>
 #include <string>
+#include <string_view>
+#include <vector>
 #include <cerrno>
 #include <fcntl.h>
 #include <cstdio>
@@ -27,6 +29,8 @@
 #include "../pointer/cursor/CursorManager.hpp"
 using namespace Hyprutils::OS;
 using namespace XWayland;
+
+extern char** environ;
 
 // Constants
 constexpr int          SOCKET_DIR_PERMISSIONS = 0755;
@@ -329,25 +333,54 @@ bool CXWaylandServer::create() {
     return true;
 }
 
-void CXWaylandServer::runXWayland(CFileDescriptor& notifyFD) {
-    if (!m_xFDs[0].setFlags(m_xFDs[0].getFlags() & ~FD_CLOEXEC) || !m_xFDs[1].setFlags(m_xFDs[1].getFlags() & ~FD_CLOEXEC) ||
-        !m_waylandFDs[1].setFlags(m_waylandFDs[1].getFlags() & ~FD_CLOEXEC) || !m_xwmFDs[1].setFlags(m_xwmFDs[1].getFlags() & ~FD_CLOEXEC)) {
-        LOG(Log::ERR, "Failed to unset cloexec on fds");
-        _exit(EXIT_FAILURE);
+namespace {
+    bool clearCloexecRaw(int fd) {
+        if (fd < 0)
+            return false;
+        const int flags = fcntl(fd, F_GETFD);
+        if (flags < 0)
+            return false;
+        return fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC) == 0;
     }
 
-    auto cmd = std::format("exec Xwayland {} -rootless -core -listenfd {} -listenfd {} -displayfd {} -wm {}", m_displayName, m_xFDs[0].get(), m_xFDs[1].get(), notifyFD.get(),
-                           m_xwmFDs[1].get());
+    std::string resolveExecutableInPath(std::string_view name) {
+        const char* pathEnv = std::getenv("PATH");
+        if (!pathEnv || !*pathEnv)
+            return std::string{name};
 
-    auto waylandSocket = std::format("{}", m_waylandFDs[1].get());
-    setenv("WAYLAND_SOCKET", waylandSocket.c_str(), true);
+        const std::string_view pathStr{pathEnv};
+        size_t                 pos = 0;
+        while (pos <= pathStr.size()) {
+            const size_t           sep = pathStr.find(':', pos);
+            const std::string_view dir = sep == std::string_view::npos ? pathStr.substr(pos) : pathStr.substr(pos, sep - pos);
+            if (!dir.empty()) {
+                std::string candidate;
+                candidate.reserve(dir.size() + 1 + name.size());
+                candidate.append(dir);
+                if (candidate.back() != '/')
+                    candidate.push_back('/');
+                candidate.append(name);
+                if (access(candidate.c_str(), X_OK) == 0)
+                    return candidate;
+            }
+            if (sep == std::string_view::npos)
+                break;
+            pos = sep + 1;
+        }
 
-    LOG(Log::DEBUG, "Starting XWayland with \"{}\", bon voyage!", cmd);
+        return std::string{name};
+    }
+}
 
-    execl("/bin/sh", "/bin/sh", "-c", cmd.c_str(), nullptr);
-
-    LOG(Log::ERR, "XWayland failed to open");
-    _exit(1);
+void CXWaylandServer::runXWayland(CFileDescriptor& notifyFD) {
+    // Kept for header compatibility; start() prepares argv/envp before fork() and execve()s directly.
+    const int xFd0  = m_xFDs[0].get();
+    const int xFd1  = m_xFDs[1].get();
+    const int wlFd  = m_waylandFDs[1].get();
+    const int xwmFd = m_xwmFDs[1].get();
+    if (!clearCloexecRaw(xFd0) || !clearCloexecRaw(xFd1) || !clearCloexecRaw(wlFd) || !clearCloexecRaw(xwmFd))
+        _exit(EXIT_FAILURE);
+    _exit(EXIT_FAILURE);
 }
 
 bool CXWaylandServer::start() {
@@ -410,14 +443,65 @@ bool CXWaylandServer::start() {
     m_pipeSource = wl_event_loop_add_fd(Core::compositor()->m_wlEventLoop, notifyFds[0].get(), WL_EVENT_READABLE, ::xwaylandReady, nullptr);
     m_pipeFd     = std::move(notifyFds[0]);
 
+    // Prepare child argv, envp, and resolved binary before fork() so child executes strictly async-signal-safe calls.
+    const int                xFd0     = m_xFDs[0].get();
+    const int                xFd1     = m_xFDs[1].get();
+    const int                wlFd     = m_waylandFDs[1].get();
+    const int                xwmFd    = m_xwmFDs[1].get();
+    const int                notifyFd = notifyFds[1].get();
+    const std::string        binPath  = resolveExecutableInPath("Xwayland");
+
+    std::vector<std::string> argStorage = {
+        "Xwayland",
+        m_displayName,
+        "-rootless",
+        "-core",
+        "-listenfd",
+        std::to_string(xFd0),
+        "-listenfd",
+        std::to_string(xFd1),
+        "-displayfd",
+        std::to_string(notifyFd),
+        "-wm",
+        std::to_string(xwmFd),
+    };
+
+    std::vector<char*> argv;
+    argv.reserve(argStorage.size() + 1);
+    for (auto& arg : argStorage)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    std::vector<std::string> envStorage;
+    if (::environ) {
+        for (char** ep = ::environ; *ep != nullptr; ++ep) {
+            const std::string_view entry(*ep);
+            if (entry.starts_with("WAYLAND_SOCKET="))
+                continue;
+            envStorage.emplace_back(entry);
+        }
+    }
+    envStorage.emplace_back(std::format("WAYLAND_SOCKET={}", wlFd));
+
+    std::vector<char*> envp;
+    envp.reserve(envStorage.size() + 1);
+    for (auto& env : envStorage)
+        envp.push_back(env.data());
+    envp.push_back(nullptr);
+
+    LOG(Log::DEBUG, "Starting XWayland ({} {} -rootless -core -listenfd {} -listenfd {} -displayfd {} -wm {})", binPath, m_displayName, xFd0, xFd1, notifyFd, xwmFd);
+
     auto serverPID = fork();
     if (serverPID < 0) {
         LOG(Log::ERR, "fork failed");
         die();
         return false;
     } else if (serverPID == 0) {
-        runXWayland(notifyFds[1]);
-        _exit(0);
+        if (!clearCloexecRaw(xFd0) || !clearCloexecRaw(xFd1) || !clearCloexecRaw(wlFd) || !clearCloexecRaw(xwmFd))
+            _exit(EXIT_FAILURE);
+
+        execve(binPath.c_str(), argv.data(), envp.data());
+        _exit(EXIT_FAILURE);
     }
 
     // Only XWayland should retain the child ends of these sockets.

@@ -13,12 +13,21 @@
 #include <hyprutils/os/FileDescriptor.hpp>
 #include <cinttypes> // for PRIxPTR
 #include <cstdint>
+#include <cstring>
 
 struct wl_event_source;
 class CXWaylandSurfaceResource;
 class CWLDataDeviceProtocol;
 
 namespace XWayland {
+    template <typename T>
+    inline xcb_void_cookie_t sendXcbEvent(xcb_connection_t* conn, uint8_t propagate, xcb_window_t destination, uint32_t eventMask, const T& event) {
+        static_assert(sizeof(T) <= 32, "X11 event payload must not exceed 32 bytes");
+        alignas(T) char buf[32] = {};
+        std::memcpy(buf, &event, sizeof(T));
+        return xcb_send_event(conn, propagate, destination, eventMask, buf);
+    }
+
     struct SXSelection;
 
     struct SXTransfer {
@@ -30,6 +39,7 @@ namespace XWayland {
         bool                           incremental   = false;
         bool                           flushOnDelete = false;
         bool                           propertySet   = false;
+        bool                           wlEOF         = false;
 
         Hyprutils::OS::CFileDescriptor wlFD;
         wl_event_source*               eventSource = nullptr;
@@ -191,7 +201,8 @@ namespace XWayland {
         xcb_errors_context_t*                     m_errors = nullptr;
         xcb_screen_t*                             m_screen = nullptr;
 
-        xcb_window_t                              m_wmWindow;
+        xcb_window_t                              m_wmWindow               = 0;
+        xcb_window_t                              m_clipboardManagerWindow = 0;
 
         wl_event_source*                          m_eventSource = nullptr;
 

@@ -67,11 +67,14 @@ void CXWaylandSurface::recheckSupportedProps() {
     }
 
     if (getReply) {
-        const auto* protocols = sc<xcb_atom_t*>(xcb_get_property_value(getReply));
-        const auto  len       = xcb_get_property_value_length(getReply) / sizeof(xcb_atom_t);
+        const int byteLen = xcb_get_property_value_length(getReply);
+        if (getReply->format == 32 && byteLen >= 0) {
+            const auto* protocols = sc<xcb_atom_t*>(xcb_get_property_value(getReply));
+            const auto  len       = sc<size_t>(byteLen) / sizeof(xcb_atom_t);
 
-        for (auto i = 0u; i < len; ++i) {
-            m_supportedProps[protocols[i]] = true;
+            for (size_t i = 0; i < len; ++i) {
+                m_supportedProps[protocols[i]] = true;
+            }
         }
 
         free(getReply);
@@ -209,7 +212,7 @@ void CXWaylandSurface::configure(const CBox& box) {
 
     if (box.width == oldSize.x && box.height == oldSize.y) {
         // ICCCM requires a synthetic event when window size is not changed
-        xcb_configure_notify_event_t e;
+        xcb_configure_notify_event_t e{};
         e.response_type     = XCB_CONFIGURE_NOTIFY;
         e.event             = m_xID;
         e.window            = m_xID;
@@ -220,7 +223,7 @@ void CXWaylandSurface::configure(const CBox& box) {
         e.border_width      = 0;
         e.above_sibling     = XCB_NONE;
         e.override_redirect = m_overrideRedirect;
-        xcb_send_event(XWayland::xwayland()->m_wm->getConnection(), false, m_xID, XCB_EVENT_MASK_STRUCTURE_NOTIFY, rc<const char*>(&e));
+        sendXcbEvent(XWayland::xwayland()->m_wm->getConnection(), false, m_xID, XCB_EVENT_MASK_STRUCTURE_NOTIFY, e);
     }
 
     XWayland::xwayland()->m_wm->updateClientList();
