@@ -25,11 +25,19 @@ class CSHMPool {
     ~CSHMPool();
 
     Hyprutils::OS::CFileDescriptor m_fd;
-    size_t                         m_size = 0;
-    void*                          m_data = nullptr;
+    size_t                         m_size         = 0;
+    void*                          m_data         = nullptr;
+    bool                           m_sealedShrink = false;
+    bool                           m_sigbusHit    = false;
 
-    void                           resize(size_t size);
+    bool                           resize(size_t size);
 };
+
+namespace Shm {
+    void installSigbusHandler(bool reinstall = false);
+    void beginShmAccess(const SP<CSHMPool>& pool);
+    bool endShmAccess();
+}
 
 class CWLSHMBuffer : public IHLBuffer {
   public:

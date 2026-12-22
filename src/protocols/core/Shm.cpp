@@ -1,5 +1,10 @@
 #include "Shm.hpp"
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <csignal>
+#include <fcntl.h>
+#include <mutex>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <drm_fourcc.h>
@@ -11,6 +16,116 @@
 
 using namespace Hyprgraphics::Egl;
 using namespace Hyprutils::OS;
+
+namespace {
+    constexpr size_t MAX_SHM_ACCESS_DEPTH = 8;
+
+    struct SShmAccessEntry {
+        void*                 data = nullptr;
+        size_t                size = 0;
+        volatile sig_atomic_t hit  = 0;
+    };
+
+    struct SShmAccessStack {
+        std::array<SShmAccessEntry, MAX_SHM_ACCESS_DEPTH> entries{};
+        volatile size_t                                   depth = 0;
+    };
+
+    thread_local SShmAccessStack t_shmAccessStack;
+    struct sigaction             g_prevSigbusAction{};
+    bool                         g_sigbusInstalled = false;
+    std::mutex                   g_sigbusInstallMutex;
+
+    void                         shmSigbusHandler(int sig, siginfo_t* info, void* ucontext) {
+        const size_t depth = t_shmAccessStack.depth;
+        if (info && depth > 0) {
+            const uintptr_t faultAddr = rc<uintptr_t>(info->si_addr);
+            const size_t    limit     = std::min(depth, MAX_SHM_ACCESS_DEPTH);
+            for (size_t i = limit; i > 0; --i) {
+                auto& entry = t_shmAccessStack.entries[i - 1];
+                if (!entry.data || entry.data == MAP_FAILED || entry.size == 0)
+                    continue;
+
+                const uintptr_t base = rc<uintptr_t>(entry.data);
+                if (faultAddr >= base && faultAddr < base + entry.size) {
+                    void* remapped = mmap(entry.data, entry.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
+                    if (remapped != MAP_FAILED) {
+                        entry.hit = 1;
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+
+        if ((g_prevSigbusAction.sa_flags & SA_SIGINFO) && g_prevSigbusAction.sa_sigaction && g_prevSigbusAction.sa_sigaction != shmSigbusHandler) {
+            g_prevSigbusAction.sa_sigaction(sig, info, ucontext);
+            return;
+        }
+
+        if (!(g_prevSigbusAction.sa_flags & SA_SIGINFO) && g_prevSigbusAction.sa_handler != SIG_DFL && g_prevSigbusAction.sa_handler != SIG_IGN) {
+            g_prevSigbusAction.sa_handler(sig);
+            return;
+        }
+
+        signal(sig, SIG_DFL);
+        raise(sig);
+    }
+}
+
+void Shm::installSigbusHandler(bool reinstall) {
+    std::lock_guard<std::mutex> lock(g_sigbusInstallMutex);
+    if (g_sigbusInstalled && !reinstall)
+        return;
+
+    struct sigaction current{};
+    if (sigaction(SIGBUS, nullptr, &current) == 0) {
+        const bool isOurs = (current.sa_flags & SA_SIGINFO) && current.sa_sigaction == shmSigbusHandler;
+        if (!isOurs)
+            g_prevSigbusAction = current;
+    }
+
+    struct sigaction sa{};
+    sa.sa_sigaction = shmSigbusHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+
+    if (sigaction(SIGBUS, &sa, nullptr) == 0)
+        g_sigbusInstalled = true;
+}
+
+void Shm::beginShmAccess(const SP<CSHMPool>& pool) {
+    if (!pool || pool->m_sealedShrink || !pool->m_data || pool->m_data == MAP_FAILED || pool->m_size == 0)
+        return;
+
+    installSigbusHandler(false);
+
+    if (t_shmAccessStack.depth < MAX_SHM_ACCESS_DEPTH) {
+        t_shmAccessStack.entries[t_shmAccessStack.depth] = SShmAccessEntry{
+            .data = pool->m_data,
+            .size = pool->m_size,
+            .hit  = 0,
+        };
+    }
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    t_shmAccessStack.depth = t_shmAccessStack.depth + 1;
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
+bool Shm::endShmAccess() {
+    if (t_shmAccessStack.depth == 0)
+        return false;
+
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    t_shmAccessStack.depth = t_shmAccessStack.depth - 1;
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    if (t_shmAccessStack.depth >= MAX_SHM_ACCESS_DEPTH)
+        return false;
+
+    const bool hit = t_shmAccessStack.entries[t_shmAccessStack.depth].hit != 0;
+    t_shmAccessStack.entries[t_shmAccessStack.depth] = SShmAccessEntry{};
+    return hit;
+}
 
 CWLSHMBuffer::CWLSHMBuffer(WP<CWLSHMPoolResource> pool_, uint32_t id, int32_t offset_, const Vector2D& size_, int32_t stride_, uint32_t fmt_) {
     if UNLIKELY (!pool_)
@@ -63,11 +178,23 @@ Aquamarine::SSHMAttrs CWLSHMBuffer::shm() {
 }
 
 std::tuple<uint8_t*, uint32_t, size_t> CWLSHMBuffer::beginDataPtr(uint32_t flags) {
+    if UNLIKELY (!m_pool || !m_pool->m_data || m_pool->m_data == MAP_FAILED || m_pool->m_size == 0)
+        return {nullptr, m_fmt, 0};
+
+    Shm::beginShmAccess(m_pool);
     return {sc<uint8_t*>(m_pool->m_data) + m_offset, m_fmt, sc<size_t>(m_stride) * sc<size_t>(size.y)};
 }
 
 void CWLSHMBuffer::endDataPtr() {
-    ;
+    if (!m_pool || m_pool->m_sealedShrink || !m_pool->m_data || m_pool->m_data == MAP_FAILED || m_pool->m_size == 0)
+        return;
+
+    if (Shm::endShmAccess()) {
+        m_pool->m_sigbusHit = true;
+        LOG(Log::ERR, "SIGBUS while accessing SHM buffer; client truncated backing fd");
+        if (m_resource && m_resource->getResource())
+            wl_resource_post_error(m_resource->getResource(), WL_SHM_ERROR_INVALID_FD, "SIGBUS while accessing SHM buffer");
+    }
 }
 
 bool CWLSHMBuffer::good() {
@@ -79,25 +206,34 @@ void CWLSHMBuffer::update(const CRegion& damage) {
 }
 
 CSHMPool::CSHMPool(CFileDescriptor fd_, size_t size_) : m_fd(std::move(fd_)), m_size(size_), m_data(mmap(nullptr, m_size, PROT_READ | PROT_WRITE, MAP_SHARED, m_fd.get(), 0)) {
-    ;
+#ifdef F_GET_SEALS
+    if (m_fd.isValid()) {
+        const int seals = fcntl(m_fd.get(), F_GET_SEALS);
+        m_sealedShrink  = seals >= 0 && (seals & F_SEAL_SHRINK) != 0;
+    }
+#endif
 }
 
 CSHMPool::~CSHMPool() {
-    if (m_data != MAP_FAILED)
+    if (m_data && m_data != MAP_FAILED)
         munmap(m_data, m_size);
 }
 
-void CSHMPool::resize(size_t size_) {
+bool CSHMPool::resize(size_t size_) {
     LOG(Log::DEBUG, "Resizing a SHM pool from {} to {}", m_size, size_);
 
-    if (m_data != MAP_FAILED)
+    void* newData = mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_SHARED, m_fd.get(), 0);
+    if UNLIKELY (newData == MAP_FAILED) {
+        LOG(Log::ERR, "Couldn't mmap {} bytes from fd {} of shm client", size_, m_fd.get());
+        return false;
+    }
+
+    if (m_data && m_data != MAP_FAILED)
         munmap(m_data, m_size);
 
     m_size = size_;
-    m_data = mmap(nullptr, m_size, PROT_READ | PROT_WRITE, MAP_SHARED, m_fd.get(), 0);
-
-    if UNLIKELY (m_data == MAP_FAILED)
-        LOG(Log::ERR, "Couldn't mmap {} bytes from fd {} of shm client", m_size, m_fd.get());
+    m_data = newData;
+    return true;
 }
 
 static int shmIsSizeValid(CFileDescriptor& fd, int32_t size) {
@@ -123,7 +259,7 @@ CWLSHMPoolResource::CWLSHMPoolResource(UP<CWlShmPool>&& resource_, CFileDescript
     m_resource->setOnDestroy([this](CWlShmPool* r) { PROTO::shm->destroyResource(this); });
 
     m_resource->setResize([this](CWlShmPool* r, int32_t size_) {
-        if UNLIKELY (size_ < sc<int32_t>(m_pool->m_size)) {
+        if UNLIKELY (size_ <= 0 || sc<size_t>(size_) < m_pool->m_size) {
             r->error(WL_SHM_ERROR_INVALID_FD, "Shrinking a shm pool is illegal");
             return;
         }
@@ -132,7 +268,10 @@ CWLSHMPoolResource::CWLSHMPoolResource(UP<CWlShmPool>&& resource_, CFileDescript
             return;
         }
 
-        m_pool->resize(size_);
+        if UNLIKELY (!m_pool->resize(sc<size_t>(size_))) {
+            r->error(WL_SHM_ERROR_INVALID_FD, "Couldn't mmap resized shm pool");
+            return;
+        }
     });
 
     m_resource->setCreateBuffer([this](CWlShmPool* r, uint32_t id, int32_t offset, int32_t w, int32_t h, int32_t stride, uint32_t fmt) {
