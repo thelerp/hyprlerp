@@ -1,6 +1,7 @@
 #include "SecurityContext.hpp"
 #include "../Compositor.hpp"
 #include <sys/socket.h>
+#include <sys/stat.h>
 using namespace Hyprutils::OS;
 
 static int onListenFdEvent(int fd, uint32_t mask, void* data) {
@@ -29,11 +30,14 @@ static void onSecurityContextClientDestroy(wl_listener* l, void* d) {
 }
 
 CSecurityContextSandboxedClient::CSecurityContextSandboxedClient(CFileDescriptor clientFD_) : m_clientFD(std::move(clientFD_)) {
+    m_clientFD.setFlags(m_clientFD.getFlags() | FD_CLOEXEC);
+
     m_client = wl_client_create(Core::compositor()->m_wlDisplay, m_clientFD.get());
     if (!m_client)
         return;
 
-    m_clientFD.setFlags(m_clientFD.getFlags() | FD_CLOEXEC);
+    // wl_client_create takes ownership of the client fd and closes it on client destruction.
+    m_clientFD.take();
 
     wl_list_init(&m_destroyListener.listener.link);
     m_destroyListener.listener.notify = ::onSecurityContextClientDestroy;
@@ -57,14 +61,19 @@ CSecurityContext::CSecurityContext(SP<CWpSecurityContextV1> resource_, int liste
     m_listenFD.setFlags(m_listenFD.getFlags() | FD_CLOEXEC);
     m_closeFD.setFlags(m_closeFD.getFlags() | FD_CLOEXEC);
 
-    m_resource->setDestroy([this](CWpSecurityContextV1* r) {
+    auto handleDestroy = [this](CWpSecurityContextV1* r) {
+        if (!m_committed) {
+            LOG(Log::DEBUG, "security_context at 0x{:x}: uncommitted resource destroyed, freeing context", (uintptr_t)this);
+            PROTO::securityContext->destroyContext(this);
+            return;
+        }
+
         LOG(Log::DEBUG, "security_context at 0x{:x}: resource destroyed, keeping context until fd hangup", (uintptr_t)this);
         m_resource = nullptr;
-    });
-    m_resource->setOnDestroy([this](CWpSecurityContextV1* r) {
-        LOG(Log::DEBUG, "security_context at 0x{:x}: resource destroyed, keeping context until fd hangup", (uintptr_t)this);
-        m_resource = nullptr;
-    });
+    };
+
+    m_resource->setDestroy(handleDestroy);
+    m_resource->setOnDestroy(handleDestroy);
 
     LOG(Log::DEBUG, "New security_context at 0x{:x}", (uintptr_t)this);
 
@@ -114,14 +123,27 @@ CSecurityContext::CSecurityContext(SP<CWpSecurityContextV1> resource_, int liste
     });
 
     m_resource->setCommit([this](CWpSecurityContextV1* r) {
+        if UNLIKELY (m_committed) {
+            r->error(WP_SECURITY_CONTEXT_V1_ERROR_ALREADY_USED, "Context already committed");
+            return;
+        }
+
         m_committed = true;
 
         LOG(Log::DEBUG, "security_context at 0x{:x} commits", (uintptr_t)this);
 
         m_listenSource = wl_event_loop_add_fd(Core::compositor()->m_wlEventLoop, m_listenFD.get(), WL_EVENT_READABLE, ::onListenFdEvent, this);
-        m_closeSource  = wl_event_loop_add_fd(Core::compositor()->m_wlEventLoop, m_closeFD.get(), 0, ::onCloseFdEvent, this);
+        if (!m_listenSource) {
+            m_committed = false;
+            r->noMemory();
+            return;
+        }
 
-        if (!m_listenSource || !m_closeSource) {
+        m_closeSource = wl_event_loop_add_fd(Core::compositor()->m_wlEventLoop, m_closeFD.get(), 0, ::onCloseFdEvent, this);
+        if (!m_closeSource) {
+            wl_event_source_remove(m_listenSource);
+            m_listenSource = nullptr;
+            m_committed    = false;
             r->noMemory();
             return;
         }
@@ -149,7 +171,7 @@ void CSecurityContext::onListen(uint32_t mask) {
     if (!(mask & WL_EVENT_READABLE))
         return;
 
-    CFileDescriptor clientFD{accept(m_listenFD.get(), nullptr, nullptr)};
+    CFileDescriptor clientFD{accept4(m_listenFD.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC)};
     if UNLIKELY (!clientFD.isValid()) {
         LOG(Log::ERR, "security_context at 0x{:x} couldn't accept", (uintptr_t)this);
         return;
@@ -181,8 +203,42 @@ CSecurityContextManagerResource::CSecurityContextManagerResource(SP<CWpSecurityC
     m_resource->setOnDestroy([this](CWpSecurityContextManagerV1* r) { PROTO::securityContext->destroyResource(this); });
 
     m_resource->setCreateListener([](CWpSecurityContextManagerV1* r, uint32_t id, int32_t lfd, int32_t cfd) {
-        const auto RESOURCE =
-            PROTO::securityContext->m_contexts.emplace_back(makeShared<CSecurityContext>(makeShared<CWpSecurityContextV1>(r->client(), r->version(), id), lfd, cfd));
+        CFileDescriptor listenFD{lfd};
+        CFileDescriptor closeFD{cfd};
+
+        if UNLIKELY (PROTO::securityContext->isClientSandboxed(r->client())) {
+            r->error(WP_SECURITY_CONTEXT_MANAGER_V1_ERROR_NESTED, "Nested security contexts are not allowed");
+            return;
+        }
+
+        struct stat listenSt{};
+        if UNLIKELY (!listenFD.isValid() || fstat(listenFD.get(), &listenSt) != 0 || !S_ISSOCK(listenSt.st_mode)) {
+            r->error(WP_SECURITY_CONTEXT_MANAGER_V1_ERROR_INVALID_LISTEN_FD, "listen_fd is not a socket");
+            return;
+        }
+
+        int       acceptConn = 0;
+        socklen_t optLen     = sizeof(acceptConn);
+        if UNLIKELY (getsockopt(listenFD.get(), SOL_SOCKET, SO_ACCEPTCONN, &acceptConn, &optLen) != 0 || !acceptConn) {
+            r->error(WP_SECURITY_CONTEXT_MANAGER_V1_ERROR_INVALID_LISTEN_FD, "listen_fd is not a listening socket");
+            return;
+        }
+
+        sockaddr_storage addr{};
+        socklen_t        addrLen = sizeof(addr);
+        if UNLIKELY (getsockname(listenFD.get(), rc<sockaddr*>(&addr), &addrLen) != 0 || addr.ss_family != AF_UNIX) {
+            r->error(WP_SECURITY_CONTEXT_MANAGER_V1_ERROR_INVALID_LISTEN_FD, "listen_fd is not an AF_UNIX socket");
+            return;
+        }
+
+        struct stat closeSt{};
+        if UNLIKELY (!closeFD.isValid() || fstat(closeFD.get(), &closeSt) != 0) {
+            r->error(WP_SECURITY_CONTEXT_MANAGER_V1_ERROR_INVALID_LISTEN_FD, "close_fd is invalid");
+            return;
+        }
+
+        const auto RESOURCE = PROTO::securityContext->m_contexts.emplace_back(
+            makeShared<CSecurityContext>(makeShared<CWpSecurityContextV1>(r->client(), r->version(), id), listenFD.take(), closeFD.take()));
 
         if UNLIKELY (!RESOURCE->good()) {
             r->noMemory();

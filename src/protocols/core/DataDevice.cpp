@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <string_view>
 #include "../../seat/SeatManager.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../eventLoop/EventLoopManager.hpp"
@@ -209,7 +210,18 @@ CWLDataSourceResource::CWLDataSourceResource(SP<CWlDataSource> resource_, SP<CWL
         PROTO::data->destroyResource(this);
     });
 
-    m_resource->setOffer([this](CWlDataSource* r, const char* mime) { m_mimeTypes.emplace_back(mime); });
+    m_resource->setOffer([this](CWlDataSource* r, const char* mime) {
+        constexpr size_t MAX_MIME_TYPES  = 256;
+        constexpr size_t MAX_MIME_LENGTH = 256;
+        if (!mime || !*mime)
+            return;
+        const std::string_view sv{mime};
+        if (sv.size() > MAX_MIME_LENGTH || m_mimeTypes.size() >= MAX_MIME_TYPES)
+            return;
+        if (std::ranges::contains(m_mimeTypes, sv))
+            return;
+        m_mimeTypes.emplace_back(sv);
+    });
     m_resource->setSetActions([this](CWlDataSource* r, uint32_t a) {
         LOG(Log::DEBUG, "DataSource {:x} actions {}", (uintptr_t)this, a);
         if (a & ~DND_ACTIONS || m_actionsSet || used()) {

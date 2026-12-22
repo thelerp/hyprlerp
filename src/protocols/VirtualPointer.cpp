@@ -1,6 +1,8 @@
 #include "VirtualPointer.hpp"
 #include "core/Output.hpp"
 #include "../debug/log/Logger.hpp"
+#include <algorithm>
+#include <limits>
 
 CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> resource_, PHLMONITORREF boundOutput_) : m_boundOutput(boundOutput_), m_resource(resource_) {
     if UNLIKELY (!good())
@@ -35,6 +37,9 @@ CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> r
     });
 
     m_resource->setButton([this](CZwlrVirtualPointerV1* r, uint32_t timeMs, uint32_t button, uint32_t state) {
+        if UNLIKELY (state > WL_POINTER_BUTTON_STATE_PRESSED)
+            return;
+
         m_events.button.emit(IPointer::SButtonEvent{
             .timeMs = timeMs,
             .button = button,
@@ -48,7 +53,7 @@ CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> r
             return;
         }
 
-        if UNLIKELY (axis_ > m_axisEvents.size()) {
+        if UNLIKELY (axis_ >= m_axisEvents.size()) {
             // this could silently happen if the protocol gets updated, in theory.
             LOG(Log::ERR, "FIXME: Axis is accepted by protocol, but not accepted by backend.");
             return;
@@ -70,7 +75,14 @@ CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> r
         m_events.frame.emit();
     });
 
-    m_resource->setAxisSource([this](CZwlrVirtualPointerV1* r, uint32_t source) { m_axisEvents[m_axis].source = sc<wl_pointer_axis_source>(source); });
+    m_resource->setAxisSource([this](CZwlrVirtualPointerV1* r, uint32_t source) {
+        if UNLIKELY (source > WL_POINTER_AXIS_SOURCE_WHEEL_TILT) {
+            r->error(ZWLR_VIRTUAL_POINTER_V1_ERROR_INVALID_AXIS_SOURCE, "Invalid axis source");
+            return;
+        }
+
+        m_axisEvents[m_axis].source = sc<wl_pointer_axis_source>(source);
+    });
 
     m_resource->setAxisStop([this](CZwlrVirtualPointerV1* r, uint32_t timeMs, uint32_t axis_) {
         if UNLIKELY (axis_ > WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
@@ -78,7 +90,7 @@ CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> r
             return;
         }
 
-        if UNLIKELY (axis_ > m_axisEvents.size()) {
+        if UNLIKELY (axis_ >= m_axisEvents.size()) {
             LOG(Log::ERR, "FIXME: Axis is accepted by protocol, but not accepted by backend.");
             return;
         }
@@ -97,16 +109,18 @@ CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> r
             return;
         }
 
-        if UNLIKELY (axis_ > m_axisEvents.size()) {
+        if UNLIKELY (axis_ >= m_axisEvents.size()) {
             LOG(Log::ERR, "FIXME: Axis is accepted by protocol, but not accepted by backend.");
             return;
         }
 
+        const int64_t scaledDiscrete       = sc<int64_t>(discrete) * 120LL;
         m_axis                             = axis_;
         m_axisEvents[m_axis].timeMs        = timeMs;
         m_axisEvents[m_axis].axis          = sc<wl_pointer_axis>(m_axis);
         m_axisEvents[m_axis].delta         = wl_fixed_to_double(value);
-        m_axisEvents[m_axis].deltaDiscrete = discrete * 120;
+        m_axisEvents[m_axis].deltaDiscrete = sc<int32_t>(
+            std::clamp<int64_t>(scaledDiscrete, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
         m_axisEventPending[m_axis]         = true;
     });
 }

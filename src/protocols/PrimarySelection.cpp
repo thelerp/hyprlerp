@@ -1,5 +1,6 @@
 #include "PrimarySelection.hpp"
 #include <algorithm>
+#include <string_view>
 #include "../seat/SeatManager.hpp"
 #include "core/Seat.hpp"
 #include "../config/ConfigValue.hpp"
@@ -26,7 +27,7 @@ CPrimarySelectionOffer::CPrimarySelectionOffer(SP<CZwpPrimarySelectionOfferV1> r
 
         LOG(Log::DEBUG, "Offer {:x} asks to send data from source {:x}", (uintptr_t)this, (uintptr_t)m_source.get());
 
-        m_source->send(mime, std::move(sendFd));
+        m_source->send(mime ? mime : "", std::move(sendFd));
     });
 }
 
@@ -58,7 +59,18 @@ CPrimarySelectionSource::CPrimarySelectionSource(SP<CZwpPrimarySelectionSourceV1
         PROTO::primarySelection->destroyResource(this);
     });
 
-    m_resource->setOffer([this](CZwpPrimarySelectionSourceV1* r, const char* mime) { m_mimeTypes.emplace_back(mime); });
+    m_resource->setOffer([this](CZwpPrimarySelectionSourceV1* r, const char* mime) {
+        constexpr size_t MAX_MIME_TYPES  = 256;
+        constexpr size_t MAX_MIME_LENGTH = 256;
+        if (!mime || !*mime)
+            return;
+        const std::string_view sv{mime};
+        if (sv.size() > MAX_MIME_LENGTH || m_mimeTypes.size() >= MAX_MIME_TYPES)
+            return;
+        if (std::ranges::contains(m_mimeTypes, sv))
+            return;
+        m_mimeTypes.emplace_back(sv);
+    });
 }
 
 CPrimarySelectionSource::~CPrimarySelectionSource() {
