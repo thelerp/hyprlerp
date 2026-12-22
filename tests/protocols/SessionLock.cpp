@@ -19,6 +19,7 @@
 #include <render/decorations/titlebar/TitleBar.hpp>
 #include <protocols/CursorShape.hpp>
 #include <protocols/IdleInhibit.hpp>
+#include <protocols/InputCapture.hpp>
 #include <protocols/InputMethodV2.hpp>
 #include <protocols/LockNotify.hpp>
 #include <protocols/PointerGestures.hpp>
@@ -28,11 +29,15 @@
 #include <protocols/TextInputV3.hpp>
 #include <protocols/VirtualKeyboard.hpp>
 #include <protocols/VirtualPointer.hpp>
+#include <protocols/core/Compositor.hpp>
 #include <protocols/core/DataDevice.hpp>
+#include <protocols/core/Output.hpp>
 #include <protocols/core/Seat.hpp>
+#include <pointer/cursor/CursorShapeOverrideController.hpp>
 #include <state/MonitorState.hpp>
 
 #include <cursor-shape-v1.hpp>
+#include <hyprland-input-capture-v1.hpp>
 #include <idle-inhibit-unstable-v1.hpp>
 #include <input-method-unstable-v2.hpp>
 #include <keyboard-shortcuts-inhibit-unstable-v1.hpp>
@@ -171,6 +176,14 @@ namespace {
     bool hasEvent(const std::vector<SWireMsg>& msgs, uint32_t objectID, uint32_t opcode) {
         for (const auto& m : msgs) {
             if (m.objectID == objectID && m.opcode == opcode)
+                return true;
+        }
+        return false;
+    }
+
+    bool hasDisplayError(const std::vector<SWireMsg>& msgs, uint32_t objectID, uint32_t code) {
+        for (const auto& m : msgs) {
+            if (m.objectID == 1 && m.opcode == 0 && m.payload.size() >= 2 && m.payload[0] == objectID && m.payload[1] == code)
                 return true;
         }
         return false;
@@ -953,5 +966,147 @@ namespace {
 
         g_pMissionControl = std::move(prevMC);
         g_pShowDesktop    = std::move(prevSD);
+    }
+
+    TEST_F(CSessionLockProtocolTest, ProtocolErrorsEnforcedForDestroyUnlockInertSurfaceAndForceLock) {
+        auto prevComp     = std::move(PROTO::compositor);
+        PROTO::compositor = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "comp-lock-test");
+
+        // 1. Destroying an active lock without unlock_and_destroy posts INVALID_DESTROY.
+        {
+            STestClient locker;
+            ASSERT_NO_FATAL_FAILURE(locker.create(m_display.get()));
+            PROTO::sessionLock->bindManager(locker.client, nullptr, 1, 2);
+
+            ASSERT_NO_FATAL_FAILURE(sendWire(locker.sock.get(), 2, 1, {3}));
+            dispatch();
+            ASSERT_TRUE(hasEvent(readWire(locker.sock.get()), 3, 0)); // locked
+
+            // destroy (opcode 0) on active lock must post EXT_SESSION_LOCK_V1_ERROR_INVALID_DESTROY.
+            ASSERT_NO_FATAL_FAILURE(sendWire(locker.sock.get(), 3, 0));
+            dispatch();
+            EXPECT_TRUE(hasDisplayError(readWire(locker.sock.get()), 3, EXT_SESSION_LOCK_V1_ERROR_INVALID_DESTROY));
+
+            SessionLock::mgr()->forceUnlock();
+        }
+
+        // 2. Denied/inert lock: forceLock() must NOT send locked, get_lock_surface must create inert surface,
+        // and unlock_and_destroy must post INVALID_UNLOCK.
+        {
+            STestClient legit, denied;
+            ASSERT_NO_FATAL_FAILURE(legit.create(m_display.get()));
+            ASSERT_NO_FATAL_FAILURE(denied.create(m_display.get()));
+
+            PROTO::sessionLock->bindManager(legit.client, nullptr, 1, 2);
+            PROTO::sessionLock->bindManager(denied.client, nullptr, 1, 2);
+            PROTO::compositor->bindManager(denied.client, nullptr, 4, 3);
+
+            ASSERT_NO_FATAL_FAILURE(sendWire(legit.sock.get(), 2, 1, {3}));
+            dispatch();
+            ASSERT_TRUE(hasEvent(readWire(legit.sock.get()), 3, 0)); // locked
+
+            ASSERT_NO_FATAL_FAILURE(sendWire(denied.sock.get(), 2, 1, {4}));
+            dispatch();
+            ASSERT_TRUE(hasEvent(readWire(denied.sock.get()), 4, 1)); // finished
+
+            // forceLock() must skip the inert denied lock.
+            PROTO::sessionLock->forceLock();
+            dispatch();
+            EXPECT_FALSE(hasEvent(readWire(denied.sock.get()), 4, 0));
+
+            // Create wl_surface (id=5) and defunct wl_output (id=6), call get_lock_surface (id=7) on inert lock.
+            ASSERT_NO_FATAL_FAILURE(sendWire(denied.sock.get(), 3, 0, {5}));
+            dispatch();
+            auto defunctOutput    = makeShared<CWLOutputResource>(makeShared<CWlOutput>(denied.client, 1, 6), nullptr, WP<CWLOutputProtocol>{});
+            defunctOutput->m_self = defunctOutput;
+            dispatch();
+
+            ASSERT_NO_FATAL_FAILURE(sendWire(denied.sock.get(), 4, 1, {7, 5, 6}));
+            // Client can cleanly destroy the inert lock surface without invalid object desync.
+            ASSERT_NO_FATAL_FAILURE(sendWire(denied.sock.get(), 7, 0));
+            dispatch();
+            EXPECT_TRUE(readWire(denied.sock.get()).empty());
+
+            // Calling unlock_and_destroy on inert lock posts INVALID_UNLOCK.
+            ASSERT_NO_FATAL_FAILURE(sendWire(denied.sock.get(), 4, 2));
+            dispatch();
+            EXPECT_TRUE(hasDisplayError(readWire(denied.sock.get()), 4, EXT_SESSION_LOCK_V1_ERROR_INVALID_UNLOCK));
+
+            SessionLock::mgr()->forceUnlock();
+        }
+
+        PROTO::compositor = std::move(prevComp);
+    }
+
+    TEST_F(CSessionLockProtocolTest, LockDisablesInputCaptureResetsClickModeAndCancelsTouch) {
+        auto prevCursorShape  = std::move(PROTO::cursorShape);
+        auto prevIdleInhibit  = std::move(PROTO::idleInhibit);
+        auto prevVirtKB       = std::move(PROTO::virtualKeyboard);
+        auto prevVirtPtr      = std::move(PROTO::virtualPointer);
+        auto prevTIV1         = std::move(PROTO::textInputV1);
+        auto prevTIV3         = std::move(PROTO::textInputV3);
+        auto prevIME          = std::move(PROTO::ime);
+        auto prevData         = std::move(PROTO::data);
+        auto prevInputCap     = std::move(PROTO::inputCapture);
+        auto prevOverrideCtrl = std::move(Pointer::Cursor::overrideController());
+        auto prevInputMgr     = std::move(Input::mgr());
+
+        PROTO::cursorShape                    = makeUnique<CCursorShapeProtocol>(&wp_cursor_shape_manager_v1_interface, 1, "cursor-ic-test");
+        PROTO::idleInhibit                    = makeUnique<CIdleInhibitProtocol>(&zwp_idle_inhibit_manager_v1_interface, 1, "idle-ic-test");
+        PROTO::virtualKeyboard                = makeUnique<CVirtualKeyboardProtocol>(&zwp_virtual_keyboard_manager_v1_interface, 1, "vkb-ic-test");
+        PROTO::virtualPointer                 = makeUnique<CVirtualPointerProtocol>(&zwlr_virtual_pointer_manager_v1_interface, 1, "vptr-ic-test");
+        PROTO::textInputV1                    = makeUnique<CTextInputV1Protocol>(&zwp_text_input_manager_v1_interface, 1, "ti1-ic-test");
+        PROTO::textInputV3                    = makeUnique<CTextInputV3Protocol>(&zwp_text_input_manager_v3_interface, 1, "ti3-ic-test");
+        PROTO::ime                            = makeUnique<CInputMethodV2Protocol>(&zwp_input_method_manager_v2_interface, 1, "ime-ic-test");
+        PROTO::data                           = makeUnique<CWLDataDeviceProtocol>(&wl_data_device_manager_interface, 3, "data-ic-test");
+        PROTO::inputCapture                   = makeUnique<CInputCaptureProtocol>(&hyprland_input_capture_manager_v1_interface, 2, "ic-lock-test");
+        Pointer::Cursor::overrideController() = makeUnique<Pointer::Cursor::CShapeOverrideController>();
+        Input::mgr()                          = makeUnique<Input::CInputManager>();
+
+        STestClient icClient;
+        ASSERT_NO_FATAL_FAILURE(icClient.create(m_display.get()));
+        PROTO::inputCapture->bindManager(icClient.client, nullptr, 2, 2);
+
+        // create_session(id=3, handle="s1") -> string word len=3 ("s1\0") + "s1\0\0"
+        ASSERT_NO_FATAL_FAILURE(sendWire(icClient.sock.get(), 2, 0, {3, 3, 0x00003173U}));
+        // enable() on session id=3 (opcode 2)
+        ASSERT_NO_FATAL_FAILURE(sendWire(icClient.sock.get(), 3, 2));
+        dispatch();
+        (void)readWire(icClient.sock.get()); // drain eis_fd
+
+        // Arm CLICKMODE_KILL and seed active touch state before locking.
+        Input::mgr()->setClickMode(CLICKMODE_KILL);
+        ASSERT_EQ(Input::mgr()->getClickMode(), CLICKMODE_KILL);
+        Input::mgr()->m_touchData.consumedTouches.push_back(STouchData::SConsumedTouch{.device = {}, .id = 1});
+
+        SessionLock::mgr()->forceLock();
+        dispatch();
+
+        // Locking must disable active InputCapture sessions (event opcode 1 = disabled), reset click mode, and clear touch state.
+        EXPECT_TRUE(hasEvent(readWire(icClient.sock.get()), 3, 1));
+        EXPECT_FALSE(PROTO::inputCapture->isCaptured());
+        EXPECT_EQ(Input::mgr()->getClickMode(), CLICKMODE_DEFAULT);
+        EXPECT_TRUE(Input::mgr()->m_touchData.consumedTouches.empty());
+
+        // InputCapture input forwarding while locked must be a no-op.
+        PROTO::inputCapture->motion({10, 10}, {5, 0});
+        PROTO::inputCapture->key(30, WL_KEYBOARD_KEY_STATE_PRESSED);
+        PROTO::inputCapture->button(272, WL_POINTER_BUTTON_STATE_PRESSED);
+        PROTO::inputCapture->axis(WL_POINTER_AXIS_VERTICAL_SCROLL, 1.0);
+        EXPECT_FALSE(PROTO::inputCapture->isCaptured());
+
+        SessionLock::mgr()->forceUnlock();
+
+        Input::mgr()                          = std::move(prevInputMgr);
+        Pointer::Cursor::overrideController() = std::move(prevOverrideCtrl);
+        PROTO::inputCapture                   = std::move(prevInputCap);
+        PROTO::data                           = std::move(prevData);
+        PROTO::ime                            = std::move(prevIME);
+        PROTO::textInputV3                    = std::move(prevTIV3);
+        PROTO::textInputV1                    = std::move(prevTIV1);
+        PROTO::virtualPointer                 = std::move(prevVirtPtr);
+        PROTO::virtualKeyboard                = std::move(prevVirtKB);
+        PROTO::idleInhibit                    = std::move(prevIdleInhibit);
+        PROTO::cursorShape                    = std::move(prevCursorShape);
     }
 }

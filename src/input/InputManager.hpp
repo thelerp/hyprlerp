@@ -184,6 +184,9 @@ namespace Input {
         void               onHoldEnd(IPointer::SHoldEndEvent);
         void               cancelActiveGestures(uint32_t timeMs = 0, bool notifyClient = false);
         bool               cancelGestureIfLocked(uint32_t timeMs);
+        void               cancelActiveTouchAndTablet();
+        void               cancelActiveTouch();
+        void               cancelActiveTablet();
 
         void               onTabletAxis(CTablet::SAxisEvent);
         void               onTabletProximity(CTablet::SProximityEvent);

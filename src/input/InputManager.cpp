@@ -118,7 +118,8 @@ CInputManager::CInputManager() {
         }
 
         m_cursorImageOverridden = true;
-        Render::renderer()->setCursorFromName(shape);
+        if (Render::renderer())
+            Render::renderer()->setCursorFromName(shape);
     });
 
     m_cursorSurfaceInfo.wlSurface = Desktop::View::CWLSurface::create();
@@ -802,14 +803,17 @@ void CInputManager::onMouseButton(IPointer::SButtonEvent e, SP<IPointer> mouse) 
         }
     }
 
-    PROTO::inputCapture->button(e.button, e.state);
+    if (PROTO::inputCapture)
+        PROTO::inputCapture->button(e.button, e.state);
+
+    const bool inputCaptured = PROTO::inputCapture && PROTO::inputCapture->isCaptured();
 
     if (Hotkeys::mgr()->onButton(e, mouse)) {
-        Keybinds::mgr()->onMouseEvent(e, mouse, PROTO::inputCapture->isCaptured());
+        Keybinds::mgr()->onMouseEvent(e, mouse, inputCaptured);
         return;
     }
 
-    if (PROTO::inputCapture->isCaptured()) {
+    if (inputCaptured) {
         Keybinds::mgr()->onMouseEvent(e, mouse, true);
         if (e.state == WL_POINTER_BUTTON_STATE_RELEASED)
             std::erase_if(m_currentlyHeldButtons, [&](const auto& held) { return held.button == e.button && held.pointer.lock() == mouse; });
@@ -924,7 +928,10 @@ void CInputManager::setClickMode(eClickBehaviorMode mode) {
         case CLICKMODE_DEFAULT:
             LOG(Log::DEBUG, "SetClickMode: DEFAULT");
             m_clickBehavior = CLICKMODE_DEFAULT;
-            Render::renderer()->setCursorFromName("left_ptr", true);
+            if (Pointer::Cursor::overrideController())
+                Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            if (Render::renderer())
+                Render::renderer()->setCursorFromName("left_ptr", true);
             break;
 
         case CLICKMODE_KILL:
@@ -933,10 +940,12 @@ void CInputManager::setClickMode(eClickBehaviorMode mode) {
 
             // remove constraints
             Input::mgr()->unconstrainMouse();
-            refocus();
+            if (Pointer::mgr())
+                refocus();
 
             // set cursor
-            Pointer::Cursor::overrideController()->setOverride("crosshair", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+            if (Pointer::Cursor::overrideController())
+                Pointer::Cursor::overrideController()->setOverride("crosshair", Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
             break;
         default: break;
     }
@@ -954,11 +963,13 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
     if (!PASS && !*PPASSMOUSE)
         return;
 
+    const bool locked      = SessionLock::CSessionLockManager::locked();
     const auto mouseCoords = Input::mgr()->getMouseCoordsInternal();
-    const auto w           = Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
+    const auto w           = locked ? nullptr :
+                                      Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
 
     // Check border resize before decorations so clipped titlebar corners can resize.
-    if (*PRESIZEONBORDER && !SessionLock::mgr()->isSessionLocked() && !m_lastFocusOnLS && e.state == WL_POINTER_BUTTON_STATE_PRESSED && w &&
+    if (!locked && *PRESIZEONBORDER && !m_lastFocusOnLS && e.state == WL_POINTER_BUTTON_STATE_PRESSED && w &&
         !w->backend().traits().overrideRedirect && !Fullscreen::controller()->isFullscreen(w)) {
         const auto DIR = borderDirectionFor(w, mouseCoords);
         if (DIR != BORDERICON_NONE) {
@@ -968,47 +979,49 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
         }
     }
 
-    if (w && !m_lastFocusOnLS && !SessionLock::mgr()->isSessionLocked() && w->presentation().checkInputOnDecorations(INPUT_TYPE_BUTTON, mouseCoords, e))
+    if (!locked && w && !m_lastFocusOnLS && w->presentation().checkInputOnDecorations(INPUT_TYPE_BUTTON, mouseCoords, e))
         return;
 
-    switch (e.state) {
-        case WL_POINTER_BUTTON_STATE_PRESSED: {
-            if (*PFOLLOWMOUSE == 3) // don't refocus on full loose
+    if (!locked) {
+        switch (e.state) {
+            case WL_POINTER_BUTTON_STATE_PRESSED: {
+                if (*PFOLLOWMOUSE == 3) // don't refocus on full loose
+                    break;
+
+                if ((Seat::mgr()->m_mouse.expired() || !isConstrained()) /* No constraints */
+                    && (w && Desktop::focusState()->window() != w) /* window should change */) {
+                    // a bit hacky
+                    // if we only pressed one button, allow us to refocus. m_lCurrentlyHeldButtons.size() > 0 will stick the focus
+                    if (m_currentlyHeldButtons.size() == 1) {
+                        const auto COPY = m_currentlyHeldButtons;
+                        m_currentlyHeldButtons.clear();
+                        refocus();
+                        m_currentlyHeldButtons = COPY;
+                    } else
+                        refocus();
+
+                    if (*PSWALLOWFOCUSCLICK && Desktop::focusState()->window() == w)
+                        m_swallowedFocusButtons.emplace_back(e.button, mouse);
+                } else if (!w && Desktop::focusState()->window() && Desktop::focusState()->window()->m_monitor != State::monitorState()->query().vec(mouseCoords).run())
+                    Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_CLICK);
+
+                // if clicked on a window, subsurface or popup make its window top
+                if (!Seat::mgr()->m_state.pointerFocus)
+                    break;
+
+                auto HLSurf = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
+
+                // pointerFocus can target a surface without a Desktop::View (e.g. IME popups), so view() may be null.
+                const auto PVIEW = HLSurf ? HLSurf->view() : nullptr;
+                if (PVIEW && PVIEW->type() == Desktop::View::VIEW_TYPE_WINDOW)
+                    Desktop::windowState()->raise(dynamicPointerCast<Desktop::View::CWindow>(PVIEW));
+                else if (w && PVIEW && (PVIEW->type() == Desktop::View::VIEW_TYPE_SUBSURFACE || PVIEW->type() == Desktop::View::VIEW_TYPE_POPUP))
+                    Desktop::windowState()->raise(w);
+
                 break;
-
-            if ((Seat::mgr()->m_mouse.expired() || !isConstrained()) /* No constraints */
-                && (w && Desktop::focusState()->window() != w) /* window should change */) {
-                // a bit hacky
-                // if we only pressed one button, allow us to refocus. m_lCurrentlyHeldButtons.size() > 0 will stick the focus
-                if (m_currentlyHeldButtons.size() == 1) {
-                    const auto COPY = m_currentlyHeldButtons;
-                    m_currentlyHeldButtons.clear();
-                    refocus();
-                    m_currentlyHeldButtons = COPY;
-                } else
-                    refocus();
-
-                if (*PSWALLOWFOCUSCLICK && Desktop::focusState()->window() == w)
-                    m_swallowedFocusButtons.emplace_back(e.button, mouse);
-            } else if (!w && Desktop::focusState()->window() && Desktop::focusState()->window()->m_monitor != State::monitorState()->query().vec(mouseCoords).run())
-                Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_CLICK);
-
-            // if clicked on a window, subsurface or popup make its window top
-            if (!Seat::mgr()->m_state.pointerFocus)
-                break;
-
-            auto HLSurf = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
-
-            // pointerFocus can target a surface without a Desktop::View (e.g. IME popups), so view() may be null.
-            const auto PVIEW = HLSurf ? HLSurf->view() : nullptr;
-            if (PVIEW && PVIEW->type() == Desktop::View::VIEW_TYPE_WINDOW)
-                Desktop::windowState()->raise(dynamicPointerCast<Desktop::View::CWindow>(PVIEW));
-            else if (w && PVIEW && (PVIEW->type() == Desktop::View::VIEW_TYPE_SUBSURFACE || PVIEW->type() == Desktop::View::VIEW_TYPE_POPUP))
-                Desktop::windowState()->raise(w);
-
-            break;
+            }
+            case WL_POINTER_BUTTON_STATE_RELEASED: break;
         }
-        case WL_POINTER_BUTTON_STATE_RELEASED: break;
     }
 
     bool swallowed = false;
@@ -1033,6 +1046,13 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
 }
 
 void CInputManager::processMouseDownKill(const IPointer::SButtonEvent& e) {
+    if (SessionLock::CSessionLockManager::locked()) {
+        m_clickBehavior = CLICKMODE_DEFAULT;
+        if (Pointer::Cursor::overrideController())
+            Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+        return;
+    }
+
     switch (e.state) {
         case WL_POINTER_BUTTON_STATE_PRESSED: {
             const auto PWINDOW =
@@ -1089,24 +1109,27 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
         return;
     }
 
-    if (e.source == WL_POINTER_AXIS_SOURCE_WHEEL)
-        PROTO::inputCapture->axisValue120(e.axis, e.deltaDiscrete);
-    else {
-        PROTO::inputCapture->axis(e.axis, e.delta);
-        if (e.delta == 0)
-            PROTO::inputCapture->axisStop(e.axis);
+    if (PROTO::inputCapture) {
+        if (e.source == WL_POINTER_AXIS_SOURCE_WHEEL)
+            PROTO::inputCapture->axisValue120(e.axis, e.deltaDiscrete);
+        else {
+            PROTO::inputCapture->axis(e.axis, e.delta);
+            if (e.delta == 0)
+                PROTO::inputCapture->axisStop(e.axis);
+        }
+        PROTO::inputCapture->frame();
     }
-    PROTO::inputCapture->frame();
 
-    Hotkeys::mgr()->onAxis();
+    if (Hotkeys::mgr())
+        Hotkeys::mgr()->onAxis();
 
-    const bool BIND_PASSES = Keybinds::mgr()->onAxisEvent(e, pointer);
-    bool       passEvent   = !PROTO::inputCapture->isCaptured() && BIND_PASSES;
+    const bool BIND_PASSES = !Keybinds::mgr() || Keybinds::mgr()->onAxisEvent(e, pointer);
+    bool       passEvent   = (!PROTO::inputCapture || !PROTO::inputCapture->isCaptured()) && BIND_PASSES;
 
     if (!passEvent)
         return;
 
-    if (!m_lastFocusOnLS) {
+    if (!m_lastFocusOnLS && !SessionLock::CSessionLockManager::locked()) {
         const auto MOUSECOORDS = Input::mgr()->getMouseCoordsInternal();
         const auto PWINDOW = Desktop::viewState()->hitTest().windowAt(MOUSECOORDS, Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING);
 
@@ -1894,14 +1917,20 @@ uint32_t CInputManager::hyprlandModsToXkb(SP<IKeyboard> relative, Input::Modifie
     return xkb;
 }
 
+void CInputManager::cancelActiveTouchAndTablet() {
+    cancelActiveTouch();
+    cancelActiveTablet();
+}
+
 void CInputManager::onKeyboardKey(const IKeyboard::SKeyEvent& event, SP<IKeyboard> pKeyboard) {
     if (!pKeyboard->m_enabled || !pKeyboard->m_allowed)
         return;
 
     const bool           DISALLOWACTION = pKeyboard->isVirtual() && shouldIgnoreVirtualKeyboard(pKeyboard);
+    const bool           LOCKED         = SessionLock::CSessionLockManager::locked();
 
     const auto           IME    = m_relay.m_inputMethod.lock();
-    const bool           HASIME = IME && IME->hasGrab();
+    const bool           HASIME = IME && IME->hasGrab() && !LOCKED;
     const bool           USEIME = HASIME && !DISALLOWACTION;
 
     Event::SCallbackInfo info;
@@ -1909,13 +1938,15 @@ void CInputManager::onKeyboardKey(const IKeyboard::SKeyEvent& event, SP<IKeyboar
     if (info.cancelled)
         return;
 
-    PROTO::inputCapture->key(event.keycode, event.state);
+    if (PROTO::inputCapture)
+        PROTO::inputCapture->key(event.keycode, event.state);
 
-    bool passEvent = DISALLOWACTION && !PROTO::inputCapture->isCaptured();
+    const bool inputCaptured = PROTO::inputCapture && PROTO::inputCapture->isCaptured();
+    bool       passEvent     = DISALLOWACTION && !inputCaptured;
 
     if (!DISALLOWACTION) {
-        const bool HOTKEY_CONSUMED = Hotkeys::mgr()->onKey(event, pKeyboard);
-        passEvent                  = Keybinds::mgr()->onKeyEvent(event, pKeyboard) && !HOTKEY_CONSUMED && !PROTO::inputCapture->isCaptured();
+        const bool HOTKEY_CONSUMED = Hotkeys::mgr() && Hotkeys::mgr()->onKey(event, pKeyboard);
+        passEvent                  = (!Keybinds::mgr() || Keybinds::mgr()->onKeyEvent(event, pKeyboard)) && !HOTKEY_CONSUMED && !inputCaptured;
     }
 
     if (g_pMissionControl && g_pMissionControl->handlesInput()) {
@@ -1980,12 +2011,12 @@ void CInputManager::onKeyboardMod(SP<IKeyboard> pKeyboard) {
     const bool DISALLOWACTION = pKeyboard->isVirtual() && shouldIgnoreVirtualKeyboard(pKeyboard);
 
     const auto IME               = m_relay.m_inputMethod.lock();
-    const bool HASIME            = IME && IME->hasGrab();
+    const bool HASIME            = IME && IME->hasGrab() && !SessionLock::CSessionLockManager::locked();
     const bool USEIME            = HASIME && !DISALLOWACTION;
     auto       MODS              = pKeyboard->m_modifiersState;
     const auto DEPRESSED_MODS_HL = xkbModsToHyprland(pKeyboard, MODS.depressed);
 
-    if (*PSENDMOD) {
+    if (*PSENDMOD && PROTO::inputCapture) {
         PROTO::inputCapture->modifiers(MODS.depressed, MODS.latched, MODS.locked, MODS.group);
 
         if (PROTO::inputCapture->isCaptured()) {

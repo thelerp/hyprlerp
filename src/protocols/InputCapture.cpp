@@ -12,6 +12,7 @@
 #include "permissions/DynamicPermissionManager.hpp"
 #include "protocols/WaylandProtocol.hpp"
 #include "render/Renderer.hpp"
+#include "sessionLock/SessionLockManager.hpp"
 #include "state/MonitorState.hpp"
 #include <algorithm>
 #include <cairo.h>
@@ -52,7 +53,7 @@ CInputCaptureResource::CInputCaptureResource(SP<CHyprlandInputCaptureV1> resourc
     m_keyRepeatTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
         [this](SP<EventLoop::CEventLoopTimer> self, void* data) {
-            if (!m_keyRepeat.active || m_status != CLIENT_STATUS_ACTIVATED || !m_eis)
+            if (!m_keyRepeat.active || m_status != CLIENT_STATUS_ACTIVATED || !m_eis || SessionLock::CSessionLockManager::locked())
                 return;
 
             m_eis->sendKey(m_keyRepeat.key, false);
@@ -82,7 +83,8 @@ CInputCaptureResource::~CInputCaptureResource() {
     }
 
     LOG(Log::INFO, "[input-capture]({}) session destroyed", m_sessionId.c_str());
-    PROTO::inputCapture->clearBarriers(m_sessionId);
+    if (PROTO::inputCapture)
+        PROTO::inputCapture->clearBarriers(m_sessionId);
 };
 
 bool CInputCaptureResource::enabled() {
@@ -209,6 +211,9 @@ void CInputCaptureResource::onClearBarriers() {
 }
 
 bool CInputCaptureResource::activate(double x, double y, uint32_t borderId) {
+    if (SessionLock::CSessionLockManager::locked())
+        return false;
+
     if (m_status != CLIENT_STATUS_ENABLED)
         return false;
 
@@ -363,7 +368,7 @@ void CInputCaptureProtocol::destroyResource(CInputCaptureResource* resource) {
 }
 
 bool CInputCaptureProtocol::isCaptured() {
-    return active != nullptr;
+    return active != nullptr && !SessionLock::CSessionLockManager::locked();
 }
 
 void CInputCaptureProtocol::updateKeymap() {
@@ -373,6 +378,9 @@ void CInputCaptureProtocol::updateKeymap() {
 }
 
 void CInputCaptureProtocol::motion(const Vector2D& absolutePosition, const Vector2D& delta) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
+
     auto [x, y]   = absolutePosition;
     auto [dx, dy] = delta;
 
@@ -422,37 +430,59 @@ void CInputCaptureProtocol::forceRelease() {
     release();
 }
 
+void CInputCaptureProtocol::disableAll() {
+    forceRelease();
+    for (auto& session : m_Sessions) {
+        if (session)
+            session->disable();
+    }
+}
+
 void CInputCaptureProtocol::key(uint32_t keyCode, wl_keyboard_key_state state) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->key(keyCode, state);
 }
 
 void CInputCaptureProtocol::modifiers(uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked, uint32_t group) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->modifiers(mods_depressed, mods_latched, mods_locked, group);
 }
 
 void CInputCaptureProtocol::button(uint32_t button, wl_pointer_button_state state) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->button(button, state);
 }
 
 void CInputCaptureProtocol::axis(wl_pointer_axis axis, double value) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->axis(axis, value);
 }
 
 void CInputCaptureProtocol::axisValue120(wl_pointer_axis axis, int32_t value120) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->axisValue120(axis, value120);
 }
 
 void CInputCaptureProtocol::axisStop(wl_pointer_axis axis) {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->axisStop(axis);
 }
 
 void CInputCaptureProtocol::frame() {
+    if (SessionLock::CSessionLockManager::locked())
+        return;
     if (active)
         active->frame();
 }

@@ -7,8 +7,10 @@
 #include "../desktop/view/window/Window.hpp"
 #include "../render/OpenGL.hpp"
 #include "../desktop/state/FocusState.hpp"
+#include "../sessionLock/SessionLockManager.hpp"
 #include "render/Renderer.hpp"
 #include <algorithm>
+#include <limits>
 
 using namespace Screenshare;
 
@@ -114,7 +116,7 @@ CImageCopyCaptureCursorSession::CImageCopyCaptureCursorSession(SP<CExtImageCopyC
 
     m_resource->setGetCaptureSession([this](CExtImageCopyCaptureCursorSessionV1* pMgr, uint32_t id) {
         if (m_session || m_sessionResource) {
-            LOG(Log::ERR, "Duplicate cursor copy capture session for source: \"{}\"", m_source->getName());
+            LOG(Log::ERR, "Duplicate cursor copy capture session for source: \"{}\"", m_source ? m_source->getName() : "denied");
             m_resource->error(EXT_IMAGE_COPY_CAPTURE_CURSOR_SESSION_V1_ERROR_DUPLICATE_SESSION, "duplicate session");
             return;
         }
@@ -129,7 +131,7 @@ CImageCopyCaptureCursorSession::CImageCopyCaptureCursorSession(SP<CExtImageCopyC
                 return;
 
             if (m_frameResource) {
-                LOG(Log::ERR, "Duplicate frame in session for source: \"{}\"", m_source->getName());
+                LOG(Log::ERR, "Duplicate frame in session for source: \"{}\"", m_source ? m_source->getName() : "denied");
                 m_resource->error(EXT_IMAGE_COPY_CAPTURE_SESSION_V1_ERROR_DUPLICATE_FRAME, "duplicate frame");
                 return;
             }
@@ -137,8 +139,10 @@ CImageCopyCaptureCursorSession::CImageCopyCaptureCursorSession(SP<CExtImageCopyC
             createFrame(makeShared<CExtImageCopyCaptureFrameV1>(pMgr->client(), pMgr->version(), id));
         });
 
+        const auto PERM = Permissions::mgr()->clientPermissionMode(pMgr->client(), PERMISSION_TYPE_CURSOR_POS);
+
         // Workspace captures are a cursor-free placeholder for now.
-        if (!m_source || m_source->m_workspace || (!m_source->m_monitor && !m_source->m_window)) {
+        if (PERM == PERMISSION_RULE_ALLOW_MODE_DENY || !m_source || m_source->m_workspace || (!m_source->m_monitor && !m_source->m_window)) {
             m_sessionResource->sendStopped();
             return;
         }
@@ -164,7 +168,11 @@ CImageCopyCaptureCursorSession::CImageCopyCaptureCursorSession(SP<CExtImageCopyC
 
     // TODO: add listeners for source being destroyed
     sendCursorEvents();
-    m_listeners.commit = PMONITOR->m_events.commit.listen([this, PMONITOR]() { sendCursorEvents(); });
+    m_listeners.commit = PMONITOR->m_events.commit.listen([this, mon = PHLMONITORREF{PMONITOR}]() {
+        if (mon.expired())
+            return;
+        sendCursorEvents();
+    });
 }
 
 CImageCopyCaptureCursorSession::~CImageCopyCaptureCursorSession() {
@@ -254,7 +262,7 @@ void CImageCopyCaptureCursorSession::createFrame(SP<CExtImageCopyCaptureFrameV1>
             return;
         }
 
-        const auto PMONITOR = m_source->monitor();
+        const auto PMONITOR = m_source ? m_source->monitor() : nullptr;
         if (!PMONITOR) {
             m_captured = true;
             m_frameResource->sendFailed(EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
@@ -341,6 +349,17 @@ void CImageCopyCaptureCursorSession::sendConstraints() {
 }
 
 void CImageCopyCaptureCursorSession::sendCursorEvents() {
+    if (!m_source)
+        return;
+
+    if (SessionLock::CSessionLockManager::locked()) {
+        if (m_entered) {
+            m_entered = false;
+            m_resource->sendLeave();
+        }
+        return;
+    }
+
     const auto PERM = Permissions::mgr()->clientPermissionMode(m_resource->client(), PERMISSION_TYPE_CURSOR_POS);
     if (PERM != PERMISSION_RULE_ALLOW_MODE_ALLOW)
         return;
@@ -412,7 +431,11 @@ CImageCopyCaptureFrame::CImageCopyCaptureFrame(SP<CExtImageCopyCaptureFrameV1> r
             return;
         }
 
-        m_clientDamage.add(x, y, w, h);
+        const int64_t clampedX = std::clamp<int64_t>(x, 0, std::numeric_limits<int32_t>::max());
+        const int64_t clampedY = std::clamp<int64_t>(y, 0, std::numeric_limits<int32_t>::max());
+        const int64_t clampedW = std::clamp<int64_t>(w, 1, std::numeric_limits<int32_t>::max() - clampedX);
+        const int64_t clampedH = std::clamp<int64_t>(h, 1, std::numeric_limits<int32_t>::max() - clampedY);
+        m_clientDamage.add(sc<int32_t>(clampedX), sc<int32_t>(clampedY), sc<int32_t>(clampedW), sc<int32_t>(clampedH));
     });
 
     m_resource->setCapture([this](CExtImageCopyCaptureFrameV1* pMgr) {
@@ -535,10 +558,8 @@ void CImageCopyCaptureProtocol::bindManager(wl_client* client, void* data, uint3
         }
 
         const auto PERM = Permissions::mgr()->clientPermissionMode(pMgr->client(), PERMISSION_TYPE_CURSOR_POS);
-        if (PERM == PERMISSION_RULE_ALLOW_MODE_DENY)
-            return;
-
-        m_cursorSessions.emplace_back(makeShared<CImageCopyCaptureCursorSession>(makeShared<CExtImageCopyCaptureCursorSessionV1>(pMgr->client(), pMgr->version(), id), source,
+        m_cursorSessions.emplace_back(makeShared<CImageCopyCaptureCursorSession>(makeShared<CExtImageCopyCaptureCursorSessionV1>(pMgr->client(), pMgr->version(), id),
+                                                                                 PERM == PERMISSION_RULE_ALLOW_MODE_DENY ? nullptr : source,
                                                                                  CWLPointerResource::fromResource(pointer_)));
 
         LOG(Log::INFO, "New image copy capture cursor session for source ({}): \"{}\"", source->getTypeName(), source->getName());

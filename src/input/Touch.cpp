@@ -16,6 +16,27 @@
 
 using namespace Input;
 
+void CInputManager::cancelActiveTouch() {
+    if (m_touchData.workspaceSwipe) {
+        const auto SESSION = m_touchData.workspaceSwipe->sessionID;
+        m_touchData.workspaceSwipe.reset();
+        if (SESSION && Input::workspaceSwipe() && SESSION == Input::workspaceSwipe()->sessionID())
+            Input::workspaceSwipe()->cancel();
+    }
+
+    if (Seat::mgr() && (m_touchData.touchFocusSurface || Seat::mgr()->m_state.touchFocusResource)) {
+        Seat::mgr()->sendTouchCancel();
+        Seat::mgr()->m_state.touchFocus.reset();
+        Seat::mgr()->m_state.touchFocusResource.reset();
+    }
+
+    m_touchData.consumedTouches.clear();
+    m_touchData.touchFocusLockSurface.reset();
+    m_touchData.touchFocusWindow.reset();
+    m_touchData.touchFocusLS.reset();
+    m_touchData.touchFocusSurface.reset();
+}
+
 void CInputManager::onTouchDown(ITouch::SDownEvent e) {
     m_lastInputTouch = true;
 
@@ -181,6 +202,14 @@ void CInputManager::onTouchUp(ITouch::SUpEvent e, SP<ITouch> device) {
     if (info.cancelled)
         return;
 
+    if (SessionLock::CSessionLockManager::locked() && !m_touchData.touchFocusLockSurface &&
+        (!m_touchData.touchFocusLS || m_touchData.touchFocusLS->m_ruleApplicator->aboveLock().valueOrDefault() != 2)) {
+        m_touchData.touchFocusWindow.reset();
+        m_touchData.touchFocusLS.reset();
+        m_touchData.touchFocusSurface.reset();
+        return;
+    }
+
     if (m_touchData.touchFocusSurface)
         Seat::mgr()->sendTouchUp(e.timeMs, e.touchID);
 }
@@ -190,14 +219,29 @@ void CInputManager::onTouchCancel(ITouch::SCancelEvent e, SP<ITouch> device) {
         return;
 
     // Aquamarine forwards libinput's seat slot for cancel, so this terminates one contact, just like up.
-    std::erase_if(m_touchData.consumedTouches, [&e, &device](const auto& touch) { return touch.device == device && touch.id == e.touchID; });
-    if (!m_touchData.workspaceSwipe || m_touchData.workspaceSwipe->device != device || m_touchData.workspaceSwipe->id != e.touchID)
+    const auto CONSUMED = std::erase_if(m_touchData.consumedTouches, [&e, &device](const auto& touch) { return touch.device == device && touch.id == e.touchID; });
+    if (m_touchData.workspaceSwipe && m_touchData.workspaceSwipe->device == device && m_touchData.workspaceSwipe->id == e.touchID) {
+        const auto SESSION = m_touchData.workspaceSwipe->sessionID;
+        m_touchData.workspaceSwipe.reset();
+        if (SESSION && Input::workspaceSwipe() && SESSION == Input::workspaceSwipe()->sessionID())
+            Input::workspaceSwipe()->cancel();
+        return;
+    }
+
+    if (CONSUMED)
         return;
 
-    const auto SESSION = m_touchData.workspaceSwipe->sessionID;
-    m_touchData.workspaceSwipe.reset();
-    if (SESSION && Input::workspaceSwipe() && SESSION == Input::workspaceSwipe()->sessionID())
-        Input::workspaceSwipe()->cancel();
+    if (m_touchData.touchFocusSurface) {
+        if (Seat::mgr()) {
+            Seat::mgr()->sendTouchCancel();
+            Seat::mgr()->m_state.touchFocus.reset();
+            Seat::mgr()->m_state.touchFocusResource.reset();
+        }
+        m_touchData.touchFocusLockSurface.reset();
+        m_touchData.touchFocusWindow.reset();
+        m_touchData.touchFocusLS.reset();
+        m_touchData.touchFocusSurface.reset();
+    }
 }
 
 void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
@@ -242,11 +286,13 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
         return;
     }
     if (m_touchData.touchFocusLockSurface) {
-        const auto PMONITOR     = State::monitorState()->query().id(m_touchData.touchFocusLockSurface->iMonitorID).run();
+        const auto PMONITOR = State::monitorState()->query().id(m_touchData.touchFocusLockSurface->iMonitorID).run();
+        if (!PMONITOR)
+            return;
         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
         const auto LOCAL        = TOUCH_COORDS - PMONITOR->m_position;
         Seat::mgr()->sendTouchMotion(e.timeMs, e.touchID, LOCAL);
-    } else if (validMapped(m_touchData.touchFocusWindow)) {
+    } else if (!SessionLock::CSessionLockManager::locked() && validMapped(m_touchData.touchFocusWindow)) {
         const auto PMONITOR     = m_touchData.touchFocusWindow->m_monitor.lock();
         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
         auto       local        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;
@@ -254,7 +300,8 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
             local = m_touchData.touchFocusWindow->backend().surfaceLocalToBuffer(local);
 
         Seat::mgr()->sendTouchMotion(e.timeMs, e.touchID, local);
-    } else if (validMapped(m_touchData.touchFocusLS)) {
+    } else if (validMapped(m_touchData.touchFocusLS) &&
+               (!SessionLock::CSessionLockManager::locked() || m_touchData.touchFocusLS->m_ruleApplicator->aboveLock().valueOrDefault() == 2)) {
         const auto PMONITOR     = m_touchData.touchFocusLS->m_monitor.lock();
         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
         const auto LOCAL        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;

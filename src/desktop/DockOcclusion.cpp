@@ -9,12 +9,16 @@
 #include "state/WindowState.hpp"
 #include "view/window/Window.hpp"
 
+#include <cmath>
 #include <format>
 
 using namespace Desktop;
 
+static constexpr size_t MAX_DOCK_RECTS  = 16;
+static constexpr double MAX_DOCK_EXTENT = 1e6;
+
 bool Desktop::dockRectOccluded(double monX, double monY, double monW, double monH, const SDockRect& rect, const SOcclusionWindow& win) {
-    if (!win.mapped || win.hidden || win.minimized || rect.h <= 0.0)
+    if (!win.mapped || win.hidden || win.minimized || !std::isfinite(rect.x) || !std::isfinite(rect.w) || !std::isfinite(rect.h) || rect.w < 0.0 || rect.h <= 0.0)
         return false;
 
     if (!win.floating || win.fullscreen)
@@ -92,8 +96,14 @@ void CDockOcclusion::clearListeners() {
 }
 
 bool CDockOcclusion::setRect(const std::string& monName, double x, double w, double h) {
-    if (monName.empty() || h <= 0.0)
+    if (monName.empty() || !std::isfinite(x) || !std::isfinite(w) || !std::isfinite(h) || w < 0.0 || h <= 0.0 || std::abs(x) > MAX_DOCK_EXTENT || w > MAX_DOCK_EXTENT ||
+        h > MAX_DOCK_EXTENT)
         return false;
+
+    if (!m_rects.contains(monName) && m_rects.size() >= MAX_DOCK_RECTS) {
+        LOG(Log::WARN, "DockOcclusion: rejecting rect for '{}', max entries ({}) reached", monName, MAX_DOCK_RECTS);
+        return false;
+    }
 
     ensureListeners();
     m_rects[monName] = SDockRect{.x = x, .w = w, .h = h};

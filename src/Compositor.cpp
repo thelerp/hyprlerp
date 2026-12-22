@@ -44,6 +44,7 @@
 #include "helpers/env/Env.hpp"
 #include "protocols/SecurityContext.hpp"
 #include "protocols/ColorManagement.hpp"
+#include "protocols/core/Shm.hpp"
 #include "render/Renderer.hpp"
 #include "xwayland/XWayland.hpp"
 #include "helpers/ByteOperations.hpp"
@@ -328,6 +329,7 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
             signal(s, handleUnrecoverableSignal);
         }
     }
+    Shm::installSigbusHandler(true);
     signal(SIGUSR1, handleUserSignal);
 
     initManagers(eManagersInitStage::STAGE_PRIORITY);

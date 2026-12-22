@@ -104,6 +104,7 @@ class CInputCaptureProtocol : public IWaylandProtocol {
     void axisStop(wl_pointer_axis axis);
     void frame();
     void forceRelease();
+    void disableAll();
 
     void release();
 

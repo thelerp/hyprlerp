@@ -1,5 +1,7 @@
 #pragma once
 
+#include <deque>
+#include <utility>
 #include <vector>
 #include <cstdint>
 #include "WaylandProtocol.hpp"
@@ -31,16 +33,27 @@ class CSessionLockSurface {
     WP<CWLSurfaceResource>       m_surface;
     PHLMONITORREF                m_monitor;
 
-    bool                         m_ackdConfigure = false;
-    bool                         m_committed     = false;
+    struct SPendingConfigure {
+        uint32_t serial = 0;
+        uint32_t width  = 0;
+        uint32_t height = 0;
+    };
 
-    void                         sendConfigure();
+    std::deque<SPendingConfigure> m_pendingConfigures;
+    uint32_t                      m_ackedWidth    = 0;
+    uint32_t                      m_ackedHeight   = 0;
+    bool                          m_ackdConfigure = false;
+    bool                          m_committed     = false;
+
+    void                          sendConfigure();
 
     struct {
         CHyprSignalListener monitorMode;
         CHyprSignalListener surfaceCommit;
         CHyprSignalListener surfaceDestroy;
     } m_listeners;
+
+    friend class CSessionLockProtocol;
 };
 
 class CSessionLock {
@@ -62,7 +75,8 @@ class CSessionLock {
   private:
     SP<CExtSessionLockV1> m_resource;
 
-    bool                  m_inert = false;
+    bool                  m_inert      = false;
+    bool                  m_lockedSent = false;
 
     friend class CSessionLockProtocol;
 };

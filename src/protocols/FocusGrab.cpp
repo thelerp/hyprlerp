@@ -3,6 +3,7 @@
 #include <hyprland-focus-grab-v1.hpp>
 #include "../input/InputManager.hpp"
 #include "../seat/SeatManager.hpp"
+#include "../sessionLock/SessionLockManager.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "core/Compositor.hpp"
 #include <cstdint>
@@ -45,9 +46,18 @@ bool CFocusGrab::isSurfaceCommitted(SP<CWLSurfaceResource> surface) {
 }
 
 void CFocusGrab::start() {
+    if (SessionLock::CSessionLockManager::locked()) {
+        finish(true);
+        return;
+    }
+
     if (!m_grabActive) {
         m_grabActive = true;
         Seat::mgr()->setGrab(m_grab);
+        if (Seat::mgr()->m_seatGrab != m_grab) {
+            finish(true);
+            return;
+        }
     }
 
     // Ensure new surfaces are focused if under the mouse when committed.
@@ -71,12 +81,18 @@ void CFocusGrab::finish(bool sendCleared) {
 }
 
 void CFocusGrab::addSurface(SP<CWLSurfaceResource> surface) {
+    if (!surface)
+        return;
+
     auto iter = std::ranges::find_if(m_surfaces, [surface](const auto& e) { return e.first == surface; });
     if (iter == m_surfaces.end())
         m_surfaces.emplace(surface, makeUnique<CFocusGrabSurfaceState>(this, surface));
 }
 
 void CFocusGrab::removeSurface(SP<CWLSurfaceResource> surface) {
+    if (!surface)
+        return;
+
     auto iter = m_surfaces.find(surface);
     if (iter != m_surfaces.end()) {
         if (iter->second->m_state == CFocusGrabSurfaceState::PendingAddition)

@@ -7,6 +7,8 @@
 #include "../output/Monitor.hpp"
 #include "../render/Renderer.hpp"
 #include "../desktop/state/FocusState.hpp"
+#include <algorithm>
+#include <cmath>
 
 CSessionLockSurface::CSessionLockSurface(SP<CExtSessionLockSurfaceV1> resource_, SP<CWLSurfaceResource> surface_, PHLMONITOR pMonitor_, WP<CSessionLock> owner_) :
     m_resource(resource_), m_sessionLock(owner_), m_surface(surface_), m_monitor(pMonitor_) {
@@ -22,12 +24,21 @@ CSessionLockSurface::CSessionLockSurface(SP<CExtSessionLockSurfaceV1> resource_,
         PROTO::sessionLock->destroyResource(this);
     });
 
-    // Keep the resource destroyable if the output disappeared while the request was in flight.
-    if (!m_monitor)
+    // Keep the resource destroyable if the output disappeared or the lock was already inert.
+    if (!m_monitor || !m_surface || m_sessionLock.expired())
         return;
 
     m_resource->setAckConfigure([this](CExtSessionLockSurfaceV1* r, uint32_t serial) {
+        const auto it = std::ranges::find_if(m_pendingConfigures, [serial](const auto& cfg) { return cfg.serial == serial; });
+        if (it == m_pendingConfigures.end()) {
+            r->error(EXT_SESSION_LOCK_SURFACE_V1_ERROR_INVALID_SERIAL, "Invalid configure serial");
+            return;
+        }
+
+        m_ackedWidth    = it->width;
+        m_ackedHeight   = it->height;
         m_ackdConfigure = true;
+        m_pendingConfigures.erase(m_pendingConfigures.begin(), std::next(it));
         if (m_surface)
             m_surface->m_pending.updated.bits.sessionLock = true;
     });
@@ -42,6 +53,14 @@ CSessionLockSurface::CSessionLockSurface(SP<CExtSessionLockSurfaceV1> resource_,
         if (!m_ackdConfigure) {
             LOG(Log::ERR, "SessionLock committed without an ack");
             m_resource->error(EXT_SESSION_LOCK_SURFACE_V1_ERROR_COMMIT_BEFORE_FIRST_ACK, "Committed surface before first ack");
+            return;
+        }
+
+        const auto committedSize = m_surface->m_current.size;
+        if (committedSize.x <= 0 || committedSize.y <= 0 || sc<uint32_t>(std::lround(committedSize.x)) != m_ackedWidth ||
+            sc<uint32_t>(std::lround(committedSize.y)) != m_ackedHeight) {
+            LOG(Log::ERR, "SessionLock committed dimensions {}x{} do not match configured {}x{}", committedSize.x, committedSize.y, m_ackedWidth, m_ackedHeight);
+            m_resource->error(EXT_SESSION_LOCK_SURFACE_V1_ERROR_DIMENSIONS_MISMATCH, "Committed dimensions do not match configured output size");
             return;
         }
 
@@ -91,8 +110,16 @@ void CSessionLockSurface::sendConfigure() {
         return;
     }
 
-    const auto SERIAL = Seat::mgr()->nextSerial(Seat::mgr()->seatResourceForClient(m_resource->client()));
-    m_resource->sendConfigure(SERIAL, m_monitor->m_size.x, m_monitor->m_size.y);
+    const auto     SERIAL = Seat::mgr()->nextSerial(Seat::mgr()->seatResourceForClient(m_resource->client()));
+    const uint32_t width  = sc<uint32_t>(std::max(0.0, m_monitor->m_size.x));
+    const uint32_t height = sc<uint32_t>(std::max(0.0, m_monitor->m_size.y));
+
+    constexpr size_t MAX_PENDING_CONFIGURES = 64;
+    if (m_pendingConfigures.size() >= MAX_PENDING_CONFIGURES)
+        m_pendingConfigures.pop_front();
+    m_pendingConfigures.push_back(SPendingConfigure{.serial = SERIAL, .width = width, .height = height});
+
+    m_resource->sendConfigure(SERIAL, width, height);
 }
 
 bool CSessionLockSurface::good() {
@@ -115,27 +142,29 @@ CSessionLock::CSessionLock(SP<CExtSessionLockV1> resource_) : m_resource(resourc
     if UNLIKELY (!m_resource->resource())
         return;
 
-    m_resource->setDestroy([this](CExtSessionLockV1* r) { PROTO::sessionLock->destroyResource(this); });
+    m_resource->setDestroy([this](CExtSessionLockV1* r) {
+        if (!m_inert) {
+            r->error(EXT_SESSION_LOCK_V1_ERROR_INVALID_DESTROY, "Cannot destroy an active session lock; use unlock_and_destroy");
+            return;
+        }
+        PROTO::sessionLock->destroyResource(this);
+    });
     m_resource->setOnDestroy([this](CExtSessionLockV1* r) { PROTO::sessionLock->destroyResource(this); });
 
     m_resource->setGetLockSurface([this](CExtSessionLockV1* r, uint32_t id, wl_resource* surf, wl_resource* output) {
-        if (m_inert) {
-            LOG(Log::ERR, "Lock is trying to send getLockSurface after it's inert");
-            return;
-        }
-
         PROTO::sessionLock->onGetLockSurface(r, id, surf, output);
     });
 
     m_resource->setUnlockAndDestroy([this](CExtSessionLockV1* r) {
-        if (m_inert) {
-            PROTO::sessionLock->destroyResource(this);
+        if (m_inert || !m_lockedSent) {
+            r->error(EXT_SESSION_LOCK_V1_ERROR_INVALID_UNLOCK, "Cannot unlock a session lock that has not received locked");
             return;
         }
 
         PROTO::sessionLock->m_locked = false;
 
-        PROTO::lockNotify->onUnlocked();
+        if (PROTO::lockNotify)
+            PROTO::lockNotify->onUnlocked();
 
         m_events.unlockAndDestroy.emit();
 
@@ -154,8 +183,13 @@ CSessionLock::~CSessionLock() {
 }
 
 void CSessionLock::sendLocked() {
+    if (m_inert || m_lockedSent)
+        return;
+
+    m_lockedSent = true;
     m_resource->sendLocked();
-    PROTO::lockNotify->onLocked();
+    if (PROTO::lockNotify)
+        PROTO::lockNotify->onLocked();
 }
 
 bool CSessionLock::good() {
@@ -220,14 +254,6 @@ void CSessionLockProtocol::onLock(CExtSessionLockManagerV1* pMgr, uint32_t id) {
 void CSessionLockProtocol::onGetLockSurface(CExtSessionLockV1* lock, uint32_t id, wl_resource* surface, wl_resource* output) {
     LOG(Log::DEBUG, "New sessionLockSurface with id {}", id);
 
-    auto PSURFACE  = CWLSurfaceResource::fromResource(surface);
-    auto OUTPUTRES = CWLOutputResource::fromResource(output);
-    if (!OUTPUTRES) {
-        LOG(Log::ERR, "onGetLockSurface: invalid output resource");
-        return;
-    }
-    auto             PMONITOR = OUTPUTRES->m_monitor.lock();
-
     SP<CSessionLock> sessionLock;
     for (auto const& l : m_locks) {
         if (l->m_resource.get() == lock) {
@@ -236,18 +262,64 @@ void CSessionLockProtocol::onGetLockSurface(CExtSessionLockV1* lock, uint32_t id
         }
     }
 
-    const auto RESOURCE =
-        m_lockSurfaces.emplace_back(makeShared<CSessionLockSurface>(makeShared<CExtSessionLockSurfaceV1>(lock->client(), lock->version(), id), PSURFACE, PMONITOR, sessionLock));
-
-    if UNLIKELY (!RESOURCE->good()) {
+    auto surfaceRes = makeShared<CExtSessionLockSurfaceV1>(lock->client(), lock->version(), id);
+    if UNLIKELY (!surfaceRes->resource()) {
         lock->noMemory();
-        m_lockSurfaces.pop_back();
         return;
     }
 
-    if (!PMONITOR)
-        return;
+    auto makeInertSurface = [&]() {
+        m_lockSurfaces.emplace_back(makeShared<CSessionLockSurface>(surfaceRes, nullptr, nullptr, WP<CSessionLock>{}));
+    };
 
+    if (!sessionLock || sessionLock->m_inert) {
+        LOG(Log::DEBUG, "onGetLockSurface: lock is inert, creating inert lock surface");
+        makeInertSurface();
+        return;
+    }
+
+    auto PSURFACE = surface ? CWLSurfaceResource::fromResource(surface) : nullptr;
+    if (!PSURFACE) {
+        LOG(Log::ERR, "onGetLockSurface: invalid surface resource");
+        makeInertSurface();
+        lock->error(EXT_SESSION_LOCK_V1_ERROR_ROLE, "Invalid surface");
+        return;
+    }
+
+    if (PSURFACE->m_current.buffer || PSURFACE->m_current.texture || PSURFACE->m_pending.buffer) {
+        LOG(Log::ERR, "onGetLockSurface: surface already has a buffer attached");
+        makeInertSurface();
+        lock->error(EXT_SESSION_LOCK_V1_ERROR_ALREADY_CONSTRUCTED, "Surface already has a buffer attached");
+        return;
+    }
+
+    const bool alreadyLockSurface = std::ranges::any_of(m_lockSurfaces, [&](const auto& existing) { return existing && existing->surface() == PSURFACE; });
+    if ((PSURFACE->m_role && PSURFACE->m_role->role() != SURFACE_ROLE_UNASSIGNED) || alreadyLockSurface) {
+        LOG(Log::ERR, "onGetLockSurface: surface already has a role");
+        makeInertSurface();
+        lock->error(EXT_SESSION_LOCK_V1_ERROR_ROLE, "Surface already has a role");
+        return;
+    }
+
+    auto OUTPUTRES = output ? CWLOutputResource::fromResource(output) : nullptr;
+    auto PMONITOR  = OUTPUTRES ? OUTPUTRES->m_monitor.lock() : nullptr;
+    if (!PMONITOR) {
+        LOG(Log::DEBUG, "onGetLockSurface: output is inert/dead, creating inert lock surface");
+        makeInertSurface();
+        return;
+    }
+
+    const bool duplicateOutput = std::ranges::any_of(m_lockSurfaces, [&](const auto& existing) {
+        return existing && !existing->inert() && existing->m_sessionLock.lock() == sessionLock && existing->monitor() == PMONITOR;
+    });
+    if (duplicateOutput) {
+        LOG(Log::ERR, "onGetLockSurface: duplicate output for session lock");
+        makeInertSurface();
+        lock->error(EXT_SESSION_LOCK_V1_ERROR_DUPLICATE_OUTPUT, "Lock surface already created for this output");
+        return;
+    }
+
+    const auto RESOURCE = m_lockSurfaces.emplace_back(makeShared<CSessionLockSurface>(surfaceRes, PSURFACE, PMONITOR, sessionLock));
     sessionLock->m_events.newLockSurface.emit(RESOURCE);
 }
 
@@ -262,15 +334,19 @@ void CSessionLockProtocol::forceUnlock() {
         l->sendDenied();
     }
 
-    PROTO::lockNotify->onUnlocked();
+    if (PROTO::lockNotify)
+        PROTO::lockNotify->onUnlocked();
 }
 
 void CSessionLockProtocol::forceLock() {
     m_locked = true;
 
     for (const auto& l : m_locks) {
+        if (l->m_inert)
+            continue;
         l->sendLocked();
     }
 
-    PROTO::lockNotify->onLocked();
+    if (PROTO::lockNotify)
+        PROTO::lockNotify->onLocked();
 }

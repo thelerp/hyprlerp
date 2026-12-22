@@ -109,9 +109,27 @@ static Vector2D transformToActiveRegion(const Vector2D pos, const CBox activeAre
     return newPos;
 }
 
+void CInputManager::cancelActiveTablet() {
+    for (auto const& tool : m_tabletTools) {
+        if (!tool)
+            continue;
+        if (tool->getSurface())
+            unfocusTool(tool);
+        tool->m_isDown = false;
+        tool->m_buttonsDown.clear();
+        tool->m_active = false;
+    }
+    m_lastInputTablet = false;
+}
+
 void CInputManager::onTabletAxis(CTablet::SAxisEvent e) {
     if (!e.tablet->m_enabled)
         return;
+
+    if (SessionLock::CSessionLockManager::locked()) {
+        cancelActiveTablet();
+        return;
+    }
 
     Event::SCallbackInfo info;
     Event::bus()->m_events.input.tablet.axis.emit(e, info);
@@ -184,9 +202,11 @@ void CInputManager::onTabletAxis(CTablet::SAxisEvent e) {
 }
 
 void CInputManager::onTabletTip(CTablet::STipEvent e) {
-    if (!e.tablet->m_enabled) {
-        if (!e.in) {
+    if (!e.tablet->m_enabled || SessionLock::CSessionLockManager::locked()) {
+        if (!e.in || SessionLock::CSessionLockManager::locked()) {
             const auto PTOOL = ensureTabletToolPresent(e.tool);
+            if (PTOOL->getSurface())
+                unfocusTool(PTOOL);
             if (PTOOL->m_isDown)
                 PROTO::tablet->up(PTOOL);
             PTOOL->m_isDown = false;
@@ -222,9 +242,11 @@ void CInputManager::onTabletTip(CTablet::STipEvent e) {
 }
 
 void CInputManager::onTabletButton(CTablet::SButtonEvent e) {
-    if (!e.tablet->m_enabled) {
-        if (!e.down) {
+    if (!e.tablet->m_enabled || SessionLock::CSessionLockManager::locked()) {
+        if (!e.down || SessionLock::CSessionLockManager::locked()) {
             const auto PTOOL = ensureTabletToolPresent(e.tool);
+            if (PTOOL->getSurface())
+                unfocusTool(PTOOL);
             if (std::erase(PTOOL->m_buttonsDown, e.button) > 0)
                 PROTO::tablet->buttonTool(PTOOL, e.button, false);
         }
@@ -250,8 +272,8 @@ void CInputManager::onTabletButton(CTablet::SButtonEvent e) {
 }
 
 void CInputManager::onTabletProximity(CTablet::SProximityEvent e) {
-    if (!e.tablet->m_enabled) {
-        if (!e.in) {
+    if (!e.tablet->m_enabled || SessionLock::CSessionLockManager::locked()) {
+        if (!e.in || SessionLock::CSessionLockManager::locked()) {
             const auto PTOOL = ensureTabletToolPresent(e.tool);
             if (PTOOL->getSurface())
                 unfocusTool(PTOOL);
@@ -346,6 +368,8 @@ void CInputManager::newTabletPad(SP<Aquamarine::ITabletPad> pDevice) {
     });
 
     PNEWPAD->m_padEvents.button.listenStatic([pad = PNEWPAD.get()](const CTabletPad::SButtonEvent& event) {
+        if (SessionLock::CSessionLockManager::locked())
+            return;
         const auto PPAD = pad->m_self.lock();
 
         PROTO::tablet->mode(PPAD, 0, event.mode, event.timeMs);
@@ -353,11 +377,15 @@ void CInputManager::newTabletPad(SP<Aquamarine::ITabletPad> pDevice) {
     });
 
     PNEWPAD->m_padEvents.strip.listenStatic([pad = PNEWPAD.get()](const CTabletPad::SStripEvent& event) {
+        if (SessionLock::CSessionLockManager::locked())
+            return;
         const auto PPAD = pad->m_self.lock();
         PROTO::tablet->strip(PPAD, event.strip, event.position, event.finger, event.timeMs);
     });
 
     PNEWPAD->m_padEvents.ring.listenStatic([pad = PNEWPAD.get()](const CTabletPad::SRingEvent& event) {
+        if (SessionLock::CSessionLockManager::locked())
+            return;
         const auto PPAD = pad->m_self.lock();
         PROTO::tablet->ring(PPAD, event.ring, event.position, event.finger, event.timeMs);
     });

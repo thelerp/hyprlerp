@@ -205,6 +205,9 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
 
     const auto           SCANOUT = scanoutSource();
 
+    if (SessionLock::CSessionLockManager::locked() && (!SessionLock::mgr()->isLockShieldRendered() || SCANOUT))
+        return;
+
     SP<Render::ITexture> TEXTURE;
     if (!SCANOUT) {
         TEXTURE = ctx.m_data.pMonitor->resources()->getMirrorTexture();
@@ -361,7 +364,7 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
 }
 
 void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
-    if (m_session->m_type != SHARE_WINDOW || done())
+    if (m_session->m_type != SHARE_WINDOW || done() || SessionLock::CSessionLockManager::locked())
         return;
 
     const auto PWINDOW  = m_session->m_window.lock();
@@ -431,6 +434,17 @@ void CScreenshareFrame::render(Render::CRenderContext& ctx) {
     const auto CLEAR_SIZE  = m_session->m_type == SHARE_WORKSPACE ? ctx.m_data.currentFB->m_size : m_bufferSize;
     CRegion    frameRegion = {0, 0, CLEAR_SIZE.x, CLEAR_SIZE.y};
     Render::renderer()->draw(ctx, CClearPassElement::SClearData{{0, 0, 0, 0}}, frameRegion);
+
+    if (SessionLock::CSessionLockManager::locked()) {
+        if (m_session->m_tempFB && m_session->m_tempFB->isAllocated())
+            m_session->m_tempFB->release();
+
+        if (m_session->m_type == SHARE_WINDOW || m_session->m_type == SHARE_WORKSPACE)
+            return;
+
+        if ((m_session->m_type == SHARE_MONITOR || m_session->m_type == SHARE_REGION) && (!SessionLock::mgr()->isLockShieldRendered() || scanoutSource()))
+            return;
+    }
 
     if (m_session->m_type == SHARE_WORKSPACE) {
         if (PERM == PERMISSION_RULE_ALLOW_MODE_ALLOW)
@@ -589,7 +603,7 @@ bool CScreenshareFrame::copyShm() {
 }
 
 void CScreenshareFrame::storeTempFB() {
-    if (Render::renderer()->context().active())
+    if (Render::renderer()->context().active() || SessionLock::CSessionLockManager::locked())
         return;
 
     if (!m_session->m_tempFB)

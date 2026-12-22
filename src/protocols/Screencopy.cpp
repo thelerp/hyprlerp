@@ -25,16 +25,16 @@ CScreencopyClient::CScreencopyClient(SP<CZwlrScreencopyManagerV1> resource_) : m
 }
 
 void CScreencopyClient::captureOutput(uint32_t frame, int32_t overlayCursor_, wl_resource* output, CBox box) {
-    const auto PMONITORRES = CWLOutputResource::fromResource(output);
-    if (!PMONITORRES || !PMONITORRES->m_monitor) {
-        LOG(Log::ERR, "Tried to capture invalid output/monitor in {:x}", (uintptr_t)this);
-        m_resource->error(-1, "invalid output");
-        return;
-    }
+    const auto              PMONITORRES = output ? CWLOutputResource::fromResource(output) : nullptr;
+    const auto              PMONITOR    = PMONITORRES ? PMONITORRES->m_monitor.lock() : nullptr;
+    WP<CScreenshareSession> session;
 
-    const auto PMONITOR = PMONITORRES->m_monitor.lock();
-    auto       session  = box.w == 0 && box.h == 0 ? Screenshare::mgr()->getManagedSession(m_resource->client(), PMONITOR) :
-                                                     Screenshare::mgr()->getManagedSession(m_resource->client(), PMONITOR, box);
+    if (PMONITOR) {
+        session = box.w == 0 && box.h == 0 ? Screenshare::mgr()->getManagedSession(m_resource->client(), PMONITOR) :
+                                             Screenshare::mgr()->getManagedSession(m_resource->client(), PMONITOR, box);
+    } else {
+        LOG(Log::WARN, "Tried to capture defunct/invalid output in {:x}, failing frame", (uintptr_t)this);
+    }
 
     const auto FRAME = PROTO::screencopy->m_frames.emplace_back(
         makeShared<CScreencopyFrame>(makeShared<CZwlrScreencopyFrameV1>(m_resource->client(), m_resource->version(), frame), session, !!overlayCursor_));

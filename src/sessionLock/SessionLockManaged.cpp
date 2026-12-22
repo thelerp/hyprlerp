@@ -3,6 +3,7 @@
 #include "../config/ConfigValue.hpp"
 #include "../ipc/s2/S2.hpp"
 #include "../protocols/SessionLock.hpp"
+#include "../protocols/InputCapture.hpp"
 #include "../protocols/core/DataDevice.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../seat/SeatManager.hpp"
@@ -150,9 +151,16 @@ void CSessionLockManager::terminateManagedLockClient() {
 }
 
 void CSessionLockManager::clearActiveInputForLock() {
+    if (PROTO::inputCapture)
+        PROTO::inputCapture->disableAll();
     if (Input::mgr()) {
         Input::mgr()->cancelActiveGestures(0, true);
         Input::mgr()->unconstrainMouse();
+        if (Input::mgr()->getClickMode() != CLICKMODE_DEFAULT)
+            Input::mgr()->setClickMode(CLICKMODE_DEFAULT);
+        Input::mgr()->cancelActiveTouchAndTablet();
+        Input::mgr()->m_relay.onKeyboardFocus(nullptr);
+        Input::mgr()->m_relay.deactivateIME(nullptr, true);
     }
     if (PROTO::data)
         PROTO::data->abortDndIfPresent();
@@ -371,8 +379,10 @@ bool CSessionLockManager::scheduleManagedRespawn(Time::steady_tp now) {
             if (SessionLock::mgr()->m_pAuthorizedLockClient)
                 return;
 
-            if (!SessionLock::mgr()->spawnManagedLockscreen())
-                LOG(Log::ERR, "Failed to respawn managed lockscreen; keeping session locked");
+            if (!SessionLock::mgr()->spawnManagedLockscreen()) {
+                LOG(Log::ERR, "Failed to respawn managed lockscreen; rescheduling respawn while keeping session locked");
+                SessionLock::mgr()->scheduleManagedRespawn(Time::steadyNow());
+            }
         },
         nullptr);
 
