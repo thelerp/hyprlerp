@@ -8,6 +8,9 @@
 #include "../helpers/signal/Signal.hpp"
 
 class CWLSurfaceResource;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 
 class CFifoResource {
   public:
@@ -27,6 +30,8 @@ class CFifoResource {
 
     void presented();
     bool checkMonitors();
+    bool hasFifoLock() const;
+    bool isOnActivePresentingOutput() const;
 
     friend class CFifoProtocol;
     friend class CFifoManagerResource;
@@ -46,6 +51,7 @@ class CFifoManagerResource {
 class CFifoProtocol : public IWaylandProtocol {
   public:
     CFifoProtocol(const wl_interface* iface, const int& ver, const std::string& name);
+    ~CFifoProtocol();
 
     virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
 
@@ -54,10 +60,13 @@ class CFifoProtocol : public IWaylandProtocol {
     void destroyResource(CFifoResource* resource);
 
     void onMonitorPresent(PHLMONITOR m);
+    void updateFallbackTimer();
+    void onFallbackTimer();
 
     //
     std::vector<UP<CFifoManagerResource>> m_managers;
     std::vector<UP<CFifoResource>>        m_fifos;
+    SP<EventLoop::CEventLoopTimer>        m_fallbackTimer;
 
     struct {
         CHyprSignalListener newMonitor;

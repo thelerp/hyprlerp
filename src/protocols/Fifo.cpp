@@ -7,8 +7,12 @@
 #include "../state/MonitorState.hpp"
 #include "../desktop/view/View.hpp"
 #include "../desktop/view/types/AlphaModifiable.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopTimer.hpp"
 #include "../render/Renderer.hpp"
 #include <algorithm>
+#include <chrono>
+#include <aquamarine/output/Output.hpp>
 #include <hyprutils/memory/WeakPtr.hpp>
 
 // what nvidia says about the empty extra barrier commit.
@@ -111,6 +115,8 @@ CFifoResource::CFifoResource(UP<CWpFifoV1>&& resource_, SP<CWLSurfaceResource> s
             if (shouldLock) {
                 state->updated.bits.fifo = true;
                 m_surface->m_stateQueue.lock(state, LOCK_REASON_FIFO);
+                if (PROTO::fifo)
+                    PROTO::fifo->updateFallbackTimer();
             }
         }
     });
@@ -127,6 +133,52 @@ bool CFifoResource::good() {
 void CFifoResource::presented() {
     m_surface->m_current.waitingOnPresentation = false;
     m_surface->m_stateQueue.unlockFirst(LOCK_REASON_FIFO);
+}
+
+bool CFifoResource::hasFifoLock() const {
+    return m_surface && m_surface->m_stateQueue.hasLocked(LOCK_REASON_FIFO);
+}
+
+bool CFifoResource::isOnActivePresentingOutput() const {
+    if (!m_surface || !m_surface->m_mapped)
+        return false;
+
+    auto monitorActiveForSurface = [this](const PHLMONITOR& m) {
+        if (!m || !m->m_enabled || !m->m_dpmsStatus)
+            return false;
+
+        if (m_surface->m_hlSurface) {
+            if (const auto view = m_surface->m_hlSurface->view()) {
+                const auto window        = view->type() == Desktop::View::VIEW_TYPE_WINDOW ? dynamicPointerCast<Desktop::View::CWindow>(view) : nullptr;
+                const auto alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
+                const bool visible       = view->mapped() && (!alphaModifier || alphaModifier->alphaNonZero()) &&
+                    (!window || !Render::renderer() || Render::renderer()->shouldRenderWindow(window, m));
+                if (!visible)
+                    return false;
+            }
+        }
+
+        return m->m_damage.hasChanged() || (m->m_output && (m->m_output->needsFrame || m->m_output->pendingPageFlip()));
+    };
+
+    if (m_surface->m_enteredOutputs.empty() && m_surface->m_hlSurface) {
+        auto box = m_surface->m_hlSurface->getSurfaceBoxGlobal();
+        if (!box)
+            return false;
+
+        for (const auto& m : State::monitorState()->monitors()) {
+            if (m && !box->intersection({m->m_position, m->m_size}).empty() && monitorActiveForSurface(m))
+                return true;
+        }
+        return false;
+    }
+
+    for (const auto& weakM : m_surface->m_enteredOutputs) {
+        if (const auto m = weakM.lock(); m && monitorActiveForSurface(m))
+            return true;
+    }
+
+    return false;
 }
 
 bool CFifoResource::checkMonitors() {
@@ -214,7 +266,21 @@ CFifoProtocol::CFifoProtocol(const wl_interface* iface, const int& ver, const st
             // the listener outlives us, go through PROTO
             PROTO::fifo->onMonitorPresent(m.lock());
         });
+
+        M->m_events.dpmsChanged.listenStatic([] {
+            if (PROTO::fifo)
+                PROTO::fifo->updateFallbackTimer();
+        });
     });
+}
+
+CFifoProtocol::~CFifoProtocol() {
+    if (m_fallbackTimer) {
+        m_fallbackTimer->cancel();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_fallbackTimer);
+        m_fallbackTimer.reset();
+    }
 }
 
 void CFifoProtocol::bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id) {
@@ -233,6 +299,45 @@ void CFifoProtocol::destroyResource(CFifoManagerResource* res) {
 
 void CFifoProtocol::destroyResource(CFifoResource* res) {
     std::erase_if(m_fifos, [&](const auto& other) { return other.get() == res; });
+    updateFallbackTimer();
+}
+
+void CFifoProtocol::updateFallbackTimer() {
+    static constexpr auto FALLBACK_INTERVAL = std::chrono::milliseconds(33);
+
+    const bool            needsFallback = std::ranges::any_of(m_fifos, [](const auto& fifo) { return fifo->hasFifoLock() && !fifo->isOnActivePresentingOutput(); });
+
+    if (!needsFallback) {
+        if (m_fallbackTimer && m_fallbackTimer->armed())
+            m_fallbackTimer->updateTimeout(std::nullopt);
+        return;
+    }
+
+    if (!m_fallbackTimer) {
+        if (!EventLoop::mgr())
+            return;
+        m_fallbackTimer = makeShared<EventLoop::CEventLoopTimer>(FALLBACK_INTERVAL, [this](SP<EventLoop::CEventLoopTimer>, void*) { onFallbackTimer(); }, nullptr);
+        EventLoop::mgr()->addTimer(m_fallbackTimer);
+        return;
+    }
+
+    if (!m_fallbackTimer->armed())
+        m_fallbackTimer->updateTimeout(FALLBACK_INTERVAL);
+}
+
+void CFifoProtocol::onFallbackTimer() {
+    std::vector<WP<CWLSurfaceResource>> toUnlock;
+    for (const auto& fifo : m_fifos) {
+        if (fifo->hasFifoLock() && !fifo->isOnActivePresentingOutput())
+            toUnlock.emplace_back(fifo->m_surface);
+    }
+
+    for (const auto& ws : toUnlock) {
+        if (const auto surf = ws.lock(); surf && surf->m_fifo)
+            surf->m_fifo->presented();
+    }
+
+    updateFallbackTimer();
 }
 
 void CFifoProtocol::onMonitorPresent(PHLMONITOR m) {
@@ -262,4 +367,6 @@ void CFifoProtocol::onMonitorPresent(PHLMONITOR m) {
             }
         }
     }
+
+    updateFallbackTimer();
 }

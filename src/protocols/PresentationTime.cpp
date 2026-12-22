@@ -148,7 +148,15 @@ void CPresentationProtocol::onPresented(PHLMONITOR pMonitor, const timespec& whe
         if (data->m_monitor != pMonitor)
             continue;
 
-        if (!data->m_commitID || *data->m_commitID != commitID)
+        if (!data->m_commitID)
+            continue;
+
+        if (commitID > 0 && *data->m_commitID == 0) {
+            discardFeedbacks(data->m_feedbacks);
+            continue;
+        }
+
+        if (*data->m_commitID != commitID)
             continue;
 
         if (!presented)
@@ -178,7 +186,8 @@ void CPresentationProtocol::onPresented(PHLMONITOR pMonitor, const timespec& whe
 
     std::erase_if(m_feedbacks, [](const auto& other) { return !other->m_surface || other->m_done; });
     std::erase_if(m_queue, [pMonitor, commitID](const auto& other) {
-        return !other->m_surface || (other->m_monitor == pMonitor && other->m_commitID && *other->m_commitID == commitID) || !other->m_monitor;
+        return !other->m_surface || !other->m_monitor ||
+            (other->m_monitor == pMonitor && other->m_commitID && (*other->m_commitID == commitID || (commitID > 0 && *other->m_commitID == 0)));
     });
 }
 

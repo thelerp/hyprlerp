@@ -64,7 +64,7 @@ std::optional<bool> CSyncTimeline::check(uint64_t point, uint32_t flags) {
     return ret == 0;
 }
 
-WP<EventLoop::SReadableWaiter> CSyncTimeline::addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags) {
+CSyncTimeline::SWaiterResult CSyncTimeline::addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags) {
     // any failure (incl. -EINVAL on an unmaterialized point) means "not signaled"
     auto tryCheck = [this, &point, &flags]() {
         uint32_t signaled = 0;
@@ -74,22 +74,26 @@ WP<EventLoop::SReadableWaiter> CSyncTimeline::addWaiter(std::function<void()>&& 
     // skip the eventfd + ioctl + poll + close dance if the point is already there
     if (tryCheck()) {
         waiter();
-        return {};
+        return {.status = eWaiterStatus::ALREADY_SIGNALED, .waiter = {}};
     }
 
-    auto eventFd = CFileDescriptor(eventfd(0, EFD_CLOEXEC));
+    auto eventFd = CFileDescriptor(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
 
     if (!eventFd.isValid()) {
         LOG(Log::ERR, "CSyncTimeline::addWaiter: failed to acquire an eventfd");
-        return {};
+        return {.status = eWaiterStatus::FAILED, .waiter = {}};
     }
 
     if (drmSyncobjEventfd(m_drmFD, m_handle, point, eventFd.get(), flags)) {
         LOG(Log::ERR, "CSyncTimeline::addWaiter: drmSyncobjEventfd failed");
-        return {};
+        return {.status = eWaiterStatus::FAILED, .waiter = {}};
     }
 
-    return EventLoop::mgr()->doOnReadable(std::move(eventFd), std::move(waiter));
+    auto handle = EventLoop::mgr()->doOnReadable(std::move(eventFd), std::move(waiter));
+    if (!handle)
+        return {.status = eWaiterStatus::ALREADY_SIGNALED, .waiter = {}};
+
+    return {.status = eWaiterStatus::ARMED, .waiter = handle};
 }
 
 CFileDescriptor CSyncTimeline::exportAsSyncFileFD(uint64_t src) {

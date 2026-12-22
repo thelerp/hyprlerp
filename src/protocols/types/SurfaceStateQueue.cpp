@@ -76,6 +76,10 @@ void CSurfaceStateQueue::unlockFirst(eLockReason reason) {
     tryProcess();
 }
 
+bool CSurfaceStateQueue::hasLocked(eLockReason reason) const {
+    return std::ranges::any_of(m_queue, [reason](const auto& state) { return (state->lockMask & reason) != LOCK_REASON_NONE; });
+}
+
 auto CSurfaceStateQueue::find(const WP<SSurfaceState>& state) -> std::deque<UP<SSurfaceState>>::iterator {
     if (state.expired())
         return m_queue.end();
@@ -91,6 +95,10 @@ auto CSurfaceStateQueue::find(const WP<SSurfaceState>& state) -> std::deque<UP<S
 }
 
 void CSurfaceStateQueue::tryProcess() {
+    auto surf = m_surface.lock();
+    if (!surf)
+        return;
+
     while (!m_queue.empty()) {
         auto& front = m_queue.front();
 
@@ -105,7 +113,8 @@ void CSurfaceStateQueue::tryProcess() {
             continue;
         }
 
-        m_surface->commitState(*front);
+        auto state = std::move(front);
         m_queue.pop_front();
+        surf->commitState(*state);
     }
 }

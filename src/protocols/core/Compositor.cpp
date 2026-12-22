@@ -23,17 +23,25 @@
 
 using namespace NColorManagement;
 
-static bool addSafeDamage(CRegion& damage, int32_t x, int32_t y, int32_t w, int32_t h) {
+static std::optional<CBox> makeSafeInt32Box(int32_t x, int32_t y, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0)
-        return false;
+        return std::nullopt;
 
     const int64_t x2 = std::min<int64_t>(sc<int64_t>(x) + w, INT32_MAX);
     const int64_t y2 = std::min<int64_t>(sc<int64_t>(y) + h, INT32_MAX);
 
     if (x2 <= x || y2 <= y)
+        return std::nullopt;
+
+    return CBox{sc<double>(x), sc<double>(y), sc<double>(x2 - x), sc<double>(y2 - y)};
+}
+
+static bool addSafeDamage(CRegion& damage, int32_t x, int32_t y, int32_t w, int32_t h) {
+    const auto box = makeSafeInt32Box(x, y, w, h);
+    if (!box)
         return false;
 
-    damage.add(x, y, x2 - x, y2 - y);
+    damage.add(*box);
     return true;
 }
 
@@ -69,8 +77,14 @@ CWLRegionResource::CWLRegionResource(SP<CWlRegion> resource_) : m_resource(resou
     m_resource->setDestroy([this](CWlRegion* r) { PROTO::compositor->destroyResource(this); });
     m_resource->setOnDestroy([this](CWlRegion* r) { PROTO::compositor->destroyResource(this); });
 
-    m_resource->setAdd([this](CWlRegion* r, int32_t x, int32_t y, int32_t w, int32_t h) { m_region.add(CBox{x, y, w, h}); });
-    m_resource->setSubtract([this](CWlRegion* r, int32_t x, int32_t y, int32_t w, int32_t h) { m_region.subtract(CBox{x, y, w, h}); });
+    m_resource->setAdd([this](CWlRegion* r, int32_t x, int32_t y, int32_t w, int32_t h) {
+        if (const auto box = makeSafeInt32Box(x, y, w, h))
+            m_region.add(*box);
+    });
+    m_resource->setSubtract([this](CWlRegion* r, int32_t x, int32_t y, int32_t w, int32_t h) {
+        if (const auto box = makeSafeInt32Box(x, y, w, h))
+            m_region.subtract(*box);
+    });
 }
 
 bool CWLRegionResource::good() {
@@ -304,6 +318,9 @@ CWLSurfaceResource::~CWLSurfaceResource() {
 }
 
 void CWLSurfaceResource::discardPresentationFeedbacks() {
+    if (!PROTO::presentation)
+        return;
+
     PROTO::presentation->discardFeedbacks(m_pending.presentationFeedbacks);
     PROTO::presentation->discardFeedbacks(m_current.presentationFeedbacks);
     PROTO::presentation->discardFeedbacksForSurface(m_self);
@@ -630,13 +647,13 @@ void CWLSurfaceResource::scheduleState(WP<SSurfaceState> state) {
     };
 
     if (state->updated.bits.acquire) {
-        auto waiter = state->acquire.addWaiter([state, whenReadable]() { whenReadable(state); });
-        // the waiter may have fired (and dropped this state), so re check.
-        if (state) {
-            state->acquireWaiter = waiter;
-            // a null waiter means it either fired immediately or failed to register
-            if (!waiter)
-                whenReadable(state);
+        auto result = state->acquire.addWaiter([state, whenReadable]() { whenReadable(state); });
+        if (result.status == CSyncTimeline::eWaiterStatus::FAILED) {
+            LOG(Log::ERR, "CWLSurfaceResource::scheduleState: failed to arm syncobj acquire waiter, dropping state");
+            if (state)
+                m_stateQueue.dropState(state);
+        } else if (state && result.status == CSyncTimeline::eWaiterStatus::ARMED) {
+            state->acquireWaiter = result.waiter;
         }
     } else if (state->buffer && state->buffer->isSynchronous()) {
         // synchronous (shm) buffers can be read immediately
@@ -705,8 +722,11 @@ void CWLSurfaceResource::commitState(SSurfaceState& state) {
             updateCursorShm(m_current.accumulateBufferDamage());
     }
 
-    if (m_current.texture)
+    if (m_current.texture) {
         m_current.texture->m_transform = Math::wlTransformToHyprutils(m_current.transform);
+        if ((!m_current.buffer || !m_current.buffer->isSynchronous()) && (state.updated.bits.buffer || state.updated.bits.damage))
+            ++m_current.texture->m_generation;
+    }
 
     if (m_role->role() == SURFACE_ROLE_SUBSURFACE) {
         auto subsurface = sc<CSubsurfaceRole*>(m_role.get())->m_subsurface.lock();

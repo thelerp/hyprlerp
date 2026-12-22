@@ -27,8 +27,10 @@ UP<CSyncReleaser> CDRMSyncPointState::createSyncRelease() {
     return makeUnique<CSyncReleaser>(m_timeline, m_point);
 }
 
-WP<EventLoop::SReadableWaiter> CDRMSyncPointState::addWaiter(std::function<void()>&& waiter) {
+CSyncTimeline::SWaiterResult CDRMSyncPointState::addWaiter(std::function<void()>&& waiter) {
     m_acquireCommitted = true;
+    if (!m_timeline)
+        return {.status = CSyncTimeline::eWaiterStatus::FAILED, .waiter = {}};
     return m_timeline->addWaiter(std::move(waiter), m_point, 0u);
 }
 
@@ -60,7 +62,10 @@ CDRMSyncobjSurfaceResource::CDRMSyncobjSurfaceResource(UP<CWpLinuxDrmSyncobjSurf
             return;
         }
 
-        auto timeline    = CDRMSyncobjTimelineResource::fromResource(timeline_);
+        auto timeline = CDRMSyncobjTimelineResource::fromResource(timeline_);
+        if (!timeline || !timeline->m_timeline)
+            return;
+
         m_pendingAcquire = {timeline->m_timeline, (sc<uint64_t>(hi) << 32) | sc<uint64_t>(lo)};
     });
 
@@ -70,15 +75,24 @@ CDRMSyncobjSurfaceResource::CDRMSyncobjSurfaceResource(UP<CWpLinuxDrmSyncobjSurf
             return;
         }
 
-        auto timeline    = CDRMSyncobjTimelineResource::fromResource(timeline_);
+        auto timeline = CDRMSyncobjTimelineResource::fromResource(timeline_);
+        if (!timeline || !timeline->m_timeline)
+            return;
+
         m_pendingRelease = {timeline->m_timeline, (sc<uint64_t>(hi) << 32) | sc<uint64_t>(lo)};
     });
 
     m_listeners.surfaceStateCommit = m_surface->m_events.stateCommit.listen([this](auto state) {
+        auto clearPending = [this] {
+            m_pendingAcquire = {};
+            m_pendingRelease = {};
+        };
+
         if (!state->updated.bits.buffer || !state->buffer) {
             if (m_pendingAcquire.timeline() || m_pendingRelease.timeline()) {
                 m_resource->error(WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_BUFFER, "Missing buffer");
                 state->rejected = true;
+                clearPending();
             }
             return;
         }
@@ -86,18 +100,21 @@ CDRMSyncobjSurfaceResource::CDRMSyncobjSurfaceResource(UP<CWpLinuxDrmSyncobjSurf
         if (!m_pendingAcquire.timeline()) {
             m_resource->error(WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_ACQUIRE_POINT, "Missing acquire timeline");
             state->rejected = true;
+            clearPending();
             return;
         }
 
         if (!m_pendingRelease.timeline()) {
             m_resource->error(WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_RELEASE_POINT, "Missing release timeline");
             state->rejected = true;
+            clearPending();
             return;
         }
 
         if (m_pendingAcquire.timeline() == m_pendingRelease.timeline() && m_pendingAcquire.point() >= m_pendingRelease.point()) {
             m_resource->error(WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_CONFLICTING_POINTS, "Acquire and release points are on the same timeline, and acquire >= release");
             state->rejected = true;
+            clearPending();
             return;
         }
 
@@ -134,6 +151,9 @@ CDRMSyncobjTimelineResource::CDRMSyncobjTimelineResource(UP<CWpLinuxDrmSyncobjTi
 }
 
 WP<CDRMSyncobjTimelineResource> CDRMSyncobjTimelineResource::fromResource(wl_resource* res) {
+    if (!res)
+        return {};
+
     auto resource = sc<CWpLinuxDrmSyncobjTimelineV1*>(wl_resource_get_user_data(res));
     auto data     = resource ? sc<CDRMSyncobjTimelineResource*>(resource->data()) : nullptr;
     return data ? data->m_self : WP<CDRMSyncobjTimelineResource>{};

@@ -3,6 +3,7 @@
 #include <vector>
 #include "WaylandProtocol.hpp"
 #include "../helpers/sync/SyncReleaser.hpp"
+#include "../helpers/sync/SyncTimeline.hpp"
 #include "linux-drm-syncobj-v1.hpp"
 #include "../helpers/signal/Signal.hpp"
 #include <hyprutils/os/FileDescriptor.hpp>
@@ -23,7 +24,7 @@ class CDRMSyncPointState {
     const uint64_t&                                  point();
     WP<CSyncTimeline>                                timeline();
     Hyprutils::Memory::CUniquePointer<CSyncReleaser> createSyncRelease();
-    WP<EventLoop::SReadableWaiter>                   addWaiter(std::function<void()>&& waiter);
+    CSyncTimeline::SWaiterResult                     addWaiter(std::function<void()>&& waiter);
     bool                                             committed();
     Hyprutils::OS::CFileDescriptor                   exportAsFD();
     void                                             signal();

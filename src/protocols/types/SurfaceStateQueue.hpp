@@ -18,6 +18,7 @@ class CSurfaceStateQueue {
     void              unlock(const WP<SSurfaceState>& state, eLockReason reason);
     void              unlockFence(const WP<SSurfaceState>& state);
     void              unlockFirst(eLockReason reason);
+    bool              hasLocked(eLockReason reason) const;
     void              tryProcess();
 
   private:

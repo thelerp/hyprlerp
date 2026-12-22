@@ -23,12 +23,23 @@ class CSyncTimeline {
     static SP<CSyncTimeline> create(int drmFD_, Hyprutils::OS::CFileDescriptor&& drmSyncobjFD);
     ~CSyncTimeline();
 
+    enum class eWaiterStatus : uint8_t {
+        ARMED = 0,
+        ALREADY_SIGNALED,
+        FAILED,
+    };
+
+    struct SWaiterResult {
+        eWaiterStatus                  status = eWaiterStatus::FAILED;
+        WP<EventLoop::SReadableWaiter> waiter;
+    };
+
     // check if the timeline point has been signaled
     // flags: DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT or DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE
     // std::nullopt on fail
     std::optional<bool>            check(uint64_t point, uint32_t flags);
 
-    WP<EventLoop::SReadableWaiter> addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags);
+    SWaiterResult                  addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags);
     Hyprutils::OS::CFileDescriptor exportAsSyncFileFD(uint64_t src);
     bool                           importFromSyncFileFD(uint64_t dst, Hyprutils::OS::CFileDescriptor& fd);
     bool                           transfer(SP<CSyncTimeline> from, uint64_t fromPoint, uint64_t toPoint);
