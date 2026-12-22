@@ -59,8 +59,14 @@ void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& 
         return;
 
     const auto ws = owner->presentation().workspace();
-    if (!ws || ws != m->m_activeWorkspace || ws->m_renderOffset->isBeingAnimated())
+    if (!ws || ws->m_alpha->value() < 1.F)
         return;
+
+    const bool wsSliding = ws->m_renderOffset->isBeingAnimated();
+    if (ws != m->m_activeWorkspace && !wsSliding)
+        return;
+
+    const Vector2D wsOffset = wsSliding ? ws->m_renderOffset->value() : Vector2D{};
 
     const bool  ownerFloating = owner->isFloating();
     const bool  ownerWsFs     = isWorkspaceFullscreenWindow(owner);
@@ -94,7 +100,9 @@ void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& 
             continue;
 
         CBox aboveBox = above->getWindowMainSurfaceBox();
-        aboveBox.translate(-m->m_position).scale(m->m_scale).round();
+        aboveBox.translate(wsOffset - m->m_position).scale(m->m_scale).round();
+        if (wsSliding)
+            aboveBox.expand(-1.0);
         if (aboveBox.empty())
             continue;
 
