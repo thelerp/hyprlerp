@@ -328,8 +328,14 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
     const float OVERALL_ALPHA = PSURFACE ? PSURFACE->m_overallOpacity : 1.F;
     const bool  WINDOWOPAQUE =
         m_data.pWindow && m_data.pWindow->wlSurface()->resource() == m_data.surface ? m_data.pWindow->presentation().opaque(m_data.workspacePresentation) : false;
-    const bool FORCE_RGBX      = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
-    const bool SURFACE_OPAQUE  = WINDOWOPAQUE || TEXTURE->m_opaque || FORCE_RGBX;
+    const bool FORCE_RGBX = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+    bool       FULL_OPAQUE_REGION = false;
+    if (!WINDOWOPAQUE && !TEXTURE->m_opaque && !FORCE_RGBX && m_data.surface && !m_data.surface->m_current.opaque.empty() && m_data.surface->m_current.size.x > 0 &&
+        m_data.surface->m_current.size.y > 0) {
+        const CBox surfBox = {{}, m_data.surface->m_current.size};
+        FULL_OPAQUE_REGION = CRegion{surfBox}.subtract(m_data.surface->m_current.opaque).empty();
+    }
+    const bool SURFACE_OPAQUE  = WINDOWOPAQUE || TEXTURE->m_opaque || FORCE_RGBX || FULL_OPAQUE_REGION;
     const bool HAS_EXPLICIT_FX = m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F;
     const bool BLUR            = m_data.blur && (!SURFACE_OPAQUE || HAS_EXPLICIT_FX || ALPHA < 1.F || OVERALL_ALPHA < 1.F);
 
