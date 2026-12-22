@@ -1469,6 +1469,9 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeP
 
     pWorkspace->m_events.activeChanged.emit();
 
+    if (!(flag & WORKSPACE_CHANGE_INTERNAL) && m_frameScheduler)
+        m_frameScheduler->notifyHeavyTransition();
+
     Render::renderer()->damageMonitor(m_self.lock());
 
     Animation::Workspace::setFullscreenFadeAnimation(

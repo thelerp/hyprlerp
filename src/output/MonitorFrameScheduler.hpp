@@ -31,6 +31,7 @@ namespace Monitor {
         void                    onInFenceWatchFired(uint64_t token);
         void                    onPresented(stc::time_point presentTime = stc::now());
         void                    onFrame();
+        void                    notifyHeavyTransition();
         void                    recordRenderTime(std::chrono::nanoseconds renderTime, stc::time_point now, bool fromGpu = false) {
             m_journal.record(renderTime, now, fromGpu);
         }

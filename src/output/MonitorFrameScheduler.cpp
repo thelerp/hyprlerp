@@ -317,6 +317,22 @@ void CMonitorFrameScheduler::onCompositeTimer() {
     executeFrame(true);
 }
 
+void CMonitorFrameScheduler::notifyHeavyTransition() {
+    // Full-screen transitions (such as workspace switches) invalidate prior
+    // small-damage render-time predictions: render immediately without JIT
+    // sleep and allow brief frame overlap while the GPU ramps clocks.
+    m_idleWakeGuardFrames = std::max(m_idleWakeGuardFrames, 2);
+
+    const auto PMONITOR = m_monitor.lock();
+    if (PMONITOR && PMONITOR->m_commitCoordinator && !PMONITOR->m_commitCoordinator->asyncEnabled())
+        m_tripleBufferFrames = std::max(m_tripleBufferFrames, 4);
+
+    if (m_compositeTimerArmed) {
+        cancelCompositeTimer();
+        m_hasTargetVBlank = false;
+    }
+}
+
 void CMonitorFrameScheduler::onFrame() {
     const auto PMONITOR = m_monitor.lock();
     if (!PMONITOR || !canRender())
