@@ -42,6 +42,7 @@ using namespace IPC::Socket1;
 
 static constexpr size_t REQUEST_LIMIT      = 1024 * 1024;
 static constexpr size_t FOLLOW_QUEUE_LIMIT = 64 * 1024;
+static constexpr size_t MAX_PEERS          = 128;
 
 static int              onServerEvent(int fd, uint32_t mask, void* data) {
     return rc<CUnixImpl*>(data)->onServerEvent(mask);
@@ -70,6 +71,13 @@ CUnixPeer::CUnixPeer(CFileDescriptor&& fd, pid_t pid, CUnixImpl& parent) :
 }
 
 CUnixPeer::~CUnixPeer() {
+    if (m_requestTimer) {
+        m_requestTimer->cancel();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_requestTimer);
+        m_requestTimer.reset();
+    }
+
     if (m_state == eState::FOLLOWING)
         Log::SRollingLogFollow::get().stopFor(m_fd.get());
 
@@ -137,7 +145,12 @@ bool CUnixPeer::readRequest(std::string& request) {
         return true;
 
     request = std::move(m_input);
-    m_requestTimer.reset();
+    if (m_requestTimer) {
+        m_requestTimer->cancel();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_requestTimer);
+        m_requestTimer.reset();
+    }
     m_state = eState::DEFERRED;
     updateMask(0);
     return true;
@@ -222,7 +235,12 @@ CUnixImpl::CUnixImpl() : m_socket(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | S
 
 CUnixImpl::~CUnixImpl() {
     m_peers.clear();
-    m_followTimer.reset();
+    if (m_followTimer) {
+        m_followTimer->cancel();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_followTimer);
+        m_followTimer.reset();
+    }
 
     if (m_eventSource)
         wl_event_source_remove(m_eventSource);
@@ -289,6 +307,11 @@ int CUnixImpl::onServerEvent(uint32_t mask) {
             if (errno == EINTR)
                 continue;
             break;
+        }
+
+        if (m_peers.size() >= MAX_PEERS) {
+            LOG(Log::WARN, "[Socket1::Unix] rejecting connection: max peers ({}) reached", MAX_PEERS);
+            continue;
         }
 
         const auto PID  = peerPid(connection.get());

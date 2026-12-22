@@ -7,6 +7,8 @@
 #include <hyprutils/os/FileDescriptor.hpp>
 #include <wayland-server-core.h>
 
+#include <deque>
+#include <string>
 #include <vector>
 
 namespace IPC::Socket2 {
@@ -17,13 +19,14 @@ namespace IPC::Socket2 {
 
         virtual size_t id() const override;
 
+        bool           good() const;
         bool           flush();
         size_t         queueSize() const;
         bool           addEvent(const SP<std::string>&);
 
       private:
         Hyprutils::OS::CFileDescriptor m_fd;
-        std::vector<SP<std::string>>   m_events;
+        std::deque<SP<std::string>>    m_events;
         wl_event_source*               m_eventSource = nullptr;
         size_t                         m_writeOffset = 0;
     };
@@ -44,6 +47,7 @@ namespace IPC::Socket2 {
 
         Hyprutils::OS::CFileDescriptor m_socket;
         wl_event_source*               m_eventSource = nullptr;
+        std::string                    m_socketPath;
 
         std::vector<SP<CUnixPeer>>     m_peers;
     };

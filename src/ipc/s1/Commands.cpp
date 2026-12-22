@@ -2152,9 +2152,12 @@ static std::string lerpDockRectRequest(eHyprCtlOutputFormat, std::string args) {
 
     double x = 0.0, w = 0.0, h = 0.0;
     try {
-        x = std::stod(first);
+        size_t parsedLen = 0;
+        x                = std::stod(first, &parsedLen);
+        if (parsedLen != first.size())
+            return "invalid";
     } catch (...) { return "invalid"; }
-    if (!(iss >> w >> h) || h <= 0.0)
+    if (!(iss >> w >> h) || !std::isfinite(x) || !std::isfinite(w) || !std::isfinite(h) || w < 0.0 || h <= 0.0 || std::abs(x) > 1e6 || w > 1e6 || h > 1e6)
         return "invalid";
 
     const bool busy = Desktop::dockOcclusion()->setRect(monName, x, w, h);

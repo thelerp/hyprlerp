@@ -3,7 +3,7 @@
 #include "../../Compositor.hpp"
 
 #include <algorithm>
-#include <netinet/in.h>
+#include <cerrno>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -14,6 +14,8 @@ using namespace Hyprutils::OS;
 
 using namespace IPC;
 using namespace IPC::Socket2;
+
+static constexpr size_t MAX_PEERS = 128;
 
 static int onClientEvent(int fd, uint32_t mask, void* data) {
     return rc<CUnixImpl*>(data)->onClientEvent(fd, mask);
@@ -37,6 +39,10 @@ size_t CUnixPeer::id() const {
     return m_fd.isValid() ? sc<size_t>(m_fd.get()) : sc<size_t>(0);
 }
 
+bool CUnixPeer::good() const {
+    return m_fd.isValid() && m_eventSource;
+}
+
 bool CUnixPeer::flush() {
     while (!m_events.empty()) {
         const auto& event     = m_events.front();
@@ -49,7 +55,7 @@ bool CUnixPeer::flush() {
                 return true;
 
             m_writeOffset = 0;
-            m_events.erase(m_events.begin());
+            m_events.pop_front();
             continue;
         }
 
@@ -103,9 +109,14 @@ CUnixImpl::CUnixImpl() : m_socket(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | S
         return;
     }
 
+    m_socketPath = PATH;
+
     // 10 max queued.
     if (listen(m_socket.get(), 10) < 0) {
         LOG(Log::ERR, "[Socket2::UnixImpl] Couldn't listen on the Hyprland Socket 2. (4) IPC will not work.");
+        unlink(m_socketPath.c_str());
+        m_socketPath.clear();
+        m_socket.reset();
         return;
     }
 
@@ -113,8 +124,13 @@ CUnixImpl::CUnixImpl() : m_socket(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | S
 }
 
 CUnixImpl::~CUnixImpl() {
+    m_peers.clear();
+
     if (m_eventSource)
         wl_event_source_remove(m_eventSource);
+
+    if (!m_socketPath.empty())
+        unlink(m_socketPath.c_str());
 }
 
 int CUnixImpl::onServerEvent(int fd, uint32_t mask) {
@@ -128,23 +144,28 @@ int CUnixImpl::onServerEvent(int fd, uint32_t mask) {
         return 0;
     }
 
-    sockaddr_in     clientAddress;
-    socklen_t       clientSize = sizeof(clientAddress);
-    CFileDescriptor acceptedConnection{accept4(m_socket.get(), rc<sockaddr*>(&clientAddress), &clientSize, SOCK_CLOEXEC | SOCK_NONBLOCK)};
-    if (!acceptedConnection.isValid()) {
-        if (errno != EAGAIN) {
-            LOG(Log::ERR, "[Socket2::UnixImpl] failed receiving connection, errno: {}", errno);
-            wl_event_source_remove(m_eventSource);
-            m_eventSource = nullptr;
-            m_socket.reset();
+    while (true) {
+        CFileDescriptor acceptedConnection{accept4(m_socket.get(), nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK)};
+        if (!acceptedConnection.isValid()) {
+            if (errno == EINTR)
+                continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                LOG(Log::WARN, "[Socket2::UnixImpl] transient accept4 error: {}", strerror(errno));
+            break;
         }
 
-        return 0;
+        if (m_peers.size() >= MAX_PEERS) {
+            LOG(Log::WARN, "[Socket2::UnixImpl] rejecting connection: max peers ({}) reached", MAX_PEERS);
+            continue;
+        }
+
+        auto peer = makeShared<CUnixPeer>(std::move(acceptedConnection), this);
+        if (!peer->good())
+            continue;
+
+        LOG(Log::DEBUG, "[Socket2::UnixImpl] accepted a new client at FD {}", peer->id());
+        m_peers.emplace_back(std::move(peer));
     }
-
-    LOG(Log::DEBUG, "[Socket2::UnixImpl] accepted a new client at FD {}", acceptedConnection.get());
-
-    m_peers.emplace_back(makeShared<CUnixPeer>(std::move(acceptedConnection), this));
 
     return 0;
 }

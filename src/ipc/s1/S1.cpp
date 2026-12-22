@@ -12,8 +12,9 @@
 
 using namespace IPC::Socket1;
 
-static constexpr std::string_view BATCH_TOKEN     = "[[BATCH]]";
-static constexpr std::string_view BATCH_DELIMITER = "\n\n\n";
+static constexpr std::string_view BATCH_TOKEN        = "[[BATCH]]";
+static constexpr std::string_view BATCH_DELIMITER    = "\n\n\n";
+static constexpr size_t           MAX_BATCH_COMMANDS = 256;
 
 SResponse::SResponse() : result(std::string{}) {
     ;
@@ -135,6 +136,10 @@ SResponse CSocket1::dispatchBatch(std::string request, pid_t pid) {
     for (size_t i = 0; i <= request.size(); ++i) {
         const bool atEnd = i == request.size();
         if (atEnd || request[i] == ';') {
+            if (commands.size() >= MAX_BATCH_COMMANDS) {
+                LOG(Log::WARN, "Socket1 batch request exceeded max command limit ({})", MAX_BATCH_COMMANDS);
+                return "too many commands in batch";
+            }
             commands.emplace_back(Hyprutils::String::trim(parsedCommand.str()));
             parsedCommand.str("");
             parsedCommand.clear();
@@ -142,10 +147,11 @@ SResponse CSocket1::dispatchBatch(std::string request, pid_t pid) {
         }
 
         if (request[i] == '\\') {
-            if (i < request.size() && (request[i + 1] == '\\' || request[i + 1] == ';'))
+            if (i + 1 < request.size() && (request[i + 1] == '\\' || request[i + 1] == ';'))
                 ++i;
             else
-                LOG(Log::ERR, "Malformed socket1 request: invalid escape sequence {} at position {}, using it verbatim", std::string_view(request).substr(i, 2), i);
+                LOG(Log::ERR, "Malformed socket1 request: invalid escape sequence {} at position {}, using it verbatim",
+                    std::string_view(request).substr(i, std::min<size_t>(2, request.size() - i)), i);
         }
         parsedCommand << request[i];
     }
