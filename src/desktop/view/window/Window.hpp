@@ -338,6 +338,7 @@ namespace Desktop::View {
         bool             m_selfFramedCSD = false;
         SCsdContentInset m_csdContentInset;
         Vector2D         m_lastMaximizedSize;
+        Vector2D         m_lastCommittedClientSize;
 
       private:
         struct SPendingGeometry {
@@ -381,6 +382,8 @@ namespace Desktop::View {
         void         onMoveRequest();
         void         onResizeRequest(eBackendResizeEdge edge);
         void         unmanagedSetGeometry(const CBox& box);
+        Vector2D     committedClientSize() const;
+        void         applyClientInitiatedFloatingSize(const Vector2D& clientSize);
         virtual void onInputBlockStateUpdated(bool blocked) override;
         // For hidden windows and stuff
         bool        m_hidden    = false;

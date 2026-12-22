@@ -130,6 +130,7 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
     m_listeners.map     = resource->m_events.map.listen([this] {
         m_mapped                       = true;
         m_awaitingCommitAfterResizeAck = false;
+        m_lastCommitWasPendingResize   = false;
         updateGeometry(true);
         updateGeometryHints();
         updateTraits(true);
@@ -140,6 +141,7 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         m_events.unmap.emit();
         m_initialCommit                = true;
         m_awaitingCommitAfterResizeAck = false;
+        m_lastCommitWasPendingResize   = false;
         m_pendingReportedSize.reset();
         m_configureAcks.clear();
     });
@@ -147,6 +149,7 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         const bool INITIAL             = m_initialCommit;
         const bool WAS_PENDING         = hasPendingResize();
         m_awaitingCommitAfterResizeAck = false;
+        m_lastCommitWasPendingResize   = WAS_PENDING;
 
         updateGeometry(true);
         updateGeometryHints();
@@ -157,7 +160,8 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
             m_reportedSize = SURFACE->m_current.ackedSize;
 
         m_events.commit.emit(INITIAL);
-        m_initialCommit = false;
+        m_initialCommit              = false;
+        m_lastCommitWasPendingResize = false;
 
         if (WAS_PENDING && !hasPendingResize()) {
             m_events.resizeSettled.emit();
@@ -174,6 +178,7 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         m_destroyed                    = true;
         m_mapped                       = false;
         m_awaitingCommitAfterResizeAck = false;
+        m_lastCommitWasPendingResize   = false;
         m_listeners                    = {};
         m_events.destroy.emit();
     });
@@ -276,6 +281,19 @@ bool CWaylandBackend::clientDecorated() const {
 
 bool CWaylandBackend::hasPendingResize() const {
     return m_configureAcks.hasSized() || m_awaitingCommitAfterResizeAck;
+}
+
+bool CWaylandBackend::lastCommitWasPendingResize() const {
+    return m_lastCommitWasPendingResize;
+}
+
+void CWaylandBackend::syncCommittedClientSize(const Vector2D& size) {
+    const Vector2D FLOORED = size.floor();
+    m_reportedSize         = FLOORED;
+    if (const auto SURFACE = surface()) {
+        SURFACE->m_current.ackedSize = FLOORED;
+        SURFACE->m_pending.ackedSize = FLOORED;
+    }
 }
 
 SClientGeometry CWaylandBackend::geometry() const {

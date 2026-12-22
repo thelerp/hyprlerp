@@ -21,6 +21,8 @@ namespace Desktop::View {
         bool                   initialCommit() const override;
         bool                   clientDecorated() const override;
         bool                   hasPendingResize() const override;
+        bool                   lastCommitWasPendingResize() const override;
+        void                   syncCommittedClientSize(const Vector2D& size) override;
         SClientGeometry        geometry() const override;
         SGeometryHints         geometryHints(eBackendState state) const override;
         SBackendMetadata       metadata() const override;
@@ -66,6 +68,7 @@ namespace Desktop::View {
         bool                       m_mapped                       = false;
         bool                       m_initialCommit                = true;
         bool                       m_awaitingCommitAfterResizeAck = false;
+        bool                       m_lastCommitWasPendingResize   = false;
 
         SClientGeometry            m_geometry;
         SGeometryHints             m_currentGeometryHints;

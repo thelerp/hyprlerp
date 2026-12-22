@@ -1581,6 +1581,9 @@ void CWindow::mapWindow() {
 
     updateWindowData();
 
+    if (!m_backend->isX11())
+        m_lastCommittedClientSize = committedClientSize();
+
     if (m_target->floating()) {
         // all new floating windows are allowed over existing FS windows.
         m_fullscreenPolicy->setAllowedOverFullscreen(true);
@@ -1841,7 +1844,8 @@ void CWindow::unmapWindow() {
     Render::renderer()->damageWindow(m_self.lock());
 
     // do this after onWindowRemoved because otherwise it'll think the window is invalid
-    m_isMapped = false;
+    m_isMapped                = false;
+    m_lastCommittedClientSize = {};
 
     // refocus on a new window if needed
     if (wasLastWindow) {
@@ -1954,10 +1958,29 @@ void CWindow::commitWindow(bool initialCommit) {
     if (!m_isMapped || isHidden())
         return;
 
-    if (!m_backend->isX11() && !Fullscreen::controller()->isFullscreen(m_self.lock()) && m_target->floating()) {
-        const auto HINTS = m_backend->geometryHints(eBackendState::BACKEND_STATE_CURRENT);
-        if (clampWindowSize(HINTS.minSize, HINTS.maxSize))
-            Render::renderer()->damageWindow(m_self.lock());
+    if (!m_backend->isX11()) {
+        const Vector2D COMMITTED_SIZE   = committedClientSize();
+        const bool     HAS_VALID_SIZE   = COMMITTED_SIZE.x >= 5.0 && COMMITTED_SIZE.y >= 5.0;
+        const bool     IS_FLOATING_IDLE = !Fullscreen::controller()->isFullscreen(m_self.lock()) && m_target->floating() && !m_sizeChangePending &&
+            !m_presentation->animatingIn() && (!Layout::mgr() || !Layout::mgr()->dragController() || Layout::mgr()->dragController()->target() != m_target);
+        const bool     STILL_PENDING    = m_backend->hasPendingResize();
+        const bool     WAS_PENDING      = m_backend->lastCommitWasPendingResize();
+
+        if (!IS_FLOATING_IDLE || WAS_PENDING || STILL_PENDING || !HAS_VALID_SIZE) {
+            if (HAS_VALID_SIZE && !STILL_PENDING)
+                m_lastCommittedClientSize = COMMITTED_SIZE;
+        } else if (m_lastCommittedClientSize.x < 5.0 || m_lastCommittedClientSize.y < 5.0) {
+            m_lastCommittedClientSize = COMMITTED_SIZE;
+        } else if (std::abs(COMMITTED_SIZE.x - m_lastCommittedClientSize.x) > 1.0 || std::abs(COMMITTED_SIZE.y - m_lastCommittedClientSize.y) > 1.0) {
+            m_lastCommittedClientSize = COMMITTED_SIZE;
+            applyClientInitiatedFloatingSize(COMMITTED_SIZE);
+        }
+
+        if (!Fullscreen::controller()->isFullscreen(m_self.lock()) && m_target->floating()) {
+            const auto HINTS = m_backend->geometryHints(eBackendState::BACKEND_STATE_CURRENT);
+            if (clampWindowSize(HINTS.minSize, HINTS.maxSize))
+                Render::renderer()->damageWindow(m_self.lock());
+        }
     }
 
     if (!m_workspace->visible())
@@ -2061,6 +2084,78 @@ void CWindow::onResizeRequest(eBackendResizeEdge edge) {
 void CWindow::onGeometryChanged(const CBox& box) {
     if (m_backend->isX11() && m_backend->traits().overrideRedirect)
         unmanagedSetGeometry(box);
+}
+
+Vector2D CWindow::committedClientSize() const {
+    const CBox GEOM = effectiveClientGeometry();
+    if (GEOM.w >= 1.0 && GEOM.h >= 1.0)
+        return GEOM.size();
+
+    const auto SURF = m_wlSurface ? m_wlSurface->resource() : nullptr;
+    if (!SURF || SURF->m_current.size.x < 1.0 || SURF->m_current.size.y < 1.0)
+        return {};
+
+    return SURF->m_current.size;
+}
+
+void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
+    const Vector2D GOAL_SIZE = size(GEOMETRIC_GOAL);
+    const Vector2D LO        = minSize().value_or(Vector2D{MIN_WINDOW_SIZE, MIN_WINDOW_SIZE}).getComponentMax({MIN_WINDOW_SIZE, MIN_WINDOW_SIZE});
+    Vector2D       hi        = maxSize().value_or(Vector2D{INFINITY, INFINITY}).getComponentMax(LO);
+
+    const auto     SPACE     = m_target ? m_target->space() : nullptr;
+    const CBox     WORK_AREA = SPACE ? SPACE->workArea(true) : CBox{};
+    const auto     EXTENTS   = getWindowExtentsUnified(RESERVED_EXTENTS | INPUT_EXTENTS);
+
+    if (WORK_AREA.w > MIN_WINDOW_SIZE && WORK_AREA.h > MIN_WINDOW_SIZE) {
+        const Vector2D ROOM = (WORK_AREA.size() - EXTENTS.topLeft - EXTENTS.bottomRight).getComponentMax(LO);
+        hi                  = hi.clamp(LO, ROOM).getComponentMax(LO);
+    }
+
+    const Vector2D NEW_SIZE = clientSize.clamp(LO, hi).round();
+    if (std::abs(NEW_SIZE.x - GOAL_SIZE.x) <= 1.0 && std::abs(NEW_SIZE.y - GOAL_SIZE.y) <= 1.0)
+        return;
+
+    const Vector2D GOAL_POS = position(GEOMETRIC_GOAL);
+    // Keep horizontally centered so header mode switchers stay under the pointer, and top-edge anchored.
+    Vector2D       newPos   = {GOAL_POS.x + std::round((GOAL_SIZE.x - NEW_SIZE.x) / 2.0), GOAL_POS.y};
+
+    if (!WORK_AREA.empty()) {
+        const double LEFT_EDGE   = WORK_AREA.x + EXTENTS.topLeft.x;
+        const double RIGHT_EDGE  = WORK_AREA.x + WORK_AREA.w - EXTENTS.bottomRight.x;
+        const double TOP_EDGE    = WORK_AREA.y + EXTENTS.topLeft.y;
+        const double BOTTOM_EDGE = WORK_AREA.y + WORK_AREA.h - EXTENTS.bottomRight.y;
+
+        if (GOAL_POS.x >= LEFT_EDGE - 1.0 && newPos.x < LEFT_EDGE)
+            newPos.x = LEFT_EDGE;
+        if (GOAL_POS.x + GOAL_SIZE.x <= RIGHT_EDGE + 1.0 && newPos.x + NEW_SIZE.x > RIGHT_EDGE)
+            newPos.x = std::max(LEFT_EDGE, RIGHT_EDGE - NEW_SIZE.x);
+        if (GOAL_POS.y + GOAL_SIZE.y <= BOTTOM_EDGE + 1.0 && newPos.y + NEW_SIZE.y > BOTTOM_EDGE)
+            newPos.y = std::max(TOP_EDGE, BOTTOM_EDGE - NEW_SIZE.y);
+    }
+
+    const CBox NEW_BOX{newPos, NEW_SIZE};
+
+    Render::renderer()->damageWindow(m_self.lock());
+
+    if (!Layout::mgr()->setClientGeom(NEW_BOX, m_target))
+        m_target->setPositionGlobal(NEW_BOX);
+
+    m_target->warpPositionSize();
+    if (m_pendingGeometry)
+        flushPendingGeometry();
+
+    // Keep reportedSize()/ackedSize aligned immediately with the buffer the client already committed
+    // so SurfacePassElement doesn't treat a shrink as a stale small surface for one frame.
+    Vector2D ackSize = size(GEOMETRIC_GOAL);
+    if (csdContentInsetActive()) {
+        ackSize.x += m_csdContentInset.left + m_csdContentInset.right;
+        ackSize.y += m_csdContentInset.top + m_csdContentInset.bottom;
+    }
+    m_backend->syncCommittedClientSize(ackSize);
+
+    m_presentation->updateDecorations();
+    Render::renderer()->damageWindow(m_self.lock());
 }
 
 void CWindow::unmanagedSetGeometry(const CBox& box) {

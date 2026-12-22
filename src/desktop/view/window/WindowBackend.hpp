@@ -126,6 +126,10 @@ namespace Desktop::View {
             return traits().csd;
         }
         virtual bool             hasPendingResize() const                 = 0;
+        virtual bool             lastCommitWasPendingResize() const {
+            return false;
+        }
+        virtual void             syncCommittedClientSize(const Vector2D&) {}
         virtual SClientGeometry  geometry() const                         = 0;
         virtual SGeometryHints   geometryHints(eBackendState state) const = 0;
         virtual SBackendMetadata metadata() const                         = 0;
