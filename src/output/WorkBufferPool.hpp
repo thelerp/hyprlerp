@@ -4,6 +4,7 @@
 #include "../helpers/cm/ColorManagement.hpp"
 #include "../helpers/memory/Memory.hpp"
 #include "../helpers/time/Time.hpp"
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -18,7 +19,8 @@ namespace Render {
 namespace Monitor {
     class CWorkBufferPool {
       public:
-        static constexpr uint64_t BYTE_LIMIT = 256ULL * 1024ULL * 1024ULL;
+        static constexpr uint64_t             BYTE_LIMIT   = 256ULL * 1024ULL * 1024ULL;
+        static constexpr std::chrono::seconds IDLE_TIMEOUT = std::chrono::seconds(60);
 
         CWorkBufferPool(std::function<SP<Render::IFramebuffer>()> createBuffer, std::function<void()> prepareRelease, uint64_t byteLimit = BYTE_LIMIT);
         ~CWorkBufferPool();

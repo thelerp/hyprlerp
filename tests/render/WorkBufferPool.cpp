@@ -102,7 +102,7 @@ namespace Monitor {
 
         void age(CWorkBufferPool& pool) {
             for (auto& resource : pool.m_resources)
-                resource.idleSince = Time::steadyNow() - 6s;
+                resource.idleSince = Time::steadyNow() - (CWorkBufferPool::IDLE_TIMEOUT + 1s);
         }
 
         void tick(CWorkBufferPool& pool) {

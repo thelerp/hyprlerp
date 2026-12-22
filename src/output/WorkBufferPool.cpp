@@ -10,8 +10,7 @@ using namespace Monitor;
 using namespace std::chrono_literals;
 
 static constexpr size_t        MAX_WORK_BUFFERS = 8;
-static constexpr auto          IDLE_TIMEOUT     = 5s;
-static constexpr auto          POLL_INTERVAL    = 1s;
+static constexpr auto          POLL_INTERVAL    = 5s;
 
 static std::optional<uint64_t> bufferBytes(const Vector2D& size, DRMFormat format, uint64_t limit) {
     // Validate before converting the floating-point dimensions to alloc()'s ints.
