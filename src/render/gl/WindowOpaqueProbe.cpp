@@ -6,19 +6,24 @@
 #include "../../desktop/view/window/Window.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../OpenGL.hpp"
+#include "../Renderer.hpp"
 
 #include <GLES3/gl32.h>
 
 #include <algorithm>
+#include <chrono>
 #include <optional>
 #include <unordered_map>
 
 namespace Render::GL::WindowOpaqueProbe {
 
     namespace {
+        using Clock = std::chrono::steady_clock;
+
         constexpr int         POOL_STEP           = 8; // 8x8 per pass -> 2 passes = 64x64 tiles
         constexpr int         MIN_WINDOW_DIM      = 128;
         constexpr int         STABLE_FRAMES_REQ   = 4;
+        constexpr auto        REVERIFY_INTERVAL   = std::chrono::milliseconds(120);
         constexpr size_t      MAX_TRACKED_WINDOWS = 64;
 
         constexpr const char* POOL_VERT_SRC = R"(#version 310 es
@@ -82,8 +87,11 @@ void main() {
             Vector2D            jobBufSize = {};
             std::optional<CBox> jobCrop;
 
-            bool                probed   = false;
-            bool                isOpaque = false;
+            bool                probed              = false;
+            bool                isOpaque            = false;
+            bool                everSeenTranslucent = false;
+            bool                needsReverify       = false;
+            Clock::time_point   lastVerify          = {};
         };
 
         std::unordered_map<uintptr_t, SWindowOpaqueEntry> g_entries;
@@ -151,14 +159,25 @@ void main() {
             const bool                mappedOk = entry.job.mapAndRead([&](const uint8_t* mapped) { allOpaq = isGridAllOpaque(mapped, entry.gridW, entry.gridH); });
 
             const uint64_t            jobSerial  = entry.jobSerial;
-            const uint32_t            jobTexID   = entry.jobTexID;
             const Vector2D            jobBufSize = entry.jobBufSize;
             const std::optional<CBox> jobCrop    = entry.jobCrop;
             releaseJobGL(entry);
 
-            if (mappedOk && jobSerial == entry.commitSerial && jobTexID == entry.texID && jobBufSize == entry.bufSize && jobCrop == entry.crop) {
-                entry.isOpaque = allOpaq;
-                entry.probed   = true;
+            if (mappedOk && jobBufSize == entry.bufSize && jobCrop == entry.crop) {
+                const bool wasOpaque = entry.probed && entry.isOpaque;
+                if (!allOpaq)
+                    entry.everSeenTranslucent = true;
+                entry.isOpaque       = allOpaq;
+                entry.probed         = true;
+                entry.lastVerify     = Clock::now();
+                entry.needsReverify  = (jobSerial != entry.commitSerial);
+
+                // If a previously-opaque window genuinely became translucent, damage it so
+                // backdrop/blur behind it renders on the next frame.
+                if (wasOpaque && !allOpaq) {
+                    if (const auto win = entry.window.lock(); win && Render::renderer())
+                        Render::renderer()->damageWindow(win);
+                }
             }
         }
 
@@ -271,16 +290,36 @@ void main() {
         const uint64_t            serial = surface->commitSerial();
         const std::optional<CBox> crop   = window->clientGeometryCrop();
 
-        if (entry.commitSerial != serial || entry.texID != tex->m_texID || entry.bufSize != tex->m_size || entry.crop != crop) {
+        if (entry.bufSize != tex->m_size || entry.crop != crop) {
             releaseJobGL(entry);
+            entry.commitSerial  = serial;
+            entry.texID         = tex->m_texID;
+            entry.bufSize       = tex->m_size;
+            entry.crop          = crop;
+            entry.stableFrames  = 0;
+            entry.probed        = false;
+            entry.isOpaque      = false;
+            entry.needsReverify = false;
+            entry.lastVerify    = {};
+            return;
+        }
+
+        if (entry.commitSerial != serial || entry.texID != tex->m_texID) {
             entry.commitSerial = serial;
             entry.texID        = tex->m_texID;
-            entry.bufSize      = tex->m_size;
-            entry.crop         = crop;
-            entry.stableFrames = 0;
-            entry.probed       = false;
-            entry.isOpaque     = false;
-            return;
+            if (entry.everSeenTranslucent) {
+                // Windows known to dynamically animate between solid and translucent (e.g.
+                // frosted active sidebars) must drop optimistic opacity immediately on commit
+                // so fade-to-glass animations blur from Frame 0 without popping.
+                releaseJobGL(entry);
+                entry.stableFrames  = 0;
+                entry.probed        = false;
+                entry.isOpaque      = false;
+                entry.needsReverify = false;
+                return;
+            }
+            if (entry.probed)
+                entry.needsReverify = true;
         }
 
         if (entry.job.active()) {
@@ -288,8 +327,14 @@ void main() {
             return;
         }
 
-        if (entry.probed)
+        if (entry.probed) {
+            if (!entry.needsReverify)
+                return;
+            if ((Clock::now() - entry.lastVerify) < REVERIFY_INTERVAL)
+                return;
+            kickProbe(surface, tex, entry);
             return;
+        }
 
         ++entry.stableFrames;
         if (entry.stableFrames < STABLE_FRAMES_REQ)
@@ -317,7 +362,11 @@ void main() {
         if (entry.window.expired() || entry.window.lock() != window)
             return false;
         const auto crop = window->clientGeometryCrop();
-        return entry.probed && entry.isOpaque && entry.commitSerial == surface->commitSerial() && entry.texID == tex->m_texID && entry.bufSize == tex->m_size && entry.crop == crop;
+        if (!entry.probed || !entry.isOpaque || entry.bufSize != tex->m_size || entry.crop != crop)
+            return false;
+        if (entry.everSeenTranslucent && (entry.commitSerial != surface->commitSerial() || entry.texID != tex->m_texID))
+            return false;
+        return true;
     }
 
     void cleanup() {
