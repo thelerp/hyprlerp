@@ -27,6 +27,7 @@ namespace EventLoop {
     class CEventLoopTimer;
 }
 class CMonitorWindowTransactionTest;
+class CWindowTargetAndDragTest;
 
 namespace Config {
     class CWorkspaceRule;
@@ -305,6 +306,7 @@ namespace Desktop::View {
         const SCsdContentInset&     csdContentInset() const;
         bool                        csdContentInsetActive() const;
         bool                        hasPendingCsdInsetResize() const;
+        Vector2D                    expectedConfiguredClientSize() const;
         void                        setCsdContentInset(const SCsdContentInset& inset);
         void                        noteMaximizedGoalSize(const Vector2D& size);
         void                        setMinimized(bool minimized);
@@ -365,6 +367,7 @@ namespace Desktop::View {
 
         friend class Monitor::CMonitorWindowTransaction;
         friend class ::CMonitorWindowTransactionTest;
+        friend class ::CWindowTargetAndDragTest;
 
         void         initialize();
         void         attachBackendListeners();

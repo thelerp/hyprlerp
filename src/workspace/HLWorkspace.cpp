@@ -102,8 +102,10 @@ void Workspace::CHLWorkspace::init(PHLWORKSPACE self) {
             Config::Supplementary::executor()->spawnWithRules(*cmd, self);
 
     LOG(Log::DEBUG, "Creating workspace {}", addressableName());
-    IPC::Socket2::sock()->postEvent({.event = "createworkspace", .data = addressableName()});
-    IPC::Socket2::sock()->postEvent({.event = "createworkspacev2", .data = std::format("{},{}", addressableName(), displayName())});
+    if (IPC::Socket2::sock()) {
+        IPC::Socket2::sock()->postEvent({.event = "createworkspace", .data = addressableName()});
+        IPC::Socket2::sock()->postEvent({.event = "createworkspacev2", .data = std::format("{},{}", addressableName(), displayName())});
+    }
     Event::bus()->m_events.workspace.createdEarly.emit(self);
 }
 

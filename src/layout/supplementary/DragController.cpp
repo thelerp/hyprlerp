@@ -22,6 +22,8 @@
 #include "../../render/Renderer.hpp"
 #include "../../state/MonitorState.hpp"
 
+#include <cmath>
+#include <limits>
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <string_view>
 
@@ -91,19 +93,23 @@ CDragStateController::~CDragStateController() {
 void CDragStateController::clearResizeGate() {
     m_pendingResizePos.reset();
     m_lastResizeTime.reset();
+    m_lastApplyTime.reset();
+    m_lastMotionSampleTime.reset();
+    m_totalMotionDeltaMs = 0.0;
     m_resizeReplayLock.reset();
     if (m_resizeTimeoutTimer)
         m_resizeTimeoutTimer->updateTimeout(std::nullopt);
 }
 
-void CDragStateController::armResizeTimeout() {
+void CDragStateController::armResizeTimeout(Time::steady_dur timeout) {
     if (!m_resizeTimeoutTimer) {
-        m_resizeTimeoutTimer = makeShared<EventLoop::CEventLoopTimer>(RESIZE_GATE_TIMEOUT, [this](SP<EventLoop::CEventLoopTimer>, void*) { onResizeTimeout(); }, nullptr);
-        EventLoop::mgr()->addTimer(m_resizeTimeoutTimer);
+        m_resizeTimeoutTimer = makeShared<EventLoop::CEventLoopTimer>(timeout, [this](SP<EventLoop::CEventLoopTimer>, void*) { onResizeTimeout(); }, nullptr);
+        if (EventLoop::mgr())
+            EventLoop::mgr()->addTimer(m_resizeTimeoutTimer);
         return;
     }
 
-    m_resizeTimeoutTimer->updateTimeout(RESIZE_GATE_TIMEOUT);
+    m_resizeTimeoutTimer->updateTimeout(timeout);
 }
 
 void CDragStateController::onResizeTimeout() {
@@ -516,53 +522,67 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
         m_events.motion.emit();
     }
 
-    static auto TIMER = std::chrono::steady_clock::now(), MSTIMER = TIMER;
-
+    const auto  NOW         = Time::steadyNow();
     const auto  DELTA       = Vector2D(mousePos.x - m_beginDragXY.x, mousePos.y - m_beginDragXY.y);
     const auto  TICKDELTA   = Vector2D(mousePos.x - m_lastDragXY.x, mousePos.y - m_lastDragXY.y);
     const bool  RESIZE_MODE = isResizeMode(m_dragMode);
     const auto  DRAG_WINDOW = DRAGGINGTARGET->window();
 
     if (RESIZE_MODE && !bypassGate && DRAG_WINDOW && DRAG_WINDOW->backend().hasPendingResize() && m_lastResizeTime.has_value() &&
-        Time::steadyNow() - *m_lastResizeTime < RESIZE_GATE_TIMEOUT) {
+        NOW - *m_lastResizeTime < RESIZE_GATE_TIMEOUT) {
         m_pendingResizePos = mousePos;
+        if (armTimeout && (!m_resizeTimeoutTimer || !m_resizeTimeoutTimer->armed()))
+            armResizeTimeout(RESIZE_GATE_TIMEOUT);
         return;
     }
 
-    static auto SNAPENABLED = CConfigValue<Config::BOOL>("general:snap:enabled");
+    static auto  SNAPENABLED = CConfigValue<Config::BOOL>("general:snap:enabled");
 
-    const auto  TIMERDELTA    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - TIMER).count();
-    const auto  MSDELTA       = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - MSTIMER).count();
-    const auto  MSMONITOR     = 1000.0 / (Render::renderer()->m_mostHzMonitor ? Render::renderer()->m_mostHzMonitor->m_refreshRate : 60.0);
-    static int  totalMs       = 0;
-    bool        canSkipUpdate = true;
+    const double TIMERDELTA_MS = m_lastApplyTime.has_value()
+        ? std::chrono::duration<double, std::milli>(NOW - *m_lastApplyTime).count()
+        : std::numeric_limits<double>::infinity();
+    const double MSDELTA_MS = m_lastMotionSampleTime.has_value()
+        ? std::chrono::duration<double, std::milli>(NOW - *m_lastMotionSampleTime).count()
+        : 0.0;
 
-    MSTIMER = std::chrono::steady_clock::now();
+    PHLMONITOR   rateMonitor = (DRAG_WINDOW && DRAG_WINDOW->m_monitor) ? DRAG_WINDOW->m_monitor.lock() : nullptr;
+    if (!rateMonitor && Render::renderer())
+        rateMonitor = Render::renderer()->m_mostHzMonitor.lock();
+    const double REFRESH_HZ    = (rateMonitor && rateMonitor->m_refreshRate > 0.f) ? sc<double>(rateMonitor->m_refreshRate) : 60.0;
+    const double MSMONITOR     = 1000.0 / REFRESH_HZ;
+    bool         canSkipUpdate = true;
+
+    m_lastMotionSampleTime = NOW;
 
     if (m_mouseMoveEventCount == 1)
-        totalMs = 0;
+        m_totalMotionDeltaMs = 0.0;
 
     if (MSMONITOR > 16.0) {
-        totalMs += MSDELTA < MSMONITOR ? MSDELTA : std::round(totalMs * 1.0 / m_mouseMoveEventCount);
+        m_totalMotionDeltaMs += MSDELTA_MS < MSMONITOR ? MSDELTA_MS : (m_totalMotionDeltaMs / sc<double>(m_mouseMoveEventCount));
         m_mouseMoveEventCount += 1;
 
         // check if time-window is enough to skip update on 60hz monitor
-        canSkipUpdate = std::clamp(MSMONITOR - TIMERDELTA, 0.0, MSMONITOR) > totalMs * 1.0 / m_mouseMoveEventCount;
+        canSkipUpdate = std::clamp(MSMONITOR - TIMERDELTA_MS, 0.0, MSMONITOR) > m_totalMotionDeltaMs / sc<double>(m_mouseMoveEventCount);
     }
 
-    if (abs(TICKDELTA.x) < 1.f && abs(TICKDELTA.y) < 1.f) {
-        if (RESIZE_MODE)
-            m_pendingResizePos.reset();
+    if (std::abs(TICKDELTA.x) < 1.f && std::abs(TICKDELTA.y) < 1.f)
+        return;
+
+    if (!bypassThrottle && TIMERDELTA_MS < MSMONITOR && canSkipUpdate && (m_dragMode != MBIND_MOVE)) {
+        if (RESIZE_MODE) {
+            m_pendingResizePos = mousePos;
+            if (armTimeout) {
+                const auto REMAINING_US = std::max<int64_t>(1000, sc<int64_t>(std::ceil((MSMONITOR - TIMERDELTA_MS) * 1000.0)));
+                armResizeTimeout(std::chrono::microseconds(REMAINING_US));
+            }
+        }
         return;
     }
-
-    if (!bypassThrottle && TIMERDELTA < MSMONITOR && canSkipUpdate && (m_dragMode != MBIND_MOVE))
-        return;
 
     if (RESIZE_MODE)
         m_pendingResizePos.reset();
 
-    TIMER = std::chrono::steady_clock::now();
+    m_lastApplyTime = NOW;
 
     m_lastDragXY = mousePos;
 

@@ -2288,6 +2288,20 @@ bool CWindow::hasPendingCsdInsetResize() const {
     return csdContentInsetActive() && m_backend->hasPendingResize();
 }
 
+Vector2D CWindow::expectedConfiguredClientSize() const {
+    Vector2D expected = size(GEOMETRIC_GOAL);
+    if (m_backend->isX11() || m_csdContentInset.empty())
+        return expected;
+
+    const auto SELF = m_self.lock();
+    if (SELF && Fullscreen::controller() && Fullscreen::controller()->isFullscreen(SELF))
+        return expected;
+
+    expected.x += m_csdContentInset.left + m_csdContentInset.right;
+    expected.y += m_csdContentInset.top + m_csdContentInset.bottom;
+    return expected;
+}
+
 void CWindow::noteMaximizedGoalSize(const Vector2D& size) {
     if (size.x > 0.0 && size.y > 0.0)
         m_lastMaximizedSize = size;

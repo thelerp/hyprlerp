@@ -389,16 +389,13 @@ std::expected<SGeometryRequested, eGeometryFailure> CWindowTarget::desiredGeomet
 
         Vector2D pos;
 
-        if (const auto POPENMON = State::monitorState()->query().vec(DESIRED_GEOM.middle()).run(); POPENMON->m_id != PMONITOR->m_id)
+        if (const auto POPENMON = State::monitorState()->query().vec(DESIRED_GEOM.middle()).run(); POPENMON && POPENMON->m_id != PMONITOR->m_id)
             pos = Vector2D(DESIRED_GEOM.x, DESIRED_GEOM.y) - POPENMON->m_position + PMONITOR->m_position;
         else
             pos = Vector2D(DESIRED_GEOM.x, DESIRED_GEOM.y);
 
         requested.pos = pos;
     }
-
-    if (DESIRED_GEOM.w <= 2 || DESIRED_GEOM.h <= 2)
-        return std::unexpected(GEOMETRY_NO_DESIRED);
 
     return requested;
 }
@@ -475,15 +472,12 @@ void CWindowTarget::sendWindowSize(bool force) {
     LOG(Log::TRACE, "sendWindowSize: window:{:x},title:{} with real pos {}, real size {} (force: {})", rc<uintptr_t>(m_window.get()), m_window->metadata().title(),
         m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), m_window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL), force);
 
-    CBox       cfgBox{m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), m_window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL)};
-    const bool isFS  = Fullscreen::controller()->isFullscreen(m_window.lock());
-    const auto inset = m_window->csdContentInset();
-    if (isFS) {
-        m_window->noteMaximizedGoalSize(cfgBox.size());
-    } else if (!inset.empty() && !m_window->backend().isX11()) {
-        cfgBox.w += inset.left + inset.right;
-        cfgBox.h += inset.top + inset.bottom;
-    }
+    const auto GOAL_POS  = m_window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    const auto GOAL_SIZE = m_window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    if (Fullscreen::controller() && Fullscreen::controller()->isFullscreen(m_window.lock()))
+        m_window->noteMaximizedGoalSize(GOAL_SIZE);
+
+    const CBox cfgBox{GOAL_POS, m_window->expectedConfiguredClientSize()};
 
     m_window->backend().configure(cfgBox, PMONITOR, force);
 }

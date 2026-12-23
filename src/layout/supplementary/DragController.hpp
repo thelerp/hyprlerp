@@ -12,6 +12,7 @@ namespace EventLoop {
     struct SEventLoopDoLaterLock;
 }
 class CMonitorWindowTransactionTest;
+class CWindowTargetAndDragTest;
 
 namespace Layout {
     enum eRectCorner : uint8_t;
@@ -54,10 +55,11 @@ namespace Layout::Supplementary {
 
       private:
         void mouseMoveInternal(const Vector2D& mousePos, bool bypassThrottle, bool bypassGate, bool armTimeout = true);
-        void armResizeTimeout();
+        void armResizeTimeout(Time::steady_dur timeout = std::chrono::milliseconds(100));
         void onResizeTimeout();
         void clearResizeGate();
         friend class ::CMonitorWindowTransactionTest;
+        friend class ::CWindowTargetAndDragTest;
 
         WP<ITarget>                          m_target;
 
@@ -81,6 +83,9 @@ namespace Layout::Supplementary {
 
         std::optional<Vector2D>              m_pendingResizePos;
         std::optional<Time::steady_tp>       m_lastResizeTime;
+        std::optional<Time::steady_tp>       m_lastApplyTime;
+        std::optional<Time::steady_tp>       m_lastMotionSampleTime;
+        double                               m_totalMotionDeltaMs = 0.0;
         std::optional<Time::steady_tp>       m_lastGeomEvent;
         UP<EventLoop::SEventLoopDoLaterLock> m_resizeReplayLock;
         SP<EventLoop::CEventLoopTimer>       m_resizeTimeoutTimer;
