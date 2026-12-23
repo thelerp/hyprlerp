@@ -4,6 +4,7 @@
 
 #include "Window.hpp"
 #include "../popup/WaylandPopupBackend.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../protocols/ServerDecorationKDE.hpp"
 #include "../../../protocols/XDGDecoration.hpp"
@@ -143,6 +144,8 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         m_awaitingCommitAfterResizeAck = false;
         m_lastCommitWasPendingResize   = false;
         m_pendingReportedSize.reset();
+        m_configureFlushLock.reset();
+        m_pendingConfigure.clear();
         m_configureAcks.clear();
     });
     m_listeners.commit  = resource->m_events.commit.listen([this] {
@@ -179,6 +182,8 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         m_mapped                       = false;
         m_awaitingCommitAfterResizeAck = false;
         m_lastCommitWasPendingResize   = false;
+        m_configureFlushLock.reset();
+        m_pendingConfigure.clear();
         m_listeners                    = {};
         m_events.destroy.emit();
     });
@@ -216,6 +221,8 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
 
     m_listeners.newPopup = resource->m_events.newPopup.listen([this](const auto& resource) { m_events.newPopup.emit(makeWaylandPopupBackend(resource)); });
 }
+
+CWaylandBackend::~CWaylandBackend() = default;
 
 void CWaylandBackend::attach(PHLWINDOWREF window) {
     m_window = window;
@@ -280,7 +287,8 @@ bool CWaylandBackend::clientDecorated() const {
 }
 
 bool CWaylandBackend::hasPendingResize() const {
-    return m_configureAcks.hasSized() || m_awaitingCommitAfterResizeAck;
+    const bool STAGED_SIZED = m_pendingConfigure.size && m_pendingConfigure.size->x > 0 && m_pendingConfigure.size->y > 0;
+    return STAGED_SIZED || m_configureAcks.hasSized() || m_awaitingCommitAfterResizeAck;
 }
 
 bool CWaylandBackend::lastCommitWasPendingResize() const {
@@ -351,6 +359,44 @@ Vector2D CWaylandBackend::globalToBuffer(const Vector2D& pos, const Vector2D& or
     return pos - origin;
 }
 
+void CWaylandBackend::scheduleOrFlushConfigure() {
+    if (!m_mapped || !EventLoop::mgr()) {
+        flushConfigure();
+        return;
+    }
+
+    if (!m_configureFlushLock)
+        m_configureFlushLock = EventLoop::mgr()->doLaterLock([this] { flushConfigure(); });
+}
+
+void CWaylandBackend::flushConfigure() {
+    m_configureFlushLock.reset();
+
+    if (m_pendingConfigure.empty())
+        return;
+
+    const auto PENDING  = std::exchange(m_pendingConfigure, {});
+    const auto RESOURCE = m_resource.lock();
+    const auto TOPLEVEL = RESOURCE ? RESOURCE->m_toplevel.lock() : nullptr;
+    if (!TOPLEVEL)
+        return;
+
+    if (PENDING.active.has_value())
+        TOPLEVEL->setActive(*PENDING.active);
+    if (PENDING.fullscreen.has_value())
+        TOPLEVEL->setFullscreen(*PENDING.fullscreen);
+    if (PENDING.maximized.has_value())
+        TOPLEVEL->setMaximized(*PENDING.maximized);
+    if (PENDING.tiledEdges.has_value())
+        TOPLEVEL->setTiledEdges(*PENDING.tiledEdges);
+    if (PENDING.resizing.has_value())
+        TOPLEVEL->setResizing(*PENDING.resizing);
+    if (PENDING.suspended.has_value())
+        TOPLEVEL->setSuspeneded(*PENDING.suspended);
+    if (PENDING.size.has_value())
+        m_configureAcks.add(TOPLEVEL->setSize(*PENDING.size), *PENDING.size);
+}
+
 void CWaylandBackend::configure(const CBox& logicalBox, PHLMONITOR preferredMonitor, bool force) {
     const auto RESOURCE = m_resource.lock();
     const auto TOPLEVEL = RESOURCE ? RESOURCE->m_toplevel.lock() : nullptr;
@@ -361,8 +407,9 @@ void CWaylandBackend::configure(const CBox& logicalBox, PHLMONITOR preferredMoni
     if (!force && m_pendingReportedSize == CLIENT_SIZE)
         return;
 
-    m_pendingReportedSize = CLIENT_SIZE;
-    m_configureAcks.add(TOPLEVEL->setSize(CLIENT_SIZE), CLIENT_SIZE);
+    m_pendingReportedSize   = CLIENT_SIZE;
+    m_pendingConfigure.size = CLIENT_SIZE;
+    scheduleOrFlushConfigure();
 }
 
 void CWaylandBackend::acknowledgeConfigure(const CBox& clientBox) {
@@ -376,38 +423,51 @@ void CWaylandBackend::acknowledgeConfigure(const CBox& clientBox) {
 
 void CWaylandBackend::setActive(bool active) {
     const auto RESOURCE = m_resource.lock();
-    if (RESOURCE && RESOURCE->m_toplevel)
-        RESOURCE->m_toplevel->setActive(active);
+    if (!RESOURCE || !RESOURCE->m_toplevel)
+        return;
+
+    m_pendingConfigure.active = active;
+    scheduleOrFlushConfigure();
 }
 
 void CWaylandBackend::setFullscreen(bool fullscreen) {
     const auto RESOURCE = m_resource.lock();
-    if (RESOURCE && RESOURCE->m_toplevel)
-        RESOURCE->m_toplevel->setFullscreen(fullscreen);
+    if (!RESOURCE || !RESOURCE->m_toplevel)
+        return;
+
+    m_pendingConfigure.fullscreen = fullscreen;
+    scheduleOrFlushConfigure();
 }
 
 void CWaylandBackend::setMaximized(bool maximized) {
     const auto RESOURCE = m_resource.lock();
-    if (RESOURCE && RESOURCE->m_toplevel)
-        RESOURCE->m_toplevel->setMaximized(maximized);
+    if (!RESOURCE || !RESOURCE->m_toplevel)
+        return;
+
+    m_pendingConfigure.maximized = maximized;
+    scheduleOrFlushConfigure();
 }
 
 void CWaylandBackend::setTiled(bool tiled) {
-    const auto RESOURCE = m_resource.lock();
-    if (RESOURCE && RESOURCE->m_toplevel)
-        RESOURCE->m_toplevel->setTiled(tiled);
+    setTiledEdges(tiled ? TILED_EDGE_ALL : TILED_EDGE_NONE);
 }
 
 void CWaylandBackend::setTiledEdges(uint8_t edges) {
     const auto RESOURCE = m_resource.lock();
-    if (RESOURCE && RESOURCE->m_toplevel)
-        RESOURCE->m_toplevel->setTiledEdges(edges);
+    if (!RESOURCE || !RESOURCE->m_toplevel)
+        return;
+
+    m_pendingConfigure.tiledEdges = edges;
+    scheduleOrFlushConfigure();
 }
 
 void CWaylandBackend::setResizing(bool resizing) {
     const auto RESOURCE = m_resource.lock();
-    if (RESOURCE && RESOURCE->m_toplevel)
-        RESOURCE->m_toplevel->setResizing(resizing);
+    if (!RESOURCE || !RESOURCE->m_toplevel)
+        return;
+
+    m_pendingConfigure.resizing = resizing;
+    scheduleOrFlushConfigure();
 }
 
 bool CWaylandBackend::setSuspended(bool suspended) {
@@ -415,7 +475,8 @@ bool CWaylandBackend::setSuspended(bool suspended) {
     if (!RESOURCE || !RESOURCE->m_toplevel)
         return false;
 
-    RESOURCE->m_toplevel->setSuspeneded(suspended);
+    m_pendingConfigure.suspended = suspended;
+    scheduleOrFlushConfigure();
     return true;
 }
 

@@ -130,7 +130,7 @@ void CMonitorWindowTransaction::endLayoutUpdate() {
     if (--m_layoutUpdateDepth)
         return;
 
-    const auto                          SELF = WP<CMonitorWindowTransaction>(m_monitor->m_windowTransaction);
+    const auto                          SELF = m_monitor ? WP<CMonitorWindowTransaction>(m_monitor->m_windowTransaction) : WP<CMonitorWindowTransaction>{};
     const Hyprutils::Utils::CScopeGuard closingGuard([SELF, fadeouts = std::exchange(m_closingWindows, {})]() mutable { releaseClosingWindows(SELF, std::move(fadeouts)); });
     if (m_pending.empty()) {
         m_timeout->updateTimeout(std::nullopt);
@@ -139,6 +139,21 @@ void CMonitorWindowTransaction::endLayoutUpdate() {
     }
     if (SELF)
         requestApply();
+}
+
+CLayoutTransactionScope::CLayoutTransactionScope(PHLMONITOR monitor) :
+    CLayoutTransactionScope(monitor ? WP<CMonitorWindowTransaction>(monitor->m_windowTransaction) : WP<CMonitorWindowTransaction>{}) {}
+
+CLayoutTransactionScope::CLayoutTransactionScope(WP<CMonitorWindowTransaction> transaction) : m_transaction(std::move(transaction)) {
+    if (m_transaction)
+        m_transaction->beginLayoutUpdate();
+}
+
+CLayoutTransactionScope::CLayoutTransactionScope(CLayoutTransactionScope&& other) noexcept : m_transaction(std::exchange(other.m_transaction, {})) {}
+
+CLayoutTransactionScope::~CLayoutTransactionScope() {
+    if (m_transaction)
+        m_transaction->endLayoutUpdate();
 }
 
 void CMonitorWindowTransaction::clear() {

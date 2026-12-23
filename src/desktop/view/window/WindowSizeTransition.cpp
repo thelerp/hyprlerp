@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <utility>
 
 #include "Window.hpp"
@@ -66,7 +68,7 @@ void CWindow::beginSizeChangeTransition(SSizeChangeSnapshot capture) {
         return;
 
     const CBox GOAL_BOX = geometricBox(GEOMETRIC_GOAL);
-    if (GOAL_BOX.pos() == capture.oldBox.pos() && GOAL_BOX.size() == capture.oldBox.size())
+    if (std::max(std::abs(GOAL_BOX.w - capture.oldBox.w), std::abs(GOAL_BOX.h - capture.oldBox.h)) <= 8.0)
         return;
 
     if (m_pendingGeometry)

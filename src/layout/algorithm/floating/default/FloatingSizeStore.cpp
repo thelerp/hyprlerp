@@ -1,4 +1,5 @@
 #include "FloatingInternal.hpp"
+#include "FloatingSizeStore.hpp"
 
 #include "../../../../eventLoop/EventLoopManager.hpp"
 #include "../../../../eventLoop/EventLoopTimer.hpp"
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <list>
 #include <map>
 #include <string>
 #include <unistd.h>
@@ -42,7 +44,28 @@ static std::optional<fs::path> sizeFile(const std::string& app) {
 }
 
 struct SRememberedSizeStore {
-    std::optional<Vector2D> read(const std::string& app) const {
+    struct SCacheEntry {
+        std::optional<Vector2D>          value;
+        std::list<std::string>::iterator lruIt;
+    };
+
+    void putCache(const std::string& key, const std::optional<Vector2D>& value) {
+        if (const auto IT = cache.find(key); IT != cache.end()) {
+            IT->second.value = value;
+            lruOrder.splice(lruOrder.begin(), lruOrder, IT->second.lruIt);
+            return;
+        }
+
+        if (cache.size() >= REMEMBERED_SIZE_CACHE_CAPACITY && !lruOrder.empty()) {
+            cache.erase(lruOrder.back());
+            lruOrder.pop_back();
+        }
+
+        lruOrder.push_front(key);
+        cache.emplace(key, SCacheEntry{.value = value, .lruIt = lruOrder.begin()});
+    }
+
+    std::optional<Vector2D> read(const std::string& app) {
         if (const auto IT = pending.find(app); IT != pending.end())
             return IT->second;
 
@@ -50,20 +73,30 @@ struct SRememberedSizeStore {
         if (!PATH)
             return std::nullopt;
 
-        double        w = 0.0;
-        double        h = 0.0;
-        std::ifstream in(*PATH);
-        if (!(in >> w >> h) || !isValidRememberedSize({w, h}))
-            return std::nullopt;
+        const std::string KEY = PATH->string();
+        if (const auto IT = cache.find(KEY); IT != cache.end()) {
+            lruOrder.splice(lruOrder.begin(), lruOrder, IT->second.lruIt);
+            return IT->second.value;
+        }
 
-        return Vector2D{w, h};
+        double                  w = 0.0;
+        double                  h = 0.0;
+        std::ifstream           in(*PATH);
+        std::optional<Vector2D> result;
+        if ((in >> w >> h) && isValidRememberedSize({w, h}))
+            result = Vector2D{w, h};
+
+        putCache(KEY, result);
+        return result;
     }
 
     void record(const std::string& app, const Vector2D& size) {
-        if (!isValidRememberedSize(size) || !sizeFile(app))
+        const auto PATH = sizeFile(app);
+        if (!isValidRememberedSize(size) || !PATH)
             return;
 
         pending[app] = size;
+        putCache(PATH->string(), size);
 
         if (!EventLoop::mgr()) {
             flush();
@@ -77,6 +110,11 @@ struct SRememberedSizeStore {
         }
 
         flushTimer->updateTimeout(std::chrono::milliseconds(REMEMBER_DEBOUNCE_MS));
+    }
+
+    void clearCache() {
+        cache.clear();
+        lruOrder.clear();
     }
 
     void flush() {
@@ -107,9 +145,11 @@ struct SRememberedSizeStore {
         }
     }
 
-    std::unordered_map<std::string, Vector2D> pending;
-    SP<EventLoop::CEventLoopTimer>            flushTimer;
-    EventLoop::CEventLoopManager*             timerManager = nullptr;
+    std::unordered_map<std::string, Vector2D>    pending;
+    std::unordered_map<std::string, SCacheEntry> cache;
+    std::list<std::string>                       lruOrder;
+    SP<EventLoop::CEventLoopTimer>               flushTimer;
+    EventLoop::CEventLoopManager*                timerManager = nullptr;
 };
 
 static SRememberedSizeStore& rememberedSizeStore() {
@@ -157,6 +197,14 @@ namespace Layout::Floating::Detail {
 
     void flushRememberedSizes() {
         rememberedSizeStore().flush();
+    }
+
+    void clearRememberedSizeCache() {
+        rememberedSizeStore().clearCache();
+    }
+
+    size_t rememberedSizeCacheSize() {
+        return rememberedSizeStore().cache.size();
     }
 
     void saveFloatingBox(const SP<ITarget>& target, const CBox& localBox) {

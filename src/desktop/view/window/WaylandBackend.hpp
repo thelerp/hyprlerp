@@ -5,10 +5,15 @@
 
 class CXDGSurfaceResource;
 
+namespace EventLoop {
+    struct SEventLoopDoLaterLock;
+}
+
 namespace Desktop::View {
     class CWaylandBackend final : public IWindowBackend, public IClientMappable {
       public:
         CWaylandBackend(SP<CXDGSurfaceResource> resource);
+        ~CWaylandBackend() override;
 
         bool                   valid() const override;
         bool                   isMapped() const override;
@@ -49,9 +54,28 @@ namespace Desktop::View {
         void                   restackToTop() override;
         void                   close() override;
         void                   ping() override;
+        void                   flushConfigure();
 
       private:
+        struct SPendingConfigure {
+            std::optional<Vector2D> size;
+            std::optional<bool>     active;
+            std::optional<bool>     fullscreen;
+            std::optional<bool>     maximized;
+            std::optional<uint8_t>  tiledEdges;
+            std::optional<bool>     resizing;
+            std::optional<bool>     suspended;
+
+            bool                    empty() const {
+                return !size && !active && !fullscreen && !maximized && !tiledEdges && !resizing && !suspended;
+            }
+            void clear() {
+                *this = {};
+            }
+        };
+
         void                       attach(PHLWINDOWREF window) override;
+        void                       scheduleOrFlushConfigure();
         void                       updateGeometry(bool emitEvent);
         void                       updateGeometryHints();
         void                       updateMetadata(bool emitEvent);
@@ -78,7 +102,9 @@ namespace Desktop::View {
         Vector2D                   m_reportedSize;
         std::optional<Vector2D>    m_pendingReportedSize;
 
-        CWindowConfigureAckTracker m_configureAcks;
+        CWindowConfigureAckTracker           m_configureAcks;
+        SPendingConfigure                    m_pendingConfigure;
+        UP<EventLoop::SEventLoopDoLaterLock> m_configureFlushLock;
 
         struct {
             CHyprSignalListener map;

@@ -155,7 +155,6 @@ void CLayerSurface::onDestroy() {
     // rearrange to fix the reserved areas
     if (PMONITOR) {
         Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
-        PMONITOR->m_scheduledRecalc = true;
 
         // and damage
         if (m_lastCommitDamageBox)
@@ -211,8 +210,6 @@ void CLayerSurface::onMap() {
         m_flags |= LAYER_FLAG_ABOVE_FULLSCREEN;
     else
         m_flags &= ~LAYER_FLAG_ABOVE_FULLSCREEN;
-
-    PMONITOR->m_scheduledRecalc = true;
 
     Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
 
@@ -503,8 +500,6 @@ void CLayerSurface::onCommit() {
         }
 
         Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
-
-        PMONITOR->m_scheduledRecalc = true;
     } else {
         m_position = Vector2D(m_geometry.x, m_geometry.y);
 

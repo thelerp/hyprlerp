@@ -139,8 +139,6 @@ void CWindowTarget::updatePos(uint8_t flags) {
 
     /* Non-Fs Tiled Windows */
 
-    Render::renderer()->damageWindow(window());
-
     const auto VISUAL_BOX = visualAllocation(m_window.lock());
     auto       calcPos    = VISUAL_BOX.pos();
     auto       calcSize   = VISUAL_BOX.size();

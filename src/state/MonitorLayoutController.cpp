@@ -11,7 +11,6 @@
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../output/Monitor.hpp"
-#include "../protocols/XDGOutput.hpp"
 #include "../render/Renderer.hpp"
 #include "../xwayland/XWayland.hpp"
 
@@ -73,9 +72,12 @@ void CMonitorLayoutController::arrange() const {
 
     for (const auto& m : State::monitorState()->monitors()) {
         Render::renderer()->arrangeLayersForMonitor(m->m_id);
+        if (m->dirtyFlags() & Monitor::MONITOR_DIRTY_WORKAREA) {
+            Render::renderer()->damageMonitor(m);
+            m->flushDirty(Monitor::MONITOR_DIRTY_WORKAREA);
+        }
     }
 
-    PROTO::xdgOutput->updateAllOutputs();
     Event::bus()->m_events.monitor.layoutChanged.emit();
 
 #ifndef NO_XWAYLAND

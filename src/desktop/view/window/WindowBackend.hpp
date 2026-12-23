@@ -98,11 +98,14 @@ namespace Desktop::View {
 
     class CWindowConfigureAckTracker {
       public:
+        static constexpr size_t MAX_PENDING = 256;
+
         void                    add(uint32_t serial, const Vector2D& size);
         std::optional<Vector2D> acknowledge(uint32_t serial);
         void                    clear();
         bool                    empty() const;
         bool                    hasSized() const;
+        size_t                  size() const;
 
       private:
         std::vector<std::pair<uint32_t, Vector2D>> m_pending;

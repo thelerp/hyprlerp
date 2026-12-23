@@ -25,6 +25,7 @@
 #include "../../../seat/SeatManager.hpp"
 #include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../input/InputManager.hpp"
+#include "../../../output/MonitorWindowTransaction.hpp"
 #include "../../../render/Framebuffer.hpp"
 #include "../../../render/Renderer.hpp"
 
@@ -149,8 +150,9 @@ void CWindow::setMinimized(bool minimized) {
     if (!SELF)
         return;
 
-    const auto MODAL_CHILDREN = attachedModalChildren();
-    const auto MODAL_PARENT   = m_backend->traits().modal ? m_backend->parent() : nullptr;
+    const Monitor::CLayoutTransactionScope txScope(m_monitor.lock());
+    const auto                             MODAL_CHILDREN = attachedModalChildren();
+    const auto                             MODAL_PARENT   = m_backend->traits().modal ? m_backend->parent() : nullptr;
 
     if (minimized) {
         minimizeWindow(SELF);
@@ -186,8 +188,10 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
     const CBox TARGET_BOX     = minimizeTargetBox();
     m_minimizeVisualTakenOver = false;
 
+    const bool WAS_FULLSCREEN              = Fullscreen::controller()->isFullscreen(self);
     const bool PRESERVE_FLOATING_MAXIMIZED = isFloating() && Fullscreen::controller()->isFullscreen(self, Fullscreen::FSMODE_MAXIMIZED);
-    if (!PRESERVE_FLOATING_MAXIMIZED && Fullscreen::controller()->isFullscreen(self)) {
+    const bool FLOATING_NON_FULLSCREEN     = isFloating() && !WAS_FULLSCREEN && !m_grouping->group();
+    if (!PRESERVE_FLOATING_MAXIMIZED && WAS_FULLSCREEN) {
         Fullscreen::controller()->setFullscreenMode(self, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
         m_realPosition->warp();
         m_realSize->warp();
@@ -227,12 +231,17 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
 
     if (m_workspace) {
         m_workspace->updateWindows();
-        m_workspace->updateWindowData();
-        if (m_workspace->space())
-            m_workspace->space()->recalculate();
-        m_workspace->forceReportSizesToWindows();
+        if (!FLOATING_NON_FULLSCREEN) {
+            m_workspace->updateWindowData();
+            if (m_workspace->space())
+                m_workspace->space()->recalculate();
+            m_workspace->forceReportSizesToWindows();
+        }
     }
-    Desktop::globalWindowController()->updateAllWindowsDecorations();
+    if (FLOATING_NON_FULLSCREEN)
+        m_presentation->updateDecorations();
+    else
+        Desktop::globalWindowController()->updateAllWindowsDecorations();
 
     m_events.hide.emit();
 
@@ -296,7 +305,9 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
     const CBox TARGET_BOX     = minimizeTargetBox();
     m_minimizeVisualTakenOver = false;
 
+    const bool WAS_FULLSCREEN              = Fullscreen::controller()->isFullscreen(self);
     const bool PRESERVE_FLOATING_MAXIMIZED = isFloating() && Fullscreen::controller()->isFullscreen(self, Fullscreen::FSMODE_MAXIMIZED);
+    const bool FLOATING_NON_FULLSCREEN     = isFloating() && !WAS_FULLSCREEN && !m_grouping->group();
 
     Render::renderer()->damageWindow(self);
 
@@ -315,13 +326,18 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
 
     if (m_workspace) {
         m_workspace->updateWindows();
-        m_workspace->updateWindowData();
-        if (m_workspace->space())
-            m_workspace->space()->recalculate();
-        m_workspace->forceReportSizesToWindows();
+        if (!FLOATING_NON_FULLSCREEN) {
+            m_workspace->updateWindowData();
+            if (m_workspace->space())
+                m_workspace->space()->recalculate();
+            m_workspace->forceReportSizesToWindows();
+        }
     }
     m_presentation->refreshValues();
-    Desktop::globalWindowController()->updateAllWindowsDecorations();
+    if (FLOATING_NON_FULLSCREEN)
+        m_presentation->updateDecorations();
+    else
+        Desktop::globalWindowController()->updateAllWindowsDecorations();
 
     setSuspended(isHidden() || !m_workspace || !m_workspace->visible());
     updateSurfaceScaleTransformDetails(true);

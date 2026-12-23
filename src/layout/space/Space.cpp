@@ -8,8 +8,8 @@
 #include "../../workspace/HLWorkspace.hpp"
 #include "../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../config/ConfigValue.hpp"
-#include "../../event/EventBus.hpp"
 #include "../../output/Monitor.hpp"
+#include "../../output/MonitorWindowTransaction.hpp"
 
 using namespace Layout;
 
@@ -21,23 +21,11 @@ SP<CSpace> CSpace::create(PHLWORKSPACE w) {
 
 CSpace::CSpace(PHLWORKSPACE parent) : m_parent(parent) {
     recheckWorkArea();
-
-    // NOLINTNEXTLINE
-    m_geomUpdateCallback = Event::bus()->m_events.monitor.layoutChanged.listen([this] {
-        // During monitor disconnect/reconnect (e.g. sleep/wake), some workspaces
-        // may have stale or null monitors. Guard against that to avoid crashing
-        // when recalculating layout for workspaces mid-migration.
-        if (!m_parent || !m_parent->m_monitor)
-            return;
-
-        recheckWorkArea();
-
-        if (m_algorithm)
-            m_algorithm->recalculate();
-    });
 }
 
 void CSpace::add(SP<ITarget> t) {
+    const Monitor::CLayoutTransactionScope txScope(m_parent ? m_parent->m_monitor.lock() : nullptr);
+
     m_targets.emplace_back(t);
 
     recheckWorkArea();
@@ -49,6 +37,8 @@ void CSpace::add(SP<ITarget> t) {
 }
 
 void CSpace::move(SP<ITarget> t, std::optional<Vector2D> focalPoint) {
+    const Monitor::CLayoutTransactionScope txScope(m_parent ? m_parent->m_monitor.lock() : nullptr);
+
     m_targets.emplace_back(t);
 
     recheckWorkArea();
@@ -60,6 +50,8 @@ void CSpace::move(SP<ITarget> t, std::optional<Vector2D> focalPoint) {
 }
 
 void CSpace::remove(SP<ITarget> t) {
+    const Monitor::CLayoutTransactionScope txScope(m_parent ? m_parent->m_monitor.lock() : nullptr);
+
     std::erase_if(m_targets, [&t](const auto& e) { return !e || e == t; });
 
     recheckWorkArea();
@@ -115,6 +107,8 @@ PHLWORKSPACE CSpace::workspace() const {
 }
 
 void CSpace::toggleTargetFloating(SP<ITarget> t) {
+    const Monitor::CLayoutTransactionScope txScope(m_parent ? m_parent->m_monitor.lock() : nullptr);
+
     t->setWasTiling(true);
     m_algorithm->setFloating(t, !t->floating());
     t->setWasTiling(false);
@@ -147,6 +141,8 @@ SP<CAlgorithm> CSpace::algorithm() const {
 }
 
 void CSpace::recalculate(eRecalculateReason reason) {
+    const Monitor::CLayoutTransactionScope txScope(m_parent ? m_parent->m_monitor.lock() : nullptr);
+
     recheckWorkArea();
 
     if (m_algorithm)

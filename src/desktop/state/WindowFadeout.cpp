@@ -180,8 +180,6 @@ SP<CWindowFadeout> CWindowFadeout::createForSizeChange(PHLWINDOW window, SP<Rend
 
     const auto MOVE_CFG = Config::animationTree()->getAnimationPropertyConfig("windowsMove");
 
-    Animation::mgr()->createAnimation(sourceBox.pos(), fadeout->m_realPosition, MOVE_CFG, AVARDAMAGE_NONE);
-    Animation::mgr()->createAnimation(sourceBox.size(), fadeout->m_realSize, MOVE_CFG, AVARDAMAGE_NONE);
     Animation::mgr()->createAnimation(1.F, fadeout->m_alpha, MOVE_CFG, AVARDAMAGE_NONE);
 
     const WP<CWindowFadeout> WEAK = fadeout;
@@ -194,8 +192,6 @@ SP<CWindowFadeout> CWindowFadeout::createForSizeChange(PHLWINDOW window, SP<Rend
         }
     });
 
-    fadeout->m_realPosition->setValueAndWarp(sourceBox.pos());
-    fadeout->m_realSize->setValueAndWarp(sourceBox.size());
     fadeout->m_alpha->setValueAndWarp(1.F);
 
     return fadeout;
@@ -258,9 +254,12 @@ void CWindowFadeout::startAnimation() {
 
 void CWindowFadeout::discard() {
     m_animationGoal.reset();
-    m_alpha->setValueAndWarp(0.F);
-    m_realPosition->warp();
-    m_realSize->warp();
+    if (m_alpha)
+        m_alpha->setValueAndWarp(0.F);
+    if (m_realPosition)
+        m_realPosition->warp();
+    if (m_realSize)
+        m_realSize->warp();
     damageFadeoutBox();
 }
 
@@ -280,7 +279,11 @@ CBox CWindowFadeout::currentBox() const {
     if (const auto WINDOW = m_window.lock())
         return WINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 
-    return {m_realPosition->value(), m_realSize->value()};
+    if (m_realPosition && m_realSize)
+        return {m_realPosition->value(), m_realSize->value()};
+
+    const auto MONITOR = m_monitor.lock();
+    return {(MONITOR ? MONITOR->m_position : Vector2D{}) + m_sourcePos, m_sourceSize};
 }
 
 CBox CWindowFadeout::renderBox() const {
@@ -302,7 +305,9 @@ float CWindowFadeout::alpha() const {
 }
 
 bool CWindowFadeout::done() const {
-    return m_cancelled || (!m_animationGoal && m_alpha->value() == 0.F && !m_alpha->isBeingAnimated() && !m_realPosition->isBeingAnimated() && !m_realSize->isBeingAnimated());
+    return m_cancelled ||
+        (!m_animationGoal && (!m_alpha || (m_alpha->value() == 0.F && !m_alpha->isBeingAnimated())) && (!m_realPosition || !m_realPosition->isBeingAnimated()) &&
+         (!m_realSize || !m_realSize->isBeingAnimated()));
 }
 
 SFadeoutRenderEffects CWindowFadeout::effects() const {

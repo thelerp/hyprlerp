@@ -29,6 +29,7 @@ namespace Animation {
         float        lastLeadMs() const {
             return m_lastLeadMs;
         }
+        float        presentationLeadMsFor(PHLMONITOR pMonitor) const;
 
         // Reset tick state after session changes (suspend/wake, lock/unlock)
         void resetTickState();

@@ -49,6 +49,13 @@ namespace Monitor {
 
     bool isScanoutFormatModifierSupported(std::span<const Aquamarine::SDRMFormat> formats, uint32_t drmFormat, uint64_t modifier);
 
+    enum eMonitorDirty : uint32_t {
+        MONITOR_DIRTY_NONE     = 0,
+        MONITOR_DIRTY_LAYERS   = 1 << 0,
+        MONITOR_DIRTY_WORKAREA = 1 << 1,
+        MONITOR_DIRTY_LAYOUT   = 1 << 2,
+    };
+
     enum eWorkspaceChangeProps : uint8_t {
         WORKSPACE_CHANGE_UNKNOWN             = 0,
         WORKSPACE_CHANGE_INTERNAL            = 1 << 0,
@@ -107,6 +114,7 @@ namespace Monitor {
         float                          m_refreshRate     = 60; // Hz
         int                            m_forceFullFrames = 0;
         bool                           m_scheduledRecalc = false;
+        uint32_t                       m_dirtyFlags      = MONITOR_DIRTY_NONE;
         wl_output_transform            m_transform       = WL_OUTPUT_TRANSFORM_NORMAL;
         float                          m_xwaylandScale   = 1.f;
 
@@ -309,6 +317,12 @@ namespace Monitor {
         // methods
         void                     onConnect(bool noRule);
         void                     onDisconnect(bool destroy = false);
+        void                     markDirty(uint32_t flags);
+        void                     clearDirty(uint32_t flags);
+        void                     flushDirty(uint32_t mask = ~0u);
+        uint32_t                 dirtyFlags() const {
+            return m_dirtyFlags;
+        }
         void                     applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
         void                     addDamage(const pixman_region32_t* rg);
         void                     addDamage(const CRegion& rg);

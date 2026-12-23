@@ -35,6 +35,9 @@ namespace Monitor {
         bool hasPendingPresentation() const;
         void beginLayoutUpdate();
         void endLayoutUpdate();
+        size_t layoutUpdateDepth() const {
+            return m_layoutUpdateDepth;
+        }
 
         void onPreRender();
         void onPostRender();
@@ -58,5 +61,20 @@ namespace Monitor {
         size_t                                               m_layoutUpdateDepth = 0;
 
         friend class ::CMonitorWindowTransactionTest;
+    };
+
+    class CLayoutTransactionScope {
+      public:
+        explicit CLayoutTransactionScope(PHLMONITOR monitor);
+        explicit CLayoutTransactionScope(WP<CMonitorWindowTransaction> transaction);
+        ~CLayoutTransactionScope();
+
+        CLayoutTransactionScope(const CLayoutTransactionScope&)            = delete;
+        CLayoutTransactionScope& operator=(const CLayoutTransactionScope&) = delete;
+        CLayoutTransactionScope(CLayoutTransactionScope&& other) noexcept;
+        CLayoutTransactionScope& operator=(CLayoutTransactionScope&&) = delete;
+
+      private:
+        WP<CMonitorWindowTransaction> m_transaction;
     };
 }

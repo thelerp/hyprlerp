@@ -709,6 +709,7 @@ bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
     setMirror(m_activeMonitorRule.m_mirrorOf);
 
     m_events.modeChanged.emit();
+    markDirty(MONITOR_DIRTY_WORKAREA);
 
     return true;
 }
@@ -1069,6 +1070,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
         m_position, sc<int>(m_enabled10bit));
 
     m_events.modeChanged.emit();
+    markDirty(MONITOR_DIRTY_WORKAREA);
 
     return true;
 }
@@ -1115,6 +1117,9 @@ void CMonitor::clearModeRetry() {
 }
 
 void CMonitor::scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason) {
+    if (!Core::compositor() || !Core::compositor()->m_aqBackend)
+        return;
+
     if ((Core::compositor()->m_aqBackend->hasSession() && !Core::compositor()->m_aqBackend->session->active) || !Core::compositor()->m_sessionActive)
         return;
 
@@ -1697,6 +1702,7 @@ void CMonitor::moveTo(const Vector2D& pos) {
     const auto OLD_POSITION = m_position;
 
     m_position = pos;
+    markDirty(MONITOR_DIRTY_WORKAREA);
 
     if (OLD_POSITION == Vector2D{-1, -1})
         return;
@@ -1708,6 +1714,56 @@ void CMonitor::moveTo(const Vector2D& pos) {
             continue;
 
         w->layoutTarget()->setPositionGlobal(w->layoutTarget()->position().translate(DELTA));
+    }
+}
+
+void CMonitor::markDirty(uint32_t flags) {
+    m_dirtyFlags |= flags;
+    if (flags & MONITOR_DIRTY_LAYOUT)
+        m_scheduledRecalc = true;
+}
+
+void CMonitor::clearDirty(uint32_t flags) {
+    m_dirtyFlags &= ~flags;
+    if (flags & MONITOR_DIRTY_LAYOUT)
+        m_scheduledRecalc = false;
+}
+
+void CMonitor::flushDirty(uint32_t mask) {
+    if (m_scheduledRecalc)
+        m_dirtyFlags |= MONITOR_DIRTY_LAYOUT;
+
+    uint32_t pending = m_dirtyFlags & mask;
+    if (pending == MONITOR_DIRTY_NONE)
+        return;
+
+    const auto SELF = m_self.lock();
+    if (!SELF) {
+        clearDirty(mask);
+        return;
+    }
+
+    if (pending & MONITOR_DIRTY_LAYERS) {
+        m_dirtyFlags &= ~MONITOR_DIRTY_LAYERS;
+        if (Render::renderer())
+            Render::renderer()->arrangeLayersForMonitor(m_id);
+        pending = m_dirtyFlags & mask;
+    }
+
+    if (pending & MONITOR_DIRTY_WORKAREA) {
+        m_dirtyFlags &= ~MONITOR_DIRTY_WORKAREA;
+        if (Layout::mgr()) {
+            Layout::mgr()->invalidateMonitorGeometries(SELF);
+            clearDirty(MONITOR_DIRTY_LAYOUT);
+            return;
+        }
+        pending = m_dirtyFlags & mask;
+    }
+
+    if (pending & MONITOR_DIRTY_LAYOUT) {
+        clearDirty(MONITOR_DIRTY_LAYOUT);
+        if (m_activeWorkspace && m_activeWorkspace->space())
+            m_activeWorkspace->space()->recalculate(Layout::RECALCULATE_REASON_RENDER_MONITOR);
     }
 }
 
