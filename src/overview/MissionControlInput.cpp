@@ -35,8 +35,7 @@ int CMissionControl::hitTestCard(const Vector2D& localPos, double progress) cons
             return lifted;
     }
 
-    const auto order = cardPaintOrder();
-    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    for (auto it = m_cardOrder.rbegin(); it != m_cardOrder.rend(); ++it) {
         if (cardCurrentBox(*it, progress).containsPoint(localPos))
             return static_cast<int>(*it);
     }
@@ -125,15 +124,30 @@ bool CMissionControl::onPointerMove(const Vector2D& globalPos) {
     if (m_pointerDown && m_dragCard >= 0 && !m_dragging && (m_cursorLocal - m_dragStartPos).size() >= DRAG_THRESHOLD_PX)
         m_dragging = true;
 
-    const int    prevCard  = m_hoveredCard;
-    const int    prevSpace = m_hoveredSpace;
-    const bool   prevAdd   = m_hoveredAdd;
-    const double p         = currentProgress();
+    const int    prevCard     = m_hoveredCard;
+    const int    prevSelected = m_keyboardNav ? m_selectedCard : -1;
+    const int    prevSpace    = m_hoveredSpace;
+    const bool   prevAdd      = m_hoveredAdd;
+    const double p            = currentProgress();
 
     refreshHoverAtCursor(p, shelfOffsetLogical(p));
 
-    if (m_dragging || prevCard != m_hoveredCard || prevSpace != m_hoveredSpace || prevAdd != m_hoveredAdd)
+    if (m_dragging) {
         damageActiveMonitor();
+    } else {
+        if (prevCard != m_hoveredCard) {
+            damageCard(prevCard);
+            damageCard(m_hoveredCard);
+        }
+        if (prevSelected >= 0 && prevSelected != prevCard && prevSelected != m_hoveredCard && !m_keyboardNav)
+            damageCard(prevSelected);
+        if (prevSpace != m_hoveredSpace) {
+            damageSpace(prevSpace);
+            damageSpace(m_hoveredSpace);
+        }
+        if (prevAdd != m_hoveredAdd)
+            damageAddSpace();
+    }
 
     return true;
 }
@@ -254,12 +268,16 @@ void CMissionControl::stepSelection(int delta) {
     if (m_cards.empty())
         return;
 
-    m_keyboardNav = true;
-    const int n   = static_cast<int>(m_cards.size());
+    const int prevSelected = m_keyboardNav ? m_selectedCard : -1;
+    m_keyboardNav          = true;
+    const int n            = static_cast<int>(m_cards.size());
     if (m_selectedCard < 0 || m_selectedCard >= n)
         m_selectedCard = delta >= 0 ? 0 : (n - 1);
     else
         m_selectedCard = (m_selectedCard + delta + n) % n;
 
-    damageActiveMonitor();
+    if (prevSelected != m_selectedCard) {
+        damageCard(prevSelected);
+        damageCard(m_selectedCard);
+    }
 }

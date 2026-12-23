@@ -295,7 +295,7 @@ double CMissionControl::dockReserveLogical(const PHLMONITOR& monitor) const {
 void CMissionControl::rebuildSpaces(const PHLMONITOR& monitor) {
     // Preserve allocated thumbnail FBOs across rebuilds/reopens to avoid Frame-1 allocs and redraws.
     for (const auto& sp : m_spaces) {
-        if (sp.cacheFB && sp.cacheFB->isAllocated())
+        if (!sp.workspace.expired() && sp.cacheFB && sp.cacheFB->isAllocated())
             m_spaceFBCache[sp.id] = {.fb = sp.cacheFB, .sig = sp.cacheSig, .valid = sp.cacheValid};
     }
     m_spaces.clear();
@@ -452,6 +452,80 @@ std::vector<size_t> CMissionControl::cardPaintOrder() const {
         return a < b;
     });
     return order;
+}
+
+void CMissionControl::rebuildCardPaintOrder() {
+    m_cardOrder = cardPaintOrder();
+}
+
+void CMissionControl::damageCard(int idx) {
+    if (!Render::renderer() || idx < 0 || static_cast<size_t>(idx) >= m_cards.size())
+        return;
+    const auto mon = m_monitor.lock();
+    if (!mon)
+        return;
+
+    const double rawP = currentProgress();
+    const auto&  card = m_cards[static_cast<size_t>(idx)];
+    const double t    = std::clamp(rawP, 0.0, 1.08);
+    CBox         box  = Overview::lerpBox(card.origBox, card.targetBox, t);
+    box.scaleFromCenter(1.022);
+
+    double padL = 24.0, padT = 24.0, padR = 24.0, padB = 24.0;
+    if (const auto w = card.window.lock(); w && w->mapped() && !w->isHidden()) {
+        const CBox fullBox = windowVisualBoxLocal(w, mon);
+        if (fullBox.w >= 1.0 && fullBox.h >= 1.0) {
+            const double s      = std::min(box.w / fullBox.w, box.h / fullBox.h);
+            const CBox   fullBB = w->getFullWindowBoundingBox().translate(-mon->m_position);
+            padL += std::max(0.0, fullBox.x - fullBB.x) * s;
+            padT += std::max(0.0, fullBox.y - fullBB.y) * s;
+            padR += std::max(0.0, (fullBB.x + fullBB.w) - (fullBox.x + fullBox.w)) * s;
+            padB += std::max(0.0, (fullBB.y + fullBB.h) - (fullBox.y + fullBox.h)) * s;
+        }
+    }
+
+    CBox dmg{std::floor(box.x - padL), std::floor(box.y - padT), std::ceil(box.w + padL + padR), std::ceil(box.h + padT + padB)};
+    dmg = dmg.intersection({0.0, 0.0, mon->m_size.x, mon->m_size.y});
+    if (dmg.empty())
+        return;
+    dmg.translate(mon->m_position);
+    Render::renderer()->damageBox(dmg);
+}
+
+void CMissionControl::damageSpace(int idx) {
+    if (!Render::renderer() || idx < 0 || static_cast<size_t>(idx) >= m_spaces.size())
+        return;
+    const auto mon = m_monitor.lock();
+    if (!mon)
+        return;
+
+    const double shelfOffsetY = shelfOffsetLogical(std::clamp(currentProgress(), 0.0, 1.0));
+    CBox         tb           = m_spaces[static_cast<size_t>(idx)].box;
+    tb.y += shelfOffsetY;
+    tb.scaleFromCenter(1.07);
+    CBox dmg{std::floor(tb.x - 10.0), std::floor(tb.y - 10.0), std::ceil(tb.w + 20.0), std::ceil(tb.h + 40.0)};
+    dmg = dmg.intersection({0.0, 0.0, mon->m_size.x, mon->m_size.y});
+    if (dmg.empty())
+        return;
+    dmg.translate(mon->m_position);
+    Render::renderer()->damageBox(dmg);
+}
+
+void CMissionControl::damageAddSpace() {
+    if (!Render::renderer())
+        return;
+    const auto mon = m_monitor.lock();
+    if (!mon)
+        return;
+
+    const double shelfOffsetY = shelfOffsetLogical(std::clamp(currentProgress(), 0.0, 1.0));
+    CBox         dmg{std::floor(mon->m_size.x - ADD_WIDTH_HOVER - 8.0), std::floor(THUMB_TOP_MARGIN + shelfOffsetY - 8.0), std::ceil(ADD_WIDTH_HOVER + 16.0),
+                     std::ceil(THUMB_MAX_HEIGHT + 16.0)};
+    dmg = dmg.intersection({0.0, 0.0, mon->m_size.x, mon->m_size.y});
+    if (dmg.empty())
+        return;
+    dmg.translate(mon->m_position);
+    Render::renderer()->damageBox(dmg);
 }
 
 SP<Render::ITexture> CMissionControl::getCachedText(const std::string& text, int fontPx, const CHyprColor& color, int maxWidthPx) {
@@ -1095,10 +1169,9 @@ void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& moni
         Render::renderer()->addPassElement(ctx, makeUnique<CRectPassElement>(scrim));
     }
 
-    const auto order      = cardPaintOrder();
     const bool liftActive = p > 0.5;
     int        topCard    = -1;
-    for (const size_t i : order) {
+    for (const size_t i : m_cardOrder) {
         if (m_dragging && m_dragCard == static_cast<int>(i))
             continue;
         if (liftActive && isCardHighlighted(i)) {

@@ -2988,11 +2988,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         }
     }
 
-    if (pMonitor->m_scheduledRecalc) {
-        pMonitor->m_scheduledRecalc = false;
-        if (pMonitor->m_activeWorkspace) // might be missing (mirror)
-            pMonitor->m_activeWorkspace->space()->recalculate(Layout::RECALCULATE_REASON_RENDER_MONITOR);
-    }
+    pMonitor->flushDirty();
 
     const auto TRANSACTION = WP<Monitor::CMonitorWindowTransaction>(pMonitor->m_windowTransaction);
     if (TRANSACTION)
@@ -4000,6 +3996,8 @@ void IHyprRenderer::arrangeLayersForMonitor(const MONITORID& monitor) {
     if (!PMONITOR || PMONITOR->m_size.x <= 0 || PMONITOR->m_size.y <= 0)
         return;
 
+    const CBox PREV_USABLE_AREA = PMONITOR->logicalBoxMinusReserved();
+
     // Reset the reserved
     PMONITOR->m_reservedArea.resetType(Desktop::RESERVED_DYNAMIC_TYPE_LS);
 
@@ -4019,10 +4017,16 @@ void IHyprRenderer::arrangeLayersForMonitor(const MONITORID& monitor) {
 
     PMONITOR->m_reservedArea.addType(Desktop::RESERVED_DYNAMIC_TYPE_LS, Desktop::CReservedArea{ORIGINAL_USABLE_AREA, usableArea});
 
-    // damage the monitor if can
-    damageMonitor(PMONITOR);
+    const CBox NEW_USABLE_AREA = PMONITOR->logicalBoxMinusReserved();
+    if (NEW_USABLE_AREA != PREV_USABLE_AREA) {
+        // damage the monitor if can
+        damageMonitor(PMONITOR);
 
-    Layout::mgr()->invalidateMonitorGeometries(PMONITOR);
+        Layout::mgr()->invalidateMonitorGeometries(PMONITOR);
+        PMONITOR->clearDirty(Monitor::MONITOR_DIRTY_LAYERS | Monitor::MONITOR_DIRTY_WORKAREA | Monitor::MONITOR_DIRTY_LAYOUT);
+    } else {
+        PMONITOR->clearDirty(Monitor::MONITOR_DIRTY_LAYERS);
+    }
 }
 
 void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, double y, double scale) {
@@ -4278,7 +4282,8 @@ void IHyprRenderer::setCursorFromName(const std::string& name, bool force) {
     if (m_cursorHidden && !force)
         return;
 
-    Pointer::Cursor::mgr()->setCursorFromName(name);
+    if (Pointer::Cursor::mgr())
+        Pointer::Cursor::mgr()->setCursorFromName(name);
 }
 
 void IHyprRenderer::ensureCursorRenderingMode() {

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <unordered_set>
 
 using namespace Hyprutils::Math;
 
@@ -143,6 +144,7 @@ PHLWORKSPACE CMissionControl::createNextWorkspace(const PHLMONITOR& monitor) con
 
 void CMissionControl::rebuildScene(const PHLMONITOR& monitor, eMode mode) {
     m_cards.clear();
+    m_cardOrder.clear();
     m_hoveredCard  = -1;
     m_hoveredSpace = -1;
     m_hoveredAdd   = false;
@@ -211,6 +213,7 @@ void CMissionControl::rebuildScene(const PHLMONITOR& monitor, eMode mode) {
     });
 
     recomputeWindowTargets(monitor);
+    rebuildCardPaintOrder();
 
     m_selectedCard = m_cards.empty() ? -1 : std::clamp(m_selectedCard, 0, static_cast<int>(m_cards.size()) - 1);
 }
@@ -368,6 +371,7 @@ void CMissionControl::cleanupAfterClose() {
     }
     damageActiveMonitor();
     m_cards.clear();
+    m_cardOrder.clear();
     m_spaces.clear();
     m_mode              = eMode::NONE;
     m_scrubbing         = false;
@@ -614,7 +618,24 @@ void CMissionControl::installListeners() {
         }
     });
 
-    m_listeners.destroyWorkspace = Event::bus()->m_events.workspace.removed.listen([this](PHLWORKSPACEREF) {
+    m_listeners.destroyWorkspace = Event::bus()->m_events.workspace.removed.listen([this](PHLWORKSPACEREF wsRef) {
+        if (const auto ws = wsRef.lock()) {
+            if (const auto nid = ws->numberedID(); nid.has_value())
+                m_spaceFBCache.erase(*nid);
+            std::erase_if(m_spaces, [&](const SSpaceThumb& sp) { return sp.workspace.expired() || sp.workspace.lock() == ws; });
+        } else {
+            std::unordered_set<uint32_t> liveIds;
+            if (State::Workspace::state()) {
+                for (const auto& liveRef : State::Workspace::state()->workspaces()) {
+                    if (const auto live = liveRef.lock()) {
+                        if (const auto nid = live->numberedID(); nid.has_value())
+                            liveIds.insert(*nid);
+                    }
+                }
+            }
+            std::erase_if(m_spaceFBCache, [&](const auto& kv) { return !liveIds.contains(kv.first); });
+            std::erase_if(m_spaces, [&](const SSpaceThumb& sp) { return sp.workspace.expired() || !liveIds.contains(sp.id); });
+        }
         if (!handlesInput())
             return;
         if (const auto mon = m_monitor.lock()) {

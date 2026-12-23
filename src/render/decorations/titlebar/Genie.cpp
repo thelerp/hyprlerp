@@ -448,7 +448,7 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
     if (m_config && Style::minimizeExposure() > 0 && MONITOR->m_size.x > 0.0 && MONITOR->m_size.y > 0.0) {
         const auto  CURVE   = Animation::mgr()->getBezier(m_progress->getBezierName());
         const float DUR_MS  = std::max(1.F, m_config->internalSpeed * 100.F);
-        const float PHASE   = std::clamp(m_progress->getPercent() + Animation::mgr()->lastLeadMs() / DUR_MS, 0.F, 1.F);
+        const float PHASE   = std::clamp(m_progress->getPercent() + Animation::mgr()->presentationLeadMsFor(MONITOR) / DUR_MS, 0.F, 1.F);
         const float SHUTTER = sc<float>(Style::minimizeExposure()) / DUR_MS;
         const float LO = std::min(m_from, CURRENT), HI = std::max(m_from, CURRENT);
         const auto  sampleAt = [&](float t) {

@@ -119,6 +119,7 @@ class CMissionControl {
     double                       dockReserveLogical(const PHLMONITOR& monitor) const;
     bool                         isCardHighlighted(size_t idx) const;
     std::vector<size_t>          cardPaintOrder() const;
+    void                         rebuildCardPaintOrder();
     Hyprutils::Math::CBox        cardCurrentBox(size_t idx, double progress) const;
     Hyprutils::Math::CBox        addSpaceBox(const PHLMONITOR& monitor, double shelfOffsetY) const;
     int                          hitTestCard(const Hyprutils::Math::Vector2D& localPos, double progress) const;
@@ -134,6 +135,9 @@ class CMissionControl {
     void                     stepSelection(int delta);
     void                     updateCursorShape();
     void                     damageActiveMonitor();
+    void                     damageCard(int idx);
+    void                     damageSpace(int idx);
+    void                     damageAddSpace();
     void                     installListeners();
     void                     clearListeners();
     void                     cleanupAfterClose();
@@ -175,6 +179,7 @@ class CMissionControl {
     PHLANIMVAR<float>        m_progress;
 
     std::vector<SWindowCard> m_cards;
+    std::vector<size_t>      m_cardOrder;
     std::vector<SSpaceThumb> m_spaces;
 
     int                      m_hoveredCard  = -1;
