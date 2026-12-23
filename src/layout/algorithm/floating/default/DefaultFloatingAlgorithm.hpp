@@ -56,6 +56,8 @@ namespace Layout::Floating {
             CBox                    lastBox;
             std::optional<Vector2D> fullSize;
             std::optional<CBox>     savedLocalBox; // monitor-origin-relative box preserved across clamping
+            std::optional<Vector2D> savedRelPos;   // working-area fractional origin preserved across resolution changes
+            std::optional<Vector2D> savedAreaSize; // working-area size when savedLocalBox and savedRelPos were captured
         };
 
         struct SEdgeTileData {
@@ -109,6 +111,8 @@ namespace Layout::Floating {
         std::map<WP<ITarget>, SEdgeTileData> m_tiledTargets;
         bool                                 m_haveArea = false;
         CBox                                 m_area;
+        Vector2D                             m_areaMonOrigin;
+        Vector2D                             m_areaMonSize;
         WP<ITarget>                          m_dragTarget;
         CBox                                 m_preDragBox;
         SSplitResizeState                    m_splitResize;

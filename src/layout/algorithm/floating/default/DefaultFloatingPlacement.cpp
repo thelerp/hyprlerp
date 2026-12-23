@@ -48,7 +48,8 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
     if (MODE == "center")
         return CBox{CENTER, SIZE};
 
-    std::vector<CBox> occupied;
+    std::vector<CBox> occupiedClient;
+    std::vector<CBox> occupiedOuter;
     for (const auto& weakOther : m_parent->space()->targets()) {
         const auto OTHER = weakOther.lock();
         if (!OTHER || OTHER == target || !OTHER->floating())
@@ -58,13 +59,18 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
         if (!OTHER_WIN || OTHER_WIN->isHidden())
             continue;
 
-        occupied.emplace_back(OTHER->position());
+        const CBox OTHER_POS     = OTHER->position();
+        const auto OTHER_EXTENTS = OTHER_WIN->getWindowExtentsUnified(Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
+        occupiedClient.emplace_back(OTHER_POS);
+        occupiedOuter.emplace_back(OTHER_POS.copy().addExtents(OTHER_EXTENTS));
     }
 
     if (MODE == "cascade") {
         const double MAX_OFFSET      = std::max(TRAVEL.x, TRAVEL.y);
         const int    MAX_STEPS       = sc<int>(std::floor(MAX_OFFSET / CASCADE_STEP));
-        const auto   POS_IS_OCCUPIED = [&occupied](const Vector2D& pos) { return std::ranges::any_of(occupied, [&pos](const CBox& b) { return b.pos() == pos; }); };
+        const auto   POS_IS_OCCUPIED = [&occupiedClient](const Vector2D& pos) {
+            return std::ranges::any_of(occupiedClient, [&pos](const CBox& b) { return b.pos() == pos; });
+        };
 
         for (int step = 0; step <= MAX_STEPS; ++step) {
             const double   OFFSET = step * CASCADE_STEP;
@@ -83,28 +89,79 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
         return CBox{CENTER, SIZE};
     }
 
-    constexpr std::array<double, 5> FRACTIONS = {0.5, 0.25, 0.75, 0.0, 1.0};
-    CBox                            bestBox   = {CENTER, SIZE};
-    double                          bestArea  = std::numeric_limits<double>::max();
+    constexpr double    SMART_GAP               = 0.0;
+    constexpr size_t    MAX_CANDIDATES_PER_AXIS = 24;
 
-    for (const double FY : FRACTIONS) {
-        for (const double FX : FRACTIONS) {
-            const Vector2D POS = (ORIGIN + TRAVEL * Vector2D{FX, FY}).round();
-            const CBox     CANDIDATE{POS, SIZE};
+    const double        MIN_X = ORIGIN.x;
+    const double        MAX_X = ORIGIN.x + TRAVEL.x;
+    const double        MIN_Y = ORIGIN.y;
+    const double        MAX_Y = ORIGIN.y + TRAVEL.y;
 
-            double         overlapArea = 0.0;
-            for (const auto& other : occupied) {
-                const CBox INTER = CANDIDATE.intersection(other);
+    std::vector<double> candX;
+    std::vector<double> candY;
+    candX.reserve(3 + occupiedOuter.size() * 2);
+    candY.reserve(3 + occupiedOuter.size() * 2);
+
+    auto pushAxis = [](std::vector<double>& axis, double value, double lo, double hi) { axis.push_back(std::round(std::clamp(value, lo, hi))); };
+
+    pushAxis(candX, CENTER.x, MIN_X, MAX_X);
+    pushAxis(candX, MIN_X, MIN_X, MAX_X);
+    pushAxis(candX, MAX_X, MIN_X, MAX_X);
+
+    pushAxis(candY, CENTER.y, MIN_Y, MAX_Y);
+    pushAxis(candY, MIN_Y, MIN_Y, MAX_Y);
+    pushAxis(candY, MAX_Y, MIN_Y, MAX_Y);
+
+    for (const auto& o : occupiedOuter) {
+        pushAxis(candX, o.x + o.w + EXTENTS.topLeft.x + SMART_GAP, MIN_X, MAX_X);
+        pushAxis(candX, o.x - SIZE.x - EXTENTS.bottomRight.x - SMART_GAP, MIN_X, MAX_X);
+        pushAxis(candY, o.y + o.h + EXTENTS.topLeft.y + SMART_GAP, MIN_Y, MAX_Y);
+        pushAxis(candY, o.y - SIZE.y - EXTENTS.bottomRight.y - SMART_GAP, MIN_Y, MAX_Y);
+    }
+
+    auto dedupeAndCap = [](std::vector<double>& axis, double centerVal) {
+        std::ranges::sort(axis);
+        axis.erase(std::ranges::unique(axis).begin(), axis.end());
+        if (axis.size() > MAX_CANDIDATES_PER_AXIS) {
+            std::ranges::sort(axis, [centerVal](double a, double b) {
+                const double da = std::abs(a - centerVal);
+                const double db = std::abs(b - centerVal);
+                if (da != db)
+                    return da < db;
+                return a < b;
+            });
+            axis.resize(MAX_CANDIDATES_PER_AXIS);
+            std::ranges::sort(axis);
+        }
+    };
+
+    dedupeAndCap(candX, CENTER.x);
+    dedupeAndCap(candY, CENTER.y);
+
+    CBox   bestBox    = {CENTER, SIZE};
+    double bestArea   = std::numeric_limits<double>::max();
+    double bestDistSq = std::numeric_limits<double>::max();
+
+    for (const double Y : candY) {
+        for (const double X : candX) {
+            const CBox CANDIDATE{Vector2D{X, Y}, SIZE};
+            const CBox OUTER = CANDIDATE.copy().addExtents(EXTENTS);
+
+            double     overlapArea = 0.0;
+            for (const auto& other : occupiedOuter) {
+                const CBox INTER = OUTER.intersection(other);
                 if (!INTER.empty())
                     overlapArea += INTER.w * INTER.h;
             }
 
-            if (overlapArea <= 0.0)
-                return CANDIDATE;
+            const double dx     = X - CENTER.x;
+            const double dy     = Y - CENTER.y;
+            const double distSq = dx * dx + dy * dy;
 
-            if (overlapArea < bestArea) {
-                bestArea = overlapArea;
-                bestBox  = CANDIDATE;
+            if (overlapArea < bestArea || (overlapArea == bestArea && distSq < bestDistSq)) {
+                bestArea   = overlapArea;
+                bestDistSq = distSq;
+                bestBox    = CANDIDATE;
             }
         }
     }

@@ -57,6 +57,7 @@ namespace State::Workspace {
 
         void                                     workspaceDestroyed(const SWorkspaceIdentity& identity);
         void                                     workspaceIdentityChanged(const SWorkspaceIdentity& oldIdentity, const SWorkspaceIdentity& newIdentity);
+        void                                     onWorkspaceUserMutated(const SWorkspaceIdentity& identity);
         void                                     clear();
 
         std::optional<SWorkspaceIdentity>        rememberedActiveWorkspace(std::string_view monitorAddress) const;

@@ -81,8 +81,13 @@ void CDefaultFloatingAlgorithm::initAreaIfUnset() {
     if (AREA.empty())
         return;
 
-    m_haveArea = true;
-    m_area     = AREA;
+    const auto WORKSPACE = m_parent->space()->workspace();
+    const auto MONITOR   = WORKSPACE ? WORKSPACE->m_monitor.lock() : nullptr;
+
+    m_haveArea      = true;
+    m_area          = AREA;
+    m_areaMonOrigin = MONITOR ? MONITOR->m_position : AREA.pos();
+    m_areaMonSize   = MONITOR ? MONITOR->m_size : AREA.size();
 }
 
 void CDefaultFloatingAlgorithm::recordTargetSize(const PHLWINDOW& window) {
@@ -333,6 +338,8 @@ void CDefaultFloatingAlgorithm::resizeTarget(const Vector2D& Δ, SP<ITarget> tar
     pos.translate(-Δ / 2.F);
     if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
         IT->second.savedLocalBox.reset();
+        IT->second.savedRelPos.reset();
+        IT->second.savedAreaSize.reset();
         IT->second.fullSize.reset();
     }
     setPositionGlobal(target, pos);
@@ -346,6 +353,8 @@ void CDefaultFloatingAlgorithm::moveTarget(const Vector2D& Δ, SP<ITarget> targe
     pos.translate(Δ);
     if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
         IT->second.savedLocalBox.reset();
+        IT->second.savedRelPos.reset();
+        IT->second.savedAreaSize.reset();
         IT->second.fullSize.reset();
     }
     setPositionGlobal(target, pos);
@@ -376,6 +385,8 @@ void CDefaultFloatingAlgorithm::moveTargetInDirection(SP<ITarget> t, Math::eDire
 
     if (const auto IT = m_datas.find(t); IT != m_datas.end()) {
         IT->second.savedLocalBox.reset();
+        IT->second.savedRelPos.reset();
+        IT->second.savedAreaSize.reset();
         IT->second.fullSize.reset();
     }
     setPositionGlobal(t, pos);
@@ -406,22 +417,33 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
     if (AREA.empty())
         return;
 
+    const auto     WORKSPACE  = SPACE->workspace();
+    const auto     MONITOR    = WORKSPACE ? WORKSPACE->m_monitor.lock() : nullptr;
+    const Vector2D MON_ORIGIN = MONITOR ? MONITOR->m_position : AREA.pos();
+    const Vector2D MON_SIZE   = MONITOR ? MONITOR->m_size : AREA.size();
+
     if (!m_haveArea) {
-        m_haveArea = true;
-        m_area     = AREA;
+        m_haveArea      = true;
+        m_area          = AREA;
+        m_areaMonOrigin = MON_ORIGIN;
+        m_areaMonSize   = MON_SIZE;
         return;
     }
 
     if (AREA == m_area)
         return;
 
-    m_area = AREA;
+    const CBox     PREV_AREA       = m_area;
+    const Vector2D PREV_MON_ORIGIN = m_areaMonOrigin;
+    const Vector2D PREV_MON_SIZE   = m_areaMonSize;
+    m_area                         = AREA;
+    m_areaMonOrigin                = MON_ORIGIN;
+    m_areaMonSize                  = MON_SIZE;
+
+    const bool RESOLUTION_SWITCH = MON_SIZE != PREV_MON_SIZE || (AREA.w * 1.9 <= PREV_AREA.w && AREA.h * 1.9 <= PREV_AREA.h) ||
+        (PREV_AREA.w * 1.9 <= AREA.w && PREV_AREA.h * 1.9 <= AREA.h);
 
     pruneExpiredTargets();
-
-    const auto     WORKSPACE  = SPACE->workspace();
-    const auto     MONITOR    = WORKSPACE ? WORKSPACE->m_monitor.lock() : nullptr;
-    const Vector2D MON_ORIGIN = MONITOR ? MONITOR->m_position : AREA.pos();
 
     for (const auto& weakTarget : SPACE->targets()) {
         const auto TARGET = weakTarget.lock();
@@ -446,25 +468,92 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
             m_tiledTargets.erase(IT);
         }
 
-        const auto DATA    = m_datas.find(TARGET);
-        const CBox DESIRED = (DATA != m_datas.end() && DATA->second.savedLocalBox) ?
-            CBox{MON_ORIGIN + DATA->second.savedLocalBox->pos(), DATA->second.savedLocalBox->size()} :
-            CBox{POS.pos(), DATA != m_datas.end() ? DATA->second.fullSize.value_or(POS.size()) : POS.size()};
+        const auto DATA            = m_datas.find(TARGET);
+        const bool HAS_DATA        = DATA != m_datas.end();
+        const bool HAS_SAVED       = HAS_DATA && DATA->second.savedLocalBox.has_value();
+        const bool SAME_SAVED_AREA = HAS_DATA && DATA->second.savedAreaSize && *DATA->second.savedAreaSize == AREA.size();
+
+        CBox       savedLocal;
+        Vector2D   savedRel;
+        Vector2D   savedAreaSz;
+        CBox       desired;
+        bool       useProportional = false;
+
+        if (HAS_SAVED) {
+            savedLocal  = *DATA->second.savedLocalBox;
+            savedAreaSz = DATA->second.savedAreaSize.value_or(PREV_AREA.size());
+            savedRel    = DATA->second.savedRelPos.value_or(Vector2D{
+                savedLocal.x / std::max(1.0, savedAreaSz.x),
+                savedLocal.y / std::max(1.0, savedAreaSz.y),
+            });
+
+            if (SAME_SAVED_AREA || (!RESOLUTION_SWITCH && !DATA->second.savedRelPos.has_value())) {
+                desired = CBox{MON_ORIGIN + savedLocal.pos(), savedLocal.size()};
+            } else {
+                const Vector2D TARGET_SIZE = DATA->second.fullSize.value_or(savedLocal.size());
+                desired                    = CBox{AREA.pos() + savedRel * AREA.size(), TARGET_SIZE};
+                useProportional            = true;
+            }
+        } else {
+            const Vector2D BASE_SIZE   = HAS_DATA ? DATA->second.fullSize.value_or(POS.size()) : POS.size();
+            const Vector2D LOCAL_POS   = POS.pos() - MON_ORIGIN;
+            const Vector2D PREV_OFFSET = PREV_AREA.pos() - PREV_MON_ORIGIN;
+            const Vector2D REL_IN_PREV = {
+                (LOCAL_POS.x - PREV_OFFSET.x) / std::max(1.0, PREV_AREA.w),
+                (LOCAL_POS.y - PREV_OFFSET.y) / std::max(1.0, PREV_AREA.h),
+            };
+
+            savedLocal  = CBox{LOCAL_POS, BASE_SIZE};
+            savedRel    = REL_IN_PREV;
+            savedAreaSz = PREV_AREA.size();
+
+            if (RESOLUTION_SWITCH) {
+                desired         = CBox{AREA.pos() + REL_IN_PREV * AREA.size(), BASE_SIZE};
+                useProportional = true;
+            } else {
+                desired = CBox{POS.pos(), BASE_SIZE};
+            }
+        }
 
         const CBox USABLE = insetForReserved(AREA, RESERVED);
-        CBox       b{DESIRED.pos(), Vector2D{std::min(DESIRED.w, USABLE.w), std::min(DESIRED.h, USABLE.h)}};
-        b.x = std::clamp(b.x, USABLE.x, std::max(USABLE.x, USABLE.x + USABLE.w - b.w));
-        b.y = std::clamp(b.y, USABLE.y, std::max(USABLE.y, USABLE.y + USABLE.h - b.h));
+        CBox       b{desired.pos(), Vector2D{std::min(desired.w, USABLE.w), std::min(desired.h, USABLE.h)}};
+
+        const bool WAS_OFFSCREEN = useProportional &&
+            (savedRel.x < 0.0 || savedRel.y < 0.0 || (savedRel.x * savedAreaSz.x + savedLocal.w > savedAreaSz.x + 1.0) ||
+             (savedRel.y * savedAreaSz.y + savedLocal.h > savedAreaSz.y + 1.0));
+
+        if (WAS_OFFSCREEN) {
+            const double MIN_VIS_X = std::clamp(b.w / 4.0, 10.0, 75.0);
+            const double MIN_VIS_Y = std::clamp(b.h / 4.0, 10.0, 75.0);
+            const double MAX_OFF_X = std::max(0.0, b.w - MIN_VIS_X);
+            const double MAX_OFF_Y = std::max(0.0, b.h - MIN_VIS_Y);
+            b.x                    = std::clamp(b.x, USABLE.x - MAX_OFF_X, USABLE.x + USABLE.w - b.w + MAX_OFF_X);
+            b.y                    = std::clamp(b.y, USABLE.y - MAX_OFF_Y, USABLE.y + USABLE.h - b.h + MAX_OFF_Y);
+        } else {
+            b.x = std::clamp(b.x, USABLE.x, std::max(USABLE.x, USABLE.x + USABLE.w - b.w));
+            b.y = std::clamp(b.y, USABLE.y, std::max(USABLE.y, USABLE.y + USABLE.h - b.h));
+        }
         b.round();
 
         if (b != POS)
             setPositionGlobal(TARGET, b, TARGET_UPDATE_NO_UPDATE_RESTORE_CACHE);
 
-        if (DATA != m_datas.end()) {
-            const CBox DESIRED_ROUNDED = DESIRED.copy().round();
-            const CBox LOCAL_DESIRED   = CBox{DESIRED.pos() - MON_ORIGIN, DESIRED.size()};
-            DATA->second.savedLocalBox = b == DESIRED_ROUNDED ? std::nullopt : std::optional{LOCAL_DESIRED};
-            DATA->second.fullSize      = b.size() == DESIRED.size() ? std::nullopt : std::optional{DESIRED.size()};
+        if (HAS_DATA) {
+            const CBox SAVED_IN_AREA  = CBox{MON_ORIGIN + savedLocal.pos(), savedLocal.size()}.round();
+            const bool RESTORED_EXACT = (!useProportional && b == SAVED_IN_AREA && (!DATA->second.savedAreaSize || SAME_SAVED_AREA));
+
+            if (RESTORED_EXACT) {
+                DATA->second.savedLocalBox.reset();
+                DATA->second.savedRelPos.reset();
+                DATA->second.savedAreaSize.reset();
+                DATA->second.fullSize.reset();
+            } else {
+                DATA->second.savedLocalBox = savedLocal;
+                if (useProportional)
+                    DATA->second.savedRelPos = savedRel;
+                DATA->second.savedAreaSize = savedAreaSz;
+                DATA->second.fullSize      = b.size() == savedLocal.size() ? std::nullopt : std::optional{savedLocal.size()};
+            }
         }
     }
 }
@@ -479,6 +568,8 @@ void CDefaultFloatingAlgorithm::setTargetGeom(const CBox& geom, SP<ITarget> targ
     const CBox PREV = target ? target->position() : CBox{};
     if (const auto IT = m_datas.find(target); IT != m_datas.end()) {
         IT->second.savedLocalBox.reset();
+        IT->second.savedRelPos.reset();
+        IT->second.savedAreaSize.reset();
         IT->second.fullSize.reset();
     }
     setPositionGlobal(target, geom);

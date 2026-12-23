@@ -139,6 +139,11 @@ void CMonitorLifecyclePolicy::workspaceIdentityChanged(const SWorkspaceIdentity&
     }
 }
 
+void CMonitorLifecyclePolicy::onWorkspaceUserMutated(const SWorkspaceIdentity& identity) {
+    std::erase_if(m_returnMonitors, [&identity](const auto& entry) { return entry.first == identity; });
+    std::erase_if(m_rememberedActiveWorkspaces, [&identity](const auto& entry) { return entry.second == identity; });
+}
+
 void CMonitorLifecyclePolicy::clear() {
     m_rememberedActiveWorkspaces.clear();
     m_returnMonitors.clear();

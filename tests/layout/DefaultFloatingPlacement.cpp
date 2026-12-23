@@ -5,6 +5,7 @@
 #define protected public
 #include <config/lua/ConfigManager.hpp>
 #include <desktop/view/window/Window.hpp>
+#include <desktop/view/window/WindowPresentation.hpp>
 #include <desktop/view/window/WindowMetadata.hpp>
 #include <layout/algorithm/floating/default/DefaultFloatingAlgorithm.hpp>
 #include <layout/space/Space.hpp>
@@ -38,6 +39,7 @@
 #include <render/ElementRenderer.hpp>
 #include <render/Renderer.hpp>
 #include <render/decorations/DecorationPositioner.hpp>
+#include <render/decorations/IHyprWindowDecoration.hpp>
 #include <workspace/RegularWorkspace.hpp>
 
 #include <chrono>
@@ -416,11 +418,11 @@ TEST_F(DefaultFloatingPlacementUnit, SmartPlacementAvoidsOverlapAndIgnoresHidden
     registerSibling(first, *b1);
 
     // With first visible at center (350..650, 280..520):
-    // Grid order tests y=0.5 (280): x=0.5 (350), x=0.25 (175), x=0.75 (525) all overlap; x=0.0 (0..300) has zero overlap.
+    // Edge-aligned search prefers the closest non-overlapping edge slot to CENTER: (350, 40).
     auto second = makeWindow("app.smart.2");
     auto b2     = m_floating->placeNewTarget(second->layoutTarget(), std::nullopt, false, false);
     ASSERT_TRUE(b2.has_value());
-    EXPECT_EQ(*b2, CBox(0, 280, 300, 240));
+    EXPECT_EQ(*b2, CBox(350, 40, 300, 240));
     EXPECT_TRUE(b2->intersection(*b1).empty());
 
     // Hidden (e.g. minimized) sibling is excluded from occupied boxes, so center is chosen again.
@@ -434,7 +436,7 @@ TEST_F(DefaultFloatingPlacementUnit, SmartPlacementAvoidsOverlapAndIgnoresHidden
     setPlacementConfig("nonexistent-mode", 0.3F, 0.3F);
     auto b2Fallback = m_floating->placeNewTarget(second->layoutTarget(), std::nullopt, false, false);
     ASSERT_TRUE(b2Fallback.has_value());
-    EXPECT_EQ(*b2Fallback, CBox(0, 280, 300, 240));
+    EXPECT_EQ(*b2Fallback, *b2);
 }
 
 TEST_F(DefaultFloatingPlacementUnit, CascadePlacementForwardBackwardAndFallback) {
@@ -619,4 +621,122 @@ TEST_F(DefaultFloatingPlacementUnit, RestoresFloatingPositionAndSizeAcrossTiling
     wNew->layoutTarget()->setPositionGlobal(CBox{100, 50, 800, 900}, TARGET_UPDATE_NO_CLIENT_CONFIGURE);
     m_floating->movedTarget(wNew->layoutTarget());
     EXPECT_EQ(wNew->layoutTarget()->position(), CBox(250, 350, 500, 300));
+}
+
+namespace {
+    class CPlacementTopDecoStub final : public IHyprWindowDecoration {
+      public:
+        CPlacementTopDecoStub(PHLWINDOW w, double topH) : IHyprWindowDecoration(w), m_topH(topH) {}
+
+        SDecorationPositioningInfo getPositioningInfo() override {
+            SDecorationPositioningInfo info;
+            info.policy         = DECORATION_POSITION_STICKY;
+            info.edges          = DECORATION_EDGE_TOP;
+            info.reserved       = true;
+            info.desiredExtents = {{0.0, m_topH}, {0.0, 0.0}};
+            return info;
+        }
+        void            onPositioningReply(const SDecorationPositioningReply&) override {}
+        void            draw(Render::CRenderContext&, PHLMONITOR, float const&, const Render::SWindowRenderPresentation&) override {}
+        eDecorationType getDecorationType() override {
+            return DECORATION_CUSTOM;
+        }
+        void updateWindow(PHLWINDOW) override {}
+        void damageEntire() override {}
+
+      private:
+        double m_topH = 0.0;
+    };
+}
+
+TEST_F(DefaultFloatingPlacementUnit, SmartPlacementRespectsDecorationExtentsAndEdgeAlignedSlots) {
+    m_space->m_workArea         = {0, 0, 1000, 800};
+    m_space->m_floatingWorkArea = {0, 0, 1000, 800};
+    setPlacementConfig("smart", 0.45F, 0.45F);
+
+    constexpr double TITLEBAR_H = 36.0;
+
+    // First window placed near the top-left with a 36px top titlebar.
+    auto w1    = makeWindow("app.deco.1");
+    auto deco1 = makeShared<CPlacementTopDecoStub>(w1, TITLEBAR_H);
+    w1->presentation().addDecoration(deco1);
+    Event::bus()->m_events.window.open.emit(w1);
+    Render::decorationPositioner()->onWindowUpdate(w1);
+    Render::decorationPositioner()->forceRecalcFor(w1);
+
+    const auto EXT1 = w1->getWindowExtentsUnified(RESERVED_EXTENTS | INPUT_EXTENTS);
+    ASSERT_GE(EXT1.topLeft.y, TITLEBAR_H);
+    const CBox W1_CLIENT{0, EXT1.topLeft.y, 450, 340};
+    registerSibling(w1, W1_CLIENT);
+    const CBox W1_OUTER = W1_CLIENT.copy().addExtents(EXT1);
+
+    // Second 450x340 window with its own 36px titlebar should land with zero outer-frame overlap.
+    auto w2    = makeWindow("app.deco.2");
+    auto deco2 = makeShared<CPlacementTopDecoStub>(w2, TITLEBAR_H);
+    w2->presentation().addDecoration(deco2);
+    Event::bus()->m_events.window.open.emit(w2);
+    Render::decorationPositioner()->onWindowUpdate(w2);
+    Render::decorationPositioner()->forceRecalcFor(w2);
+
+    const auto EXT2 = w2->getWindowExtentsUnified(RESERVED_EXTENTS | INPUT_EXTENTS);
+    const auto B2   = m_floating->placeNewTarget(w2->layoutTarget(), Vector2D{450, 340}, false, false);
+    ASSERT_TRUE(B2.has_value());
+    const CBox B2_OUTER = B2->copy().addExtents(EXT2);
+    EXPECT_TRUE(B2_OUTER.intersection(W1_OUTER).empty());
+    registerSibling(w2, *B2);
+
+    // Third window also avoids both existing windows' client bodies and titlebars.
+    auto w3    = makeWindow("app.deco.3");
+    auto deco3 = makeShared<CPlacementTopDecoStub>(w3, TITLEBAR_H);
+    w3->presentation().addDecoration(deco3);
+    Event::bus()->m_events.window.open.emit(w3);
+    Render::decorationPositioner()->onWindowUpdate(w3);
+    Render::decorationPositioner()->forceRecalcFor(w3);
+
+    const auto EXT3 = w3->getWindowExtentsUnified(RESERVED_EXTENTS | INPUT_EXTENTS);
+    const auto B3   = m_floating->placeNewTarget(w3->layoutTarget(), Vector2D{450, 340}, false, false);
+    ASSERT_TRUE(B3.has_value());
+    const CBox B3_OUTER = B3->copy().addExtents(EXT3);
+    EXPECT_TRUE(B3_OUTER.intersection(W1_OUTER).empty());
+    EXPECT_TRUE(B3_OUTER.intersection(B2_OUTER).empty());
+}
+
+TEST_F(DefaultFloatingPlacementUnit, FractionalRestoreAcross4KAnd1080pRoundTrip) {
+    // Start on a 4K display.
+    m_monitor->m_position       = {0, 0};
+    m_space->m_workArea         = {0, 0, 3840, 2160};
+    m_space->m_floatingWorkArea = {0, 0, 3840, 2160};
+    m_floating->recalculate();
+
+    auto       w1 = makeWindow("app.frac.1");
+    auto       w2 = makeWindow("app.frac.2");
+    const CBox ORIG1{1920, 1080, 600, 400}; // 50.0% X, 50.0% Y
+    const CBox ORIG2{2400, 1200, 600, 400}; // 62.5% X, 55.6% Y
+    m_space->m_targets.emplace_back(w1->layoutTarget());
+    m_space->m_targets.emplace_back(w2->layoutTarget());
+    m_floating->setTargetGeom(ORIG1, w1->layoutTarget());
+    m_floating->setTargetGeom(ORIG2, w2->layoutTarget());
+
+    // Migrate to a 1080p display: both windows scale proportionally instead of stacking in the bottom-right corner.
+    m_space->m_workArea         = {0, 0, 1920, 1080};
+    m_space->m_floatingWorkArea = {0, 0, 1920, 1080};
+    m_floating->recalculate();
+
+    EXPECT_EQ(w1->layoutTarget()->position(), CBox(960, 540, 600, 400));
+    EXPECT_EQ(w2->layoutTarget()->position(), CBox(1200, 600, 600, 400));
+    EXPECT_NE(w1->layoutTarget()->position().pos(), w2->layoutTarget()->position().pos());
+
+    // Migrate to an intermediate 1440p display: fractional ratios continue to hold.
+    m_space->m_workArea         = {0, 0, 2560, 1440};
+    m_space->m_floatingWorkArea = {0, 0, 2560, 1440};
+    m_floating->recalculate();
+    EXPECT_EQ(w1->layoutTarget()->position(), CBox(1280, 720, 600, 400));
+
+    // Return to 4K: exact original boxes are restored.
+    m_space->m_workArea         = {0, 0, 3840, 2160};
+    m_space->m_floatingWorkArea = {0, 0, 3840, 2160};
+    m_floating->recalculate();
+
+    EXPECT_EQ(w1->layoutTarget()->position(), ORIG1);
+    EXPECT_EQ(w2->layoutTarget()->position(), ORIG2);
 }
