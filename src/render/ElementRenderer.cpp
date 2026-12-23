@@ -113,7 +113,7 @@ static void applyGeometryCropUV(Vector2D& uvTL, Vector2D& uvBR, const CBox& crop
 }
 
 void IElementRenderer::calculateUVForSurface(CRenderContext& ctx, PHLWINDOW pWindow, SP<CWLSurfaceResource> pSurface, PHLMONITOR pMonitor, bool main, const Vector2D& projSize,
-                                             const Vector2D& projSizeUnscaled, bool fixMisalignedFSV1) {
+                                             bool fixMisalignedFSV1) {
     auto& m_renderData = ctx.m_data;
 
     if (!pWindow || !pWindow->backend().isX11()) {
@@ -339,8 +339,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
     const bool HAS_EXPLICIT_FX = m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F;
     const bool BLUR            = m_data.blur && (!SURFACE_OPAQUE || HAS_EXPLICIT_FX || ALPHA < 1.F || OVERALL_ALPHA < 1.F);
 
-    auto       windowBox = element->getTexBox();
-
+    auto       windowBox        = element->getTexBox();
     const auto PROJSIZEUNSCALED = windowBox.size();
 
     windowBox.scale(m_data.pMonitor->m_scale);
@@ -359,7 +358,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         (!m_data.pWindow || (!m_data.pWindow->sizeAnimation()->isBeingAnimated() && !INTERACTIVERESIZEINPROGRESS)) /* not window or not animated/resizing */ &&
         (!m_data.pLS || (!m_data.pLS->sizeAnimation()->isBeingAnimated())); /* not LS or not animated */
 
-    calculateUVForSurface(ctx, m_data.pWindow, m_data.surface, m_data.pMonitor->m_self.lock(), m_data.mainSurface, windowBox.size(), PROJSIZEUNSCALED, MISALIGNEDFSV1);
+    calculateUVForSurface(ctx, m_data.pWindow, m_data.surface, m_data.pMonitor->m_self.lock(), m_data.mainSurface, windowBox.size(), MISALIGNEDFSV1);
 
     auto    cancelRender = false;
     CRegion clipRegion;

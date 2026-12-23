@@ -362,7 +362,7 @@ namespace {
 }
 
 bool CRenderPass::empty() const {
-    return false;
+    return m_passElements.empty();
 }
 
 bool CRenderPass::single() const {

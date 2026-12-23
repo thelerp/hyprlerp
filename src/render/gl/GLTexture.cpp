@@ -74,7 +74,7 @@ CGLTexture::CGLTexture(const Aquamarine::SDMABUFAttrs& attrs, void* image, bool 
         return;
     }
 
-    m_opaque = NFormatUtils::isFormatOpaque(attrs.format);
+    m_opaque = opaque || NFormatUtils::isFormatOpaque(attrs.format);
 
     // YUV has to be sampled externally for the driver to convert it to RGB
     if (NFormatUtils::isFormatYUV(attrs.format)) {

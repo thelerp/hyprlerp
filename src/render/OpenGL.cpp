@@ -257,6 +257,8 @@ void CHyprOpenGLImpl::initEGL(bool gbm) {
     }
 
     eglMakeCurrent(m_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, m_eglContext);
+    m_lastScissorBox  = {};
+    m_scissorBoxValid = false;
 }
 
 static bool drmDeviceHasName(const drmDevice* device, const std::string& name) {
@@ -554,6 +556,8 @@ CHyprOpenGLImpl::~CHyprOpenGLImpl() {
 
     if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT)
         eglDestroyContext(m_eglDisplay, m_eglContext);
+    m_lastScissorBox  = {};
+    m_scissorBoxValid = false;
 
     if (m_eglDisplay)
         eglTerminate(m_eglDisplay);
@@ -1223,13 +1227,12 @@ void CHyprOpenGLImpl::disableScissor() {
     setCapStatus(GL_SCISSOR_TEST, false);
 }
 
-static CBox s_lastScissorBox = {};
-
-void        CHyprOpenGLImpl::setRawScissor(int x, int y, int w, int h) {
+void CHyprOpenGLImpl::setRawScissor(int x, int y, int w, int h) {
     const CBox box = {sc<double>(x), sc<double>(y), sc<double>(w), sc<double>(h)};
-    if (box != s_lastScissorBox) {
+    if (!m_scissorBoxValid || box != m_lastScissorBox) {
         GLCALL(glScissor(x, y, w, h));
-        s_lastScissorBox = box;
+        m_lastScissorBox  = box;
+        m_scissorBoxValid = true;
     }
     setCapStatus(GL_SCISSOR_TEST, true);
 }
@@ -1243,18 +1246,20 @@ void CHyprOpenGLImpl::scissor(CRenderContext& ctx, const CBox& originalBox, bool
         const auto TR  = Math::wlTransformToHyprutils(Math::invertTransform(m_renderData.pMonitor->m_transform));
         box.transform(TR, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y);
 
-        if (box != s_lastScissorBox) {
+        if (!m_scissorBoxValid || box != m_lastScissorBox) {
             GLCALL(glScissor(box.x, box.y, box.width, box.height));
-            s_lastScissorBox = box;
+            m_lastScissorBox  = box;
+            m_scissorBoxValid = true;
         }
 
         setCapStatus(GL_SCISSOR_TEST, true);
         return;
     }
 
-    if (originalBox != s_lastScissorBox) {
+    if (!m_scissorBoxValid || originalBox != m_lastScissorBox) {
         GLCALL(glScissor(originalBox.x, originalBox.y, originalBox.width, originalBox.height));
-        s_lastScissorBox = originalBox;
+        m_lastScissorBox  = originalBox;
+        m_scissorBoxValid = true;
     }
 
     setCapStatus(GL_SCISSOR_TEST, true);
@@ -1899,16 +1904,12 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     if (data.allowDim && ctx.m_data.currentWindow) {
         if (ctx.m_data.currentWindow->presentation().notRespondingTint() > 0) {
             const auto DIM = ctx.m_data.currentWindow->presentation().notRespondingTint();
-            shader->setUniformInt(SHADER_APPLY_TINT, 1);
             shader->setUniformFloat3(SHADER_TINT, 1.f - DIM, 1.f - DIM, 1.f - DIM);
         } else if (ctx.m_data.currentWindow->presentation().dimPercent() > 0) {
-            shader->setUniformInt(SHADER_APPLY_TINT, 1);
             const auto DIM = ctx.m_data.currentWindow->presentation().dimPercent();
             shader->setUniformFloat3(SHADER_TINT, 1.f - DIM, 1.f - DIM, 1.f - DIM);
-        } else
-            shader->setUniformInt(SHADER_APPLY_TINT, 0);
-    } else
-        shader->setUniformInt(SHADER_APPLY_TINT, 0);
+        }
+    }
 
     return shader;
 }
@@ -2435,6 +2436,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 
     drawArraysWithDamage(ctx, borderRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
+    disableScissor();
     blend(BLEND);
 }
 
@@ -2523,6 +2525,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
 
     drawArraysWithDamage(ctx, borderRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
 
+    disableScissor();
     blend(BLEND);
 }
 
@@ -2580,6 +2583,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
+    const auto  BLEND_BEFORE = m_blend;
     blend(true);
 
     CHyprColor color;
@@ -2636,6 +2640,9 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, drawRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
+
+    disableScissor();
+    blend(BLEND_BEFORE);
 }
 
 void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad,
@@ -2666,12 +2673,11 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     if (drawRegion.empty())
         return;
 
-    static auto PGLOWPOWER = CConfigValue<Config::INTEGER>("decoration:glow:render_power");
-
-    const auto  GLOWPOWER = std::clamp(sc<int>(*PGLOWPOWER), 1, 4);
+    const auto  GLOWPOWER = std::clamp(glowPower, 1, 4);
 
     const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
+    const auto  BLEND_BEFORE = m_blend;
     blend(true);
 
     WP<CShader> shader;
@@ -2721,6 +2727,9 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     bindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     drawArraysWithDamage(ctx, drawRegion, ctx.m_data.transformDamage, GL_TRIANGLE_STRIP, 4);
+
+    disableScissor();
+    blend(BLEND_BEFORE);
 }
 
 bool CHyprOpenGLImpl::saveBufferForMirror(CRenderContext& ctx, const CBox& box) {

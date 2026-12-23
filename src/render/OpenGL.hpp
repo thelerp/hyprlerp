@@ -274,6 +274,9 @@ namespace Render::GL {
         void bindFramebuffer(GLenum target, GLuint fb);
         // GL implicitly rebinds 0 on every target the deleted fb was bound to, keep the shadow in sync
         void   onFramebufferDeleted(GLuint fb);
+        GLuint boundDrawFramebuffer() const {
+            return m_boundDrawFB;
+        }
 
         GLuint sharedQuadVao();
         GLuint sharedQuadVbo();
@@ -400,6 +403,9 @@ namespace Render::GL {
             GLsizei width  = 0;
             GLsizei height = 0;
         } m_lastViewport;
+
+        CBox                             m_lastScissorBox  = {};
+        bool                             m_scissorBoxValid = false;
 
         std::array<bool, CAP_STATUS_END> m_capStatus = {};
 

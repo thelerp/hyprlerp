@@ -238,9 +238,10 @@ namespace Render {
                                 const SWindowRenderPresentation& presentation)                                                                                                  = 0;
         virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
                                 const Config::CGradientValueData& grad2, float lerp, float a, const SWindowRenderPresentation& presentation)                                    = 0;
-        virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) = 0;
+        virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color,
+                              int glowPower, float a)                                                                                                                           = 0;
         virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                              const Config::CGradientValueData& grad2, float lerp, float a)                                                                                     = 0;
+                              const Config::CGradientValueData& grad2, float lerp, int glowPower, float a)                                                                      = 0;
         virtual void setViewport(int x, int y, int width, int height)                                                                                                           = 0;
 
         bool         preBlurQueued(PHLMONITORREF pMonitor);

@@ -6,6 +6,8 @@
 #include <drm_fourcc.h>
 #include <span>
 
+class CGLFramebufferInvalidateTest;
+
 namespace Render::GL {
     class CGLFramebuffer : public IFramebuffer {
       public:
@@ -44,5 +46,6 @@ namespace Render::GL {
         bool m_stencilAttached = false;
 
         friend class CGLRenderbuffer;
+        friend class ::CGLFramebufferInvalidateTest;
     };
 }

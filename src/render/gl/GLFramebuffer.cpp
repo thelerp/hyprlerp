@@ -317,8 +317,24 @@ void CGLFramebuffer::invalidate(std::span<const GLenum> attachments) {
         return;
 
     static const auto PFBINVALIDATE = CConfigValue<Config::INTEGER>("debug:invalidate_buffers");
-    if (*PFBINVALIDATE)
-        glInvalidateFramebuffer(GL_FRAMEBUFFER, attachments.size(), attachments.data());
+    if (*PFBINVALIDATE && !attachments.empty()) {
+        if (auto* glBackend = Render::GL::gl().get()) {
+            const GLuint prevDrawFB = glBackend->boundDrawFramebuffer();
+            if (prevDrawFB != m_fb)
+                glBackend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fb);
+            glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, attachments.size(), attachments.data());
+            if (prevDrawFB != m_fb)
+                glBackend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDrawFB);
+        } else {
+            GLint prevDrawFB = 0;
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFB);
+            if (sc<GLuint>(prevDrawFB) != m_fb)
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fb);
+            glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, attachments.size(), attachments.data());
+            if (sc<GLuint>(prevDrawFB) != m_fb)
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sc<GLuint>(prevDrawFB));
+        }
+    }
 
     // m_cleared tracks the color attachment only, see clearAfterInvalidation()
     if (std::ranges::contains(attachments, sc<GLenum>(GL_COLOR_ATTACHMENT0))) {

@@ -43,9 +43,10 @@ namespace Render::GL {
         void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
                         const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation) override;
 
-        void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) override;
+        void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, int glowPower,
+                      float a) override;
         void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                      const Config::CGradientValueData& grad2, float lerp, float a) override;
+                      const Config::CGradientValueData& grad2, float lerp, int glowPower, float a) override;
         SP<IFramebuffer> blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage,
                                          const Render::SBlurContext& context = {}) override;
         void             refreshBlurProvider() override;

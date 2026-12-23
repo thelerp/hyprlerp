@@ -120,10 +120,13 @@ namespace Render::GL::SelfFramedProbe {
             if (width > g_scratchW || height > g_scratchH) {
                 const int newW = std::max(width, g_scratchW);
                 const int newH = std::max(height, g_scratchH);
-                if (Render::GL::gl())
+                if (Render::GL::gl()) {
+                    Render::GL::gl()->setActiveTexture(GL_TEXTURE0);
                     Render::GL::gl()->bindTexture(GL_TEXTURE_2D, g_scratchTex);
-                else
+                } else {
+                    glActiveTexture(GL_TEXTURE0);
                     glBindTexture(GL_TEXTURE_2D, g_scratchTex);
+                }
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -610,14 +613,20 @@ namespace Render::GL::SelfFramedProbe {
         g_entries.clear();
         if (g_readFB != 0) {
             glDeleteFramebuffers(1, &g_readFB);
+            if (Render::GL::gl())
+                Render::GL::gl()->onFramebufferDeleted(g_readFB);
             g_readFB = 0;
         }
         if (g_scratchFB != 0) {
             glDeleteFramebuffers(1, &g_scratchFB);
+            if (Render::GL::gl())
+                Render::GL::gl()->onFramebufferDeleted(g_scratchFB);
             g_scratchFB = 0;
         }
         if (g_scratchTex != 0) {
             glDeleteTextures(1, &g_scratchTex);
+            if (Render::GL::gl())
+                Render::GL::gl()->onTextureDeleted(g_scratchTex);
             g_scratchTex = 0;
         }
         g_scratchW = 0;

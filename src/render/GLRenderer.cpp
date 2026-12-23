@@ -408,13 +408,14 @@ void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCo
     Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, a, presentation);
 }
 
-void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) {
-    Render::GL::gl()->renderInnerGlow(ctx, box, round, roundingPower, range, color, 0, a);
+void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color,
+                               int glowPower, float a) {
+    Render::GL::gl()->renderInnerGlow(ctx, box, round, roundingPower, range, color, glowPower, a);
 }
 
 void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                               const Config::CGradientValueData& grad2, float lerp, float a) {
-    Render::GL::gl()->renderInnerGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, 0, a);
+                               const Config::CGradientValueData& grad2, float lerp, int glowPower, float a) {
+    Render::GL::gl()->renderInnerGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, glowPower, a);
 }
 
 IGLBlurProvider* CHyprGLRenderer::getVariantProvider(Render::eBlurType type) {
