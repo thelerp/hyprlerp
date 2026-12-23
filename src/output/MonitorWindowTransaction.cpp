@@ -2,6 +2,7 @@
 
 #include "Monitor.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "../desktop/view/window/WindowGeometry.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../desktop/state/WindowState.hpp"
 #include "../desktop/state/WindowFadeout.hpp"
@@ -292,13 +293,16 @@ bool CMonitorWindowTransaction::matchesPendingResize(PHLWINDOW window) const {
     if (!SURFACE || !SURFACE->m_current.texture)
         return false;
 
-    const auto EXPECTED = window->expectedConfiguredClientSize().floor();
+    const auto CONTRACT = WindowGeometry::boxes(*window, IGeometric::GEOMETRIC_GOAL);
+    const auto EXPECTED = CONTRACT.configuredClientSize.floor();
     if (window->backend().isX11())
         return window->backend().clientToLogical(CBox{{}, SURFACE->m_current.size}, m_monitor.lock()).size().round() == EXPECTED;
 
     const auto EXTENTS   = SURFACE->extends();
-    const auto GEOMETRY  = window->backend().geometry().box;
-    const auto EFFECTIVE = GEOMETRY.empty() ? EXTENTS : GEOMETRY.intersection(EXTENTS);
+    const auto EFFECTIVE = CONTRACT.clientGeometry.empty() ? EXTENTS : CONTRACT.clientGeometry.intersection(EXTENTS);
+    if (window->csdContentInsetActive())
+        return EFFECTIVE.size().round() == CONTRACT.content.size().floor() && window->backend().reportedSize() == EXPECTED;
+
     return EFFECTIVE.size().round() == EXPECTED && window->backend().reportedSize() == EXPECTED;
 }
 

@@ -19,6 +19,7 @@
 #include "../../rule/BlurRuleEffects.hpp"
 #include "WindowEffectsController.hpp"
 #include "WindowFullscreenPolicy.hpp"
+#include "WindowGeometry.hpp"
 #include "WindowGroupMembership.hpp"
 #include "WindowMetadata.hpp"
 #include "WindowPresentation.hpp"
@@ -2135,7 +2136,8 @@ void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
 
     const auto     SPACE     = m_target ? m_target->space() : nullptr;
     const CBox     WORK_AREA = SPACE ? SPACE->workArea(true) : CBox{};
-    const auto     EXTENTS   = getWindowExtentsUnified(RESERVED_EXTENTS | INPUT_EXTENTS);
+    const auto     CONTRACT  = WindowGeometry::boxes(*this, GEOMETRIC_GOAL);
+    const auto     EXTENTS   = CONTRACT.interactiveExtents();
 
     if (WORK_AREA.w > MIN_WINDOW_SIZE && WORK_AREA.h > MIN_WINDOW_SIZE) {
         const Vector2D ROOM = (WORK_AREA.size() - EXTENTS.topLeft - EXTENTS.bottomRight).getComponentMax(LO);
@@ -2146,30 +2148,26 @@ void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
     if (std::abs(NEW_SIZE.x - GOAL_SIZE.x) <= 1.0 && std::abs(NEW_SIZE.y - GOAL_SIZE.y) <= 1.0)
         return;
 
-    const Vector2D GOAL_POS = position(GEOMETRIC_GOAL);
+    const Vector2D GOAL_POS = CONTRACT.content.pos();
     // Keep horizontally centered so header mode switchers stay under the pointer, and top-edge anchored.
-    Vector2D       newPos   = {GOAL_POS.x + std::round((GOAL_SIZE.x - NEW_SIZE.x) / 2.0), GOAL_POS.y};
+    CBox           newBox{{GOAL_POS.x + std::round((GOAL_SIZE.x - NEW_SIZE.x) / 2.0), GOAL_POS.y}, NEW_SIZE};
 
     if (!WORK_AREA.empty()) {
-        const double LEFT_EDGE   = WORK_AREA.x + EXTENTS.topLeft.x;
-        const double RIGHT_EDGE  = WORK_AREA.x + WORK_AREA.w - EXTENTS.bottomRight.x;
-        const double TOP_EDGE    = WORK_AREA.y + EXTENTS.topLeft.y;
-        const double BOTTOM_EDGE = WORK_AREA.y + WORK_AREA.h - EXTENTS.bottomRight.y;
-
-        if (GOAL_POS.x >= LEFT_EDGE - 1.0 && newPos.x < LEFT_EDGE)
-            newPos.x = LEFT_EDGE;
-        if (GOAL_POS.x + GOAL_SIZE.x <= RIGHT_EDGE + 1.0 && newPos.x + NEW_SIZE.x > RIGHT_EDGE)
-            newPos.x = std::max(LEFT_EDGE, RIGHT_EDGE - NEW_SIZE.x);
-        if (GOAL_POS.y + GOAL_SIZE.y <= BOTTOM_EDGE + 1.0 && newPos.y + NEW_SIZE.y > BOTTOM_EDGE)
-            newPos.y = std::max(TOP_EDGE, BOTTOM_EDGE - NEW_SIZE.y);
+        const CBox CLAMPED   = SWindowBoxContract::clampContentToWorkArea(newBox, WORK_AREA, EXTENTS, true);
+        const CBox OLD_OUTER = CONTRACT.interactiveOuter();
+        // Only clamp edges that were already inside the work area before the resize.
+        if (OLD_OUTER.x >= WORK_AREA.x - 1.0 && newBox.x < CLAMPED.x)
+            newBox.x = CLAMPED.x;
+        if (OLD_OUTER.x + OLD_OUTER.w <= WORK_AREA.x + WORK_AREA.w + 1.0 && newBox.x > CLAMPED.x)
+            newBox.x = CLAMPED.x;
+        if (OLD_OUTER.y + OLD_OUTER.h <= WORK_AREA.y + WORK_AREA.h + 1.0 && newBox.y > CLAMPED.y)
+            newBox.y = CLAMPED.y;
     }
-
-    const CBox NEW_BOX{newPos, NEW_SIZE};
 
     Render::renderer()->damageWindow(m_self.lock());
 
-    if (!Layout::mgr()->setClientGeom(NEW_BOX, m_target))
-        m_target->setPositionGlobal(NEW_BOX);
+    if (!Layout::mgr()->setClientGeom(newBox, m_target))
+        m_target->setPositionGlobal(newBox);
 
     m_target->warpPositionSize();
     if (m_pendingGeometry)
@@ -2177,12 +2175,7 @@ void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
 
     // Keep reportedSize()/ackedSize aligned immediately with the buffer the client already committed
     // so SurfacePassElement doesn't treat a shrink as a stale small surface for one frame.
-    Vector2D ackSize = size(GEOMETRIC_GOAL);
-    if (csdContentInsetActive()) {
-        ackSize.x += m_csdContentInset.left + m_csdContentInset.right;
-        ackSize.y += m_csdContentInset.top + m_csdContentInset.bottom;
-    }
-    m_backend->syncCommittedClientSize(ackSize);
+    m_backend->syncCommittedClientSize(WindowGeometry::configuredClientSize(*this, GEOMETRIC_GOAL));
 
     m_presentation->updateDecorations();
     Render::renderer()->damageWindow(m_self.lock());
@@ -2283,8 +2276,7 @@ void CWindow::sendClose() {
 }
 
 Vector2D CWindow::surfaceOrigin(eGeometricValueType type) const {
-    const auto POS = position(type);
-    return m_backend->isX11() ? POS : POS - effectiveClientGeometry().pos();
+    return WindowGeometry::surfaceOrigin(*this, type);
 }
 
 bool CWindow::csdContentInsetActive() const {
@@ -2319,17 +2311,7 @@ bool CWindow::hasPendingCsdInsetResize() const {
 }
 
 Vector2D CWindow::expectedConfiguredClientSize() const {
-    Vector2D expected = size(GEOMETRIC_GOAL);
-    if (m_backend->isX11() || m_csdContentInset.empty())
-        return expected;
-
-    const auto SELF = m_self.lock();
-    if (SELF && Fullscreen::controller() && Fullscreen::controller()->isFullscreen(SELF))
-        return expected;
-
-    expected.x += m_csdContentInset.left + m_csdContentInset.right;
-    expected.y += m_csdContentInset.top + m_csdContentInset.bottom;
-    return expected;
+    return WindowGeometry::configuredClientSize(*this, GEOMETRIC_GOAL);
 }
 
 void CWindow::noteMaximizedGoalSize(const Vector2D& size) {
@@ -2338,49 +2320,11 @@ void CWindow::noteMaximizedGoalSize(const Vector2D& size) {
 }
 
 CBox CWindow::effectiveClientGeometry() const {
-    CBox geom = m_backend->geometry().box;
-    if (!csdContentInsetActive())
-        return geom;
-
-    if (geom.w < 1.0 || geom.h < 1.0) {
-        const auto SURF = m_wlSurface ? m_wlSurface->resource() : nullptr;
-        if (!SURF || SURF->m_current.size.x < 1.0 || SURF->m_current.size.y < 1.0)
-            return geom;
-        geom = CBox{{}, SURF->m_current.size};
-    }
-
-    const double innerW = geom.w - m_csdContentInset.left - m_csdContentInset.right;
-    const double innerH = geom.h - m_csdContentInset.top - m_csdContentInset.bottom;
-    if (innerW < 1.0 || innerH < 1.0)
-        return geom;
-
-    return CBox{geom.x + m_csdContentInset.left, geom.y + m_csdContentInset.top, innerW, innerH};
+    return WindowGeometry::clientGeometry(*this);
 }
 
 std::optional<CBox> CWindow::clientGeometryCrop() const {
-    if (m_backend->isX11() || !m_backend->clientDecorated())
-        return std::nullopt;
-
-    const auto SURF = m_wlSurface ? m_wlSurface->resource() : nullptr;
-    if (!SURF)
-        return std::nullopt;
-
-    const Vector2D SURF_SIZE = SURF->m_current.size;
-    if (SURF_SIZE.x < 1 || SURF_SIZE.y < 1)
-        return std::nullopt;
-
-    const CBox GEOM = effectiveClientGeometry();
-    if (GEOM.w < 1 || GEOM.h < 1)
-        return std::nullopt;
-
-    const CBox CROP = GEOM.intersection({0, 0, SURF_SIZE.x, SURF_SIZE.y});
-    if (CROP.w < 1 || CROP.h < 1)
-        return std::nullopt;
-
-    if (CROP.x <= 0 && CROP.y <= 0 && CROP.w >= SURF_SIZE.x && CROP.h >= SURF_SIZE.y)
-        return std::nullopt;
-
-    return CROP;
+    return WindowGeometry::clientCrop(*this);
 }
 
 bool CWindow::isSelfFramedCSD() const {

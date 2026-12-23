@@ -5,6 +5,8 @@
 #include "../../helpers/math/Math.hpp"
 #include "../../helpers/signal/Signal.hpp"
 
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -116,7 +118,28 @@ namespace Desktop::View {
             uint64_t                         commitRev = 0;
             SP<Render::SLiquidMaskCache>     liquidMaskCache;
             std::vector<SBackdropShape>      shapes;
+            bool                             hasCornerRadii = false;
+            std::array<uint32_t, 4>          cornerRadii    = {};
+            bool                             hasCsdPadding  = false;
+            std::array<uint32_t, 4>          csdPadding     = {};
         } m_backdrop;
+
+        std::optional<Math::SCornerRadii> declaredCornerRadii() const {
+            if (!m_backdrop.hasCornerRadii)
+                return std::nullopt;
+            return Math::SCornerRadii{
+                sc<float>(m_backdrop.cornerRadii[0]),
+                sc<float>(m_backdrop.cornerRadii[1]),
+                sc<float>(m_backdrop.cornerRadii[2]),
+                sc<float>(m_backdrop.cornerRadii[3]),
+            };
+        }
+
+        std::optional<std::array<uint32_t, 4>> declaredCsdPadding() const {
+            if (!m_backdrop.hasCsdPadding)
+                return std::nullopt;
+            return m_backdrop.csdPadding;
+        }
 
         struct {
             CSignalT<> destroy;

@@ -1,11 +1,15 @@
+#include "WindowGeometry.hpp"
 #include "../../DockOcclusion.hpp"
 #include "Window.hpp"
 #include "WindowPresentation.hpp"
 #include "../../../config/ConfigValue.hpp"
 #include "../../../config/shared/animation/AnimationTree.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../output/MonitorWindowTransaction.hpp"
+#include "../../../protocols/core/Compositor.hpp"
 #include "../../../render/Renderer.hpp"
+#include "../../../render/decorations/DecorationPositioner.hpp"
 
 #include <utility>
 
@@ -149,4 +153,144 @@ void CWindow::cancelPendingGeometry() {
         m_geometryTransaction->remove(m_self.lock());
     else
         discardPendingGeometry();
+}
+
+namespace {
+    std::optional<CBox> clientCropFromGeometry(const CWindow& window, const CBox& geom) {
+        if (window.backend().isX11() || !window.backend().clientDecorated())
+            return std::nullopt;
+
+        const auto SURF = window.wlSurface() ? window.wlSurface()->resource() : nullptr;
+        if (!SURF)
+            return std::nullopt;
+
+        const Vector2D SURF_SIZE = SURF->m_current.size;
+        if (SURF_SIZE.x < 1 || SURF_SIZE.y < 1)
+            return std::nullopt;
+
+        if (geom.w < 1 || geom.h < 1)
+            return std::nullopt;
+
+        const CBox CROP = geom.intersection({0, 0, SURF_SIZE.x, SURF_SIZE.y});
+        if (CROP.w < 1 || CROP.h < 1)
+            return std::nullopt;
+
+        if (CROP.x <= 0 && CROP.y <= 0 && CROP.w >= SURF_SIZE.x && CROP.h >= SURF_SIZE.y)
+            return std::nullopt;
+
+        return CROP;
+    }
+
+    Vector2D configuredClientSizeForContent(const CWindow& window, const Vector2D& contentSize) {
+        Vector2D    expected = contentSize;
+        const auto& inset    = window.csdContentInset();
+        if (window.backend().isX11() || inset.empty())
+            return expected;
+
+        const auto SELF = window.m_self.lock();
+        if (SELF && Fullscreen::controller() && Fullscreen::controller()->isFullscreen(SELF))
+            return expected;
+
+        expected.x += inset.left + inset.right;
+        expected.y += inset.top + inset.bottom;
+        return expected;
+    }
+}
+
+namespace Desktop::View::WindowGeometry {
+    CBox clientGeometry(const CWindow& window) {
+        CBox geom = window.backend().geometry().box;
+        if (!window.csdContentInsetActive())
+            return geom;
+
+        if (geom.w < 1.0 || geom.h < 1.0) {
+            const auto SURF = window.wlSurface() ? window.wlSurface()->resource() : nullptr;
+            if (!SURF || SURF->m_current.size.x < 1.0 || SURF->m_current.size.y < 1.0)
+                return geom;
+            geom = CBox{{}, SURF->m_current.size};
+        }
+
+        const auto&  inset  = window.csdContentInset();
+        const double innerW = geom.w - inset.left - inset.right;
+        const double innerH = geom.h - inset.top - inset.bottom;
+        if (innerW < 1.0 || innerH < 1.0)
+            return geom;
+
+        return CBox{geom.x + inset.left, geom.y + inset.top, innerW, innerH};
+    }
+
+    std::optional<CBox> clientCrop(const CWindow& window) {
+        return clientCropFromGeometry(window, clientGeometry(window));
+    }
+
+    Vector2D surfaceOrigin(const CWindow& window, IGeometric::eGeometricValueType type) {
+        const auto POS = window.position(type);
+        return window.backend().isX11() ? POS : POS - clientGeometry(window).pos();
+    }
+
+    Vector2D configuredClientSize(const CWindow& window, IGeometric::eGeometricValueType type) {
+        return configuredClientSizeForContent(window, window.size(type));
+    }
+
+    SWindowBoxContract boxes(const CWindow& window, IGeometric::eGeometricValueType type) {
+        SWindowBoxContract contract;
+        contract.content = window.geometricBox(type);
+        if (Render::decorationPositioner()) {
+            contract.reservedExtents = Render::decorationPositioner()->getWindowDecorationReserved(window.m_self);
+            contract.inputExtents    = Render::decorationPositioner()->getWindowDecorationExtents(window.m_self, true);
+            contract.visualExtents   = Render::decorationPositioner()->getWindowDecorationExtents(window.m_self, false);
+        }
+        contract.clientGeometry       = clientGeometry(window);
+        contract.clientCrop           = clientCropFromGeometry(window, contract.clientGeometry);
+        contract.surfaceOrigin        = window.backend().isX11() ? contract.content.pos() : contract.content.pos() - contract.clientGeometry.pos();
+        contract.configuredClientSize = configuredClientSizeForContent(window, contract.content.size());
+        return contract;
+    }
+
+    SBoxExtents interactiveExtents(const CWindow& window) {
+        SBoxExtents extents;
+        if (!Render::decorationPositioner())
+            return extents;
+        extents.addExtents(Render::decorationPositioner()->getWindowDecorationReserved(window.m_self));
+        extents.addExtents(Render::decorationPositioner()->getWindowDecorationExtents(window.m_self, true));
+        return extents;
+    }
+
+    CBox hitBox(const CWindow& window, uint16_t properties, int borderGrabArea, int hitboxShrink) {
+        CBox box;
+        if (window.m_ruleApplicator && window.m_ruleApplicator->dimAround().valueOrDefault()) {
+            if (const auto PMONITOR = window.m_monitor.lock())
+                box = {PMONITOR->m_position.x, PMONITOR->m_position.y, PMONITOR->m_size.x, PMONITOR->m_size.y};
+        }
+
+        if (box.empty()) {
+            box = window.geometricBox(IGeometric::GEOMETRIC_CURRENT);
+            if (Render::decorationPositioner()) {
+                SBoxExtents extents;
+                if (properties & RESERVED_EXTENTS)
+                    extents.addExtents(Render::decorationPositioner()->getWindowDecorationReserved(window.m_self));
+                if (properties & INPUT_EXTENTS)
+                    extents.addExtents(Render::decorationPositioner()->getWindowDecorationExtents(window.m_self, true));
+                if (properties & FULL_EXTENTS)
+                    extents.addExtents(Render::decorationPositioner()->getWindowDecorationExtents(window.m_self, false));
+                box.addExtents(extents);
+            }
+        }
+
+        if (borderGrabArea > 0 && !window.backend().traits().overrideRedirect)
+            box.expand(borderGrabArea);
+
+        if (hitboxShrink > 0)
+            box.expand(-hitboxShrink);
+
+        return box;
+    }
+
+    CBox presentedContentBox(const CWindow& window, const Vector2D& wsOffset, const Vector2D& floatingOffset) {
+        CBox box = window.geometricBox(IGeometric::GEOMETRIC_CURRENT);
+        if (!(window.m_state & WINDOW_STATE_PINNED))
+            box.translate(wsOffset);
+        box.translate(floatingOffset);
+        return box;
+    }
 }

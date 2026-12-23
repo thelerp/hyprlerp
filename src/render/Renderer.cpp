@@ -835,6 +835,31 @@ static bool shouldRenderPopup(WP<Desktop::View::CPopup> popup, bool workspaceSce
                              });
 }
 
+static void applyDeclaredSurfaceRounding(CSurfacePassElement::SRenderData& elemData, SP<CWLSurfaceResource> surface) {
+    if (!surface || (elemData.pWindow && elemData.mainSurface))
+        return;
+
+    auto hlSurface = Desktop::View::CWLSurface::fromResource(surface);
+    if (!hlSurface)
+        return;
+
+    const auto declared = hlSurface->declaredCornerRadii();
+    if (!declared.has_value())
+        return;
+
+    if (declared->isRounded()) {
+        const Vector2D surfaceSize = elemData.mainSurface ? Vector2D{elemData.w, elemData.h} : surface->m_current.size;
+        elemData.dontRound         = false;
+        elemData.rounding          = declared->clamped(surfaceSize) * (elemData.pMonitor ? elemData.pMonitor->m_scale : 1.F);
+        elemData.roundingPower     = 2.0F;
+        elemData.roundingBox.reset();
+    } else {
+        elemData.dontRound = true;
+        elemData.rounding  = {};
+        elemData.roundingBox.reset();
+    }
+}
+
 static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<CWLSurfaceResource> surface, bool liquidEnabled, bool ruleOverrides) {
     if (!surface)
         return;
@@ -1123,6 +1148,9 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                     }
                 }
 
+                if (!elemData.mainSurface)
+                    applyDeclaredSurfaceRounding(elemData, s);
+
                 addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
                 renderdata.surfaceCounter++;
             },
@@ -1221,11 +1249,13 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                             if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
                                 return;
 
-                            renderdata.localPos    = offset;
-                            renderdata.texture     = s->m_current.texture;
-                            renderdata.surface     = s;
-                            renderdata.mainSurface = false;
-                            addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
+                            auto popupData        = renderdata;
+                            popupData.localPos    = offset;
+                            popupData.texture     = s->m_current.texture;
+                            popupData.surface     = s;
+                            popupData.mainSurface = false;
+                            applyDeclaredSurfaceRounding(popupData, s);
+                            addPassElement(ctx, makeUnique<CSurfacePassElement>(popupData));
                             renderdata.surfaceCounter++;
                         },
                         data);
@@ -1457,6 +1487,8 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
                 if (!ctx.m_renderingSnapshot && *PBLUR)
                     applySurfaceBackdrop(elemData, s, *PLIQUIDENABLED, IS_MAIN_SURFACE && RULE_OVERRIDES);
 
+                applyDeclaredSurfaceRounding(elemData, s);
+
                 addPassElement(ctx, makeUnique<CSurfacePassElement>(elemData));
                 renderdata.surfaceCounter++;
             },
@@ -1499,12 +1531,14 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
                 if (SURF->m_current.size.x < 1 || SURF->m_current.size.y < 1)
                     return;
 
-                Vector2D pos           = popup->coordsRelativeToParent();
-                renderdata.localPos    = pos;
-                renderdata.texture     = SURF->m_current.texture;
-                renderdata.surface     = SURF;
-                renderdata.mainSurface = false;
-                addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
+                Vector2D pos          = popup->coordsRelativeToParent();
+                auto     popupData    = renderdata;
+                popupData.localPos    = pos;
+                popupData.texture     = SURF->m_current.texture;
+                popupData.surface     = SURF;
+                popupData.mainSurface = false;
+                applyDeclaredSurfaceRounding(popupData, SURF);
+                addPassElement(ctx, makeUnique<CSurfacePassElement>(popupData));
                 renderdata.surfaceCounter++;
             },
             &renderdata);

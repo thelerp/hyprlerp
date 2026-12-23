@@ -440,15 +440,20 @@ Render::SWindowPresentationState CWindowPresentation::renderPresentationState(co
 }
 
 Math::SCornerRadii CWindowPresentation::rounding() {
-    if (m_window.isSelfFramedCSD() && !m_window.m_ruleApplicator->rounding().hasValue())
+    const bool         HAS_RULE = m_window.m_ruleApplicator->rounding().hasValue();
+    const auto         DECLARED = m_window.wlSurface() ? m_window.wlSurface()->declaredCornerRadii() : std::nullopt;
+    Math::SCornerRadii rawRadii;
+
+    if (HAS_RULE)
+        rawRadii = Math::SCornerRadii{m_window.m_ruleApplicator->roundingValue()};
+    else if (DECLARED.has_value())
+        rawRadii = *DECLARED;
+    else if (m_window.isSelfFramedCSD())
         return {};
+    else
+        rawRadii = Math::SCornerRadii{m_window.m_ruleApplicator->roundingValue()};
 
-    static auto              PROUNDINGPOWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
-
-    const float              ROUNDINGPOWER = m_window.m_ruleApplicator->roundingPower().valueOr(*PROUNDINGPOWER);
-    const Math::SCornerRadii ROUNDING{m_window.m_ruleApplicator->roundingValue()};
-
-    return effectiveWindowRounding(ROUNDING, ROUNDINGPOWER, m_window.size(IGeometric::GEOMETRIC_CURRENT));
+    return effectiveWindowRounding(rawRadii, roundingPower(), m_window.size(IGeometric::GEOMETRIC_CURRENT));
 }
 
 Math::SCornerRadii CWindowPresentation::surfaceRounding() {
@@ -465,6 +470,10 @@ Math::SCornerRadii CWindowPresentation::surfaceRounding() {
 }
 
 float CWindowPresentation::roundingPower() {
+    const auto DECLARED = m_window.wlSurface() ? m_window.wlSurface()->declaredCornerRadii() : std::nullopt;
+    if (DECLARED.has_value() && !m_window.m_ruleApplicator->rounding().hasValue() && !m_window.m_ruleApplicator->roundingPower().hasValue())
+        return 2.0F;
+
     static auto PROUNDINGPOWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
 
     return m_window.m_ruleApplicator->roundingPower().valueOr(std::clamp(*PROUNDINGPOWER, 1.F, 10.F));

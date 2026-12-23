@@ -6,6 +6,7 @@
 #include "../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
+#include "../../../desktop/view/window/WindowGeometry.hpp"
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../layout/space/Space.hpp"
@@ -149,9 +150,11 @@ void CTitleBar::keepOnScreen() {
     if (!m_above || !target || !target->space() || Fullscreen::controller()->isFullscreen(w) || Layout::mgr()->dragController()->target() == target)
         return;
 
-    const auto area = target->space()->workArea(true);
-    auto       box  = target->position();
-    const auto top  = area.y + Style::height();
+    const auto area     = target->space()->workArea(true);
+    const auto contract = Desktop::View::WindowGeometry::boxes(*w, Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    const auto topExt   = std::max(contract.reservedExtents.topLeft.y, sc<double>(Style::height()));
+    auto       box      = target->position();
+    const auto top      = area.y + topExt;
     if (box.y >= top)
         return;
     box.h = std::min(box.h, area.y + area.h - top);
@@ -163,10 +166,8 @@ CBox CTitleBar::windowBox() const {
     const auto w = m_window.lock();
     if (!validMapped(w))
         return {};
-    auto box = w->getWindowMainSurfaceBox();
-    if (w->m_workspace && !(w->m_state & Desktop::View::WINDOW_STATE_PINNED))
-        box.translate(w->m_workspace->m_renderOffset->value());
-    return box;
+    const Vector2D wsOffset = w->m_workspace ? w->m_workspace->m_renderOffset->value() : Vector2D{};
+    return Desktop::View::WindowGeometry::presentedContentBox(*w, wsOffset);
 }
 
 CBox CTitleBar::barBox() const {
@@ -239,11 +240,11 @@ void CTitleBar::damageEntire() {
     const auto w = m_window.lock();
     if (!validMapped(w) || !Render::renderer())
         return;
-    auto win = windowBox();
-    win.translate(w->presentation().floatingOffset());
-    const auto  radii    = w->presentation().rounding();
-    const float topRound = std::max(radii.topLeft, radii.topRight);
-    CBox        dmg      = {win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound};
+    const Vector2D wsOffset = w->m_workspace ? w->m_workspace->m_renderOffset->value() : Vector2D{};
+    const auto     win      = Desktop::View::WindowGeometry::presentedContentBox(*w, wsOffset, w->presentation().floatingOffset());
+    const auto     radii    = w->presentation().rounding();
+    const float    topRound = std::max(radii.topLeft, radii.topRight);
+    CBox           dmg      = {win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound};
     Render::renderer()->damageBox(dmg.expand(1.0));
 }
 

@@ -7,6 +7,7 @@
 #include "../../../../Compositor.hpp"
 #include "../../../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../../desktop/view/window/Window.hpp"
+#include "../../../../desktop/view/window/WindowGeometry.hpp"
 #include "../../../../ipc/s2/S2.hpp"
 #include "../../../../output/Monitor.hpp"
 
@@ -60,17 +61,15 @@ namespace Layout::Floating::Detail {
     }
 
     inline SBoxExtents reservedExtents(const SP<ITarget>& target) {
-        return (target && target->window()) ? target->window()->getFullWindowReservedArea() : SBoxExtents{};
+        return (target && target->window()) ? Desktop::View::WindowGeometry::boxes(*target->window()).reservedExtents : SBoxExtents{};
+    }
+
+    inline SBoxExtents interactiveExtents(const SP<ITarget>& target) {
+        return (target && target->window()) ? Desktop::View::WindowGeometry::interactiveExtents(*target->window()) : SBoxExtents{};
     }
 
     inline CBox insetForReserved(const CBox& outer, const SBoxExtents& reserved) {
-        return CBox{
-            outer.x + reserved.topLeft.x,
-            outer.y + reserved.topLeft.y,
-            std::max(1.0, outer.w - (reserved.topLeft.x + reserved.bottomRight.x)),
-            std::max(1.0, outer.h - (reserved.topLeft.y + reserved.bottomRight.y)),
-        }
-            .round();
+        return Desktop::View::SWindowBoxContract::contentFromOuter(outer, reserved);
     }
 
     inline bool fitsSizeHints(const SP<ITarget>& target, const CBox& clientBox) {

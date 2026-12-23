@@ -5,6 +5,7 @@
 #include "../view/LayerSurface.hpp"
 #include "../view/WLSurface.hpp"
 #include "../view/window/Window.hpp"
+#include "../view/window/WindowGeometry.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../helpers/math/Direction.hpp"
 #include "../../layout/space/Space.hpp"
@@ -80,10 +81,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
 
             if (w->isFloating() && w->mapped() && w->acceptsInput() && !w->shouldntFocus() && (w->m_state & WINDOW_STATE_PINNED) &&
                 !w->m_ruleApplicator->noFocus().valueOrDefault() && w != ignoreWindow) {
-                const auto BB  = w->getWindowBoxUnified(properties);
-                CBox       box = BB.copy().expand(!w->backend().traits().overrideRedirect ? BORDER_GRAB_AREA : 0);
-                if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
-                    box = box.copy().expand(-HITBOX_SHRINK);
+                const CBox box = WindowGeometry::hitBox(*w, properties, BORDER_GRAB_AREA, w != LASTFOCUSED ? HITBOX_SHRINK : 0);
                 if (box.containsPoint(pos))
                     return w;
 
@@ -111,7 +109,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
 
                 // to avoid focusing windows behind special workspaces from other monitors
                 if (!*PSPECIALFALLTHRU && PWINDOWMONITOR && PWINDOWMONITOR->m_activeSpecialWorkspace && w->m_workspace != PWINDOWMONITOR->m_activeSpecialWorkspace) {
-                    const auto BB = w->getWindowBoxUnified(properties);
+                    const auto BB = WindowGeometry::hitBox(*w, properties, 0, 0);
                     if (BB.x >= PWINDOWMONITOR->m_position.x && BB.y >= PWINDOWMONITOR->m_position.y &&
                         BB.x + BB.width <= PWINDOWMONITOR->m_position.x + PWINDOWMONITOR->m_size.x && BB.y + BB.height <= PWINDOWMONITOR->m_position.y + PWINDOWMONITOR->m_size.y)
                         continue;
@@ -124,10 +122,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
                     if (w->shouldntFocus() && !w->backend().traits().overrideRedirect)
                         continue;
 
-                    const auto BB  = w->getWindowBoxUnified(properties);
-                    CBox       box = BB.copy().expand(!w->backend().traits().overrideRedirect ? BORDER_GRAB_AREA : 0);
-                    if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
-                        box = box.copy().expand(-HITBOX_SHRINK);
+                    const CBox box = WindowGeometry::hitBox(*w, properties, BORDER_GRAB_AREA, w != LASTFOCUSED ? HITBOX_SHRINK : 0);
                     if (box.containsPoint(pos)) {
                         if (w->backend().isX11()) {
                             const auto TRAITS = w->backend().traits();
@@ -154,7 +149,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
         const auto PWORKSPACE = workspace ? workspace : special ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
 
         auto       tiledBoxFor = [&](const PHLWINDOW& w) -> CBox {
-            CBox box = (properties & USE_PROP_TILED) ? w->getWindowBoxUnified(properties) : w->layoutBox();
+            CBox box = (properties & USE_PROP_TILED) ? WindowGeometry::hitBox(*w, properties, 0, 0) : w->layoutBox();
             if ((properties & INPUT_EXTENTS) && BORDER_GRAB_AREA > 0 && !w->backend().traits().overrideRedirect)
                 expandTiledBoxToWorkAreaEdges(box, PWORKSPACE->space()->workArea(), BORDER_GRAB_AREA);
             return box;
@@ -185,9 +180,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
                     if (!(properties & ALLOW_FLOATING) && !(properties & FLOATING_ONLY))
                         continue;
 
-                    CBox box = w->getWindowBoxUnified(properties).copy().expand(!w->backend().traits().overrideRedirect ? BORDER_GRAB_AREA : 0);
-                    if (HITBOX_SHRINK > 0 && w != LASTFOCUSED)
-                        box = box.copy().expand(-HITBOX_SHRINK);
+                    const CBox box = WindowGeometry::hitBox(*w, properties, BORDER_GRAB_AREA, w != LASTFOCUSED ? HITBOX_SHRINK : 0);
 
                     if (box.containsPoint(pos)) {
                         if (w->backend().isX11()) {
@@ -248,7 +241,7 @@ PHLWINDOW CViewHitTester::windowAtInternal(const Vector2D& pos, uint16_t propert
                 return nullptr;
 
             // for maximized windows, don't return a window if we are not directly on it.
-            if (!Fullscreen::controller()->isFullscreen(FS_WINDOW, Fullscreen::FSMODE_MAXIMIZED) || FS_WINDOW->getWindowBoxUnified(properties).containsPoint(pos))
+            if (!Fullscreen::controller()->isFullscreen(FS_WINDOW, Fullscreen::FSMODE_MAXIMIZED) || WindowGeometry::hitBox(*FS_WINDOW, properties, 0, 0).containsPoint(pos))
                 return Fullscreen::controller()->getFullscreenWindow(PWORKSPACE);
             else
                 return nullptr;
@@ -330,10 +323,11 @@ SP<CWLSurfaceResource> CViewHitTester::windowSurfaceAt(const Vector2D& pos, PHLW
         }
     }
 
-    if (window->clientGeometryCrop().has_value() && !window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL).containsPoint(pos))
+    const auto CONTRACT = WindowGeometry::boxes(*window, Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    if (CONTRACT.clientCrop.has_value() && !CONTRACT.content.containsPoint(pos))
         return nullptr;
 
-    auto [surf, local] = window->wlSurface()->resource()->at(pos - window->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_GOAL), true);
+    auto [surf, local] = window->wlSurface()->resource()->at(pos - CONTRACT.surfaceOrigin, true);
     if (surf) {
         surfaceLocal = local;
         return surf;
@@ -346,8 +340,9 @@ Vector2D CViewHitTester::surfaceLocalAt(const Vector2D& pos, PHLWINDOW window, S
     if (!validMapped(window))
         return {};
 
+    const auto CONTRACT = WindowGeometry::boxes(*window, Desktop::View::IGeometric::GEOMETRIC_GOAL);
     if (window->backend().isX11())
-        return pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        return pos - CONTRACT.content.pos();
 
     if (const auto [surf, local] = window->popupHead()->surfaceAt(pos); surf && surf == surface)
         return local;
@@ -363,9 +358,9 @@ Vector2D CViewHitTester::surfaceLocalAt(const Vector2D& pos, PHLWINDOW window, S
         &iterData);
 
     if (std::get<1>(iterData) == Vector2D{-1337, -1337})
-        return pos - window->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        return pos - CONTRACT.surfaceOrigin;
 
-    return pos - window->surfaceOrigin(Desktop::View::IGeometric::GEOMETRIC_GOAL) - std::get<1>(iterData);
+    return pos - CONTRACT.surfaceOrigin - std::get<1>(iterData);
 }
 
 SP<CWLSurfaceResource> CViewHitTester::layerPopupSurfaceAt(const Vector2D& pos, PHLMONITOR monitor, Vector2D* surfaceCoords, PHLLS* layerFound) const {

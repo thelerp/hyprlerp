@@ -452,7 +452,8 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
     auto  rounding      = m_data.rounding;
     float roundingPower = m_data.roundingPower;
 
-    rounding = rounding.inset(1.F); // to fix a border issue
+    if (m_data.pWindow && !m_data.popup && m_data.pWindow->presentation().borderSize() > 0)
+        rounding = rounding.inset(1.F); // to fix a border issue
 
     if (m_data.dontRound) {
         rounding      = 0;

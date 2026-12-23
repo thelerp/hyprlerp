@@ -27,7 +27,7 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
     static auto        PHEIGHTCAP = CConfigValue<Config::FLOAT>("general:floating_height_cap");
 
     const auto         WORK_AREA = m_parent->space()->workArea(true);
-    const auto         EXTENTS   = WINDOW->getWindowExtentsUnified(Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
+    const auto         EXTENTS   = Desktop::View::WindowGeometry::interactiveExtents(*WINDOW);
 
     const Vector2D     ROOM      = (WORK_AREA.size() - EXTENTS.topLeft - EXTENTS.bottomRight).getComponentMax({1, 1});
     const Vector2D     CAP_SCALE = {std::clamp(sc<double>(*PWIDTHCAP), 0.05, 1.0), std::clamp(sc<double>(*PHEIGHTCAP), 0.05, 1.0)};
@@ -60,7 +60,7 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
             continue;
 
         const CBox OTHER_POS     = OTHER->position();
-        const auto OTHER_EXTENTS = OTHER_WIN->getWindowExtentsUnified(Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
+        const auto OTHER_EXTENTS = Desktop::View::WindowGeometry::interactiveExtents(*OTHER_WIN);
         occupiedClient.emplace_back(OTHER_POS);
         occupiedOuter.emplace_back(OTHER_POS.copy().addExtents(OTHER_EXTENTS));
     }
@@ -171,33 +171,6 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
 
 CBox CDefaultFloatingAlgorithm::fitBoxInWorkArea(const CBox& box, SP<ITarget> t, bool fully) {
     const auto WORK_AREA = m_parent->space()->workArea(true);
-    const auto EXTENTS   = t->window() ? t->window()->getWindowExtentsUnified(Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS) : SBoxExtents{};
-    CBox       targetBox = box.copy().addExtents(EXTENTS);
-
-    if (fully) {
-        targetBox.x = std::max(targetBox.x, WORK_AREA.x);
-        targetBox.y = std::max(targetBox.y, WORK_AREA.y);
-
-        if (targetBox.x + targetBox.w > WORK_AREA.x + WORK_AREA.w)
-            targetBox.x = WORK_AREA.x + WORK_AREA.w - targetBox.w;
-
-        if (targetBox.y + targetBox.h > WORK_AREA.y + WORK_AREA.h)
-            targetBox.y = WORK_AREA.y + WORK_AREA.h - targetBox.h;
-
-    } else {
-        // If we'd move offscreen, place centerpoint on nearest edge instead
-        if (targetBox.intersection(WORK_AREA).empty()) {
-
-            targetBox.x = std::max(targetBox.x, WORK_AREA.x - (targetBox.w / 2.F));
-            targetBox.y = std::max(targetBox.y, WORK_AREA.y - (targetBox.h / 2.F));
-
-            if (targetBox.x > WORK_AREA.x + WORK_AREA.w)
-                targetBox.x = WORK_AREA.x + WORK_AREA.w - (targetBox.w / 2.F);
-
-            if (targetBox.y > WORK_AREA.y + WORK_AREA.h)
-                targetBox.y = WORK_AREA.y + WORK_AREA.h - (targetBox.h / 2.F);
-        }
-    }
-
-    return targetBox.addExtents(SBoxExtents{.topLeft = -EXTENTS.topLeft, .bottomRight = -EXTENTS.bottomRight});
+    const auto EXTENTS   = interactiveExtents(t);
+    return Desktop::View::SWindowBoxContract::clampContentToWorkArea(box, WORK_AREA, EXTENTS, fully);
 }
