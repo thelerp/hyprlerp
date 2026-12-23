@@ -8,6 +8,7 @@ class CShadowPassElement : public IPassElement {
   public:
     struct SShadowData {
         WP<CHyprDropShadowDecoration>     deco;
+        PHLWINDOWREF                      window;
         float                             a = 1.F;
         Render::SWindowRenderPresentation presentation;
     };
@@ -18,6 +19,7 @@ class CShadowPassElement : public IPassElement {
     virtual bool                needsLiveBlur(Render::CRenderContext& ctx);
     virtual bool                needsPrecomputeBlur(Render::CRenderContext& ctx);
     virtual std::optional<CBox> boundingBox(Render::CRenderContext& ctx);
+    virtual std::optional<CBox> hollowInterior(Render::CRenderContext& ctx);
 
     virtual const char*         passName() {
         return "CShadowPassElement";

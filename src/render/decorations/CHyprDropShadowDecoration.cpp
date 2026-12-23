@@ -2,6 +2,7 @@
 #include "../../desktop/view/window/WindowPresentation.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include "../BackdropHash.hpp"
 #include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
@@ -80,14 +81,18 @@ void CHyprDropShadowDecoration::onWindowFocus() {
 }
 
 void CHyprDropShadowDecoration::damageEntire() {
-    static auto PSHADOWS = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
+    static auto PSHADOWS     = CConfigValue<Config::BOOL>("decoration:shadow:enabled");
+    static auto PSHADOWSHARP = CConfigValue<Config::BOOL>("decoration:shadow:sharp");
 
     if (!(*PSHADOWS))
         return; // disabled
 
     const auto PWINDOW = m_window.lock();
-    const auto pos     = PWINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-    const auto size    = PWINDOW->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    if (!validMapped(PWINDOW))
+        return;
+
+    const auto pos  = PWINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    const auto size = PWINDOW->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 
     CBox       shadowBox = {pos.x - m_extents.topLeft.x, pos.y - m_extents.topLeft.y, size.x + m_extents.topLeft.x + m_extents.bottomRight.x,
                             size.y + m_extents.topLeft.y + m_extents.bottomRight.y};
@@ -102,6 +107,15 @@ void CHyprDropShadowDecoration::damageEntire() {
     applyOffset(shadowBox);
 
     CRegion shadowRegion(shadowBox);
+
+    if (!*PSHADOWSHARP) {
+        if (auto winBox = PWINDOW->surfaceLogicalBox(); winBox.has_value()) {
+            applyOffset(*winBox);
+            const double inset = std::ceil(sc<double>(PWINDOW->presentation().surfaceRounding().max())) + 2.0;
+            if (winBox->width > 2.0 * inset && winBox->height > 2.0 * inset)
+                shadowRegion.subtract(winBox->copy().expand(-inset));
+        }
+    }
 
     for (auto const& m : State::monitorState()->monitors()) {
         if (!Render::renderer()->shouldRenderWindow(PWINDOW, m)) {
@@ -134,6 +148,7 @@ void CHyprDropShadowDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMo
 
     CShadowPassElement::SShadowData data;
     data.deco         = SELF;
+    data.window       = m_window;
     data.a            = a;
     data.presentation = presentation;
     Render::IHyprRenderer::addPassElement(ctx, makeUnique<CShadowPassElement>(data));

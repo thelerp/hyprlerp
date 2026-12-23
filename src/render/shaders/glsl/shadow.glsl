@@ -80,7 +80,6 @@ vec4
     ) {
     vec2 pixCoord = fullSize * v_texcoord;
     if (pointInRoundedRect(pixCoord, windowTopLeft, windowBottomRight, windowRadius, roundingPower)) {
-        discard;
 #if USE_MIRROR
         vec4[2] pixColors;
         pixColors[0] = vec4(0.0);
@@ -115,14 +114,13 @@ vec4
     }
 
     if (pixColor.a == 0.0) {
-        discard;
 #if USE_MIRROR
         vec4[2] pixColors;
-        pixColors[0] = pixColor;
-        pixColors[1] = pixColor;
+        pixColors[0] = vec4(0.0);
+        pixColors[1] = vec4(0.0);
         return pixColors;
 #else
-        return pixColor;
+        return vec4(0.0);
 #endif
     }
 
