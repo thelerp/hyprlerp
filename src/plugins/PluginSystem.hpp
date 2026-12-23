@@ -35,8 +35,7 @@ class CPlugin {
 
     HANDLE                              m_handle = nullptr;
 
-    std::vector<IHyprWindowDecoration*> m_registeredDecorations;
-    //std::vector<std::pair<std::string, WP<HOOK_CALLBACK_FN>>> m_registeredCallbacks;
+    std::vector<IHyprWindowDecoration*>     m_registeredDecorations;
     std::vector<std::string>                m_registeredDispatchers;
     std::vector<WP<IPC::Socket1::SCommand>> m_registeredHyprctlCommands;
     std::vector<std::string>                m_registeredAlgos;

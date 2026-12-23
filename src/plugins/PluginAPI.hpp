@@ -18,7 +18,7 @@ Feel like the API is missing something you'd like to use in your plugin? Open an
 
 */
 
-#define HYPRLAND_API_VERSION "0.2"
+#define HYPRLAND_API_VERSION "1.0"
 
 #include "../helpers/Color.hpp"
 #include "HookSystem.hpp"
@@ -29,7 +29,6 @@ Feel like the API is missing something you'd like to use in your plugin? Open an
 #include "../config/values/types/IValue.hpp"
 #include "../event/EventBus.hpp"
 
-#include <any>
 #include <format>
 #include <functional>
 #include <string>
@@ -57,6 +56,13 @@ struct SVersionInfo {
     std::string commits;
 };
 
+struct SPluginNotification {
+    std::string text;
+    CHyprColor  color{0, 0, 0, 0};
+    uint64_t    timeMs = 5000;
+    eIcons      icon   = ICON_INFO;
+};
+
 #define APICALL extern "C"
 #define EXPORT  __attribute__((visibility("default")))
 #define REQUIRED
@@ -70,10 +76,8 @@ struct SVersionInfo {
 #pragma clang diagnostic ignored "-Wreturn-type-c-linkage"
 #endif
 
-class IHyprLayout;
 class IHyprWindowDecoration;
 struct SConfigValue;
-class Hypr_dummyClass {};
 extern "C" {
 struct lua_State;
 }
@@ -83,8 +87,7 @@ namespace Layout {
     class IFloatingAlgorithm;
 };
 
-using HOOK_CALLBACK_FN = Hypr_dummyClass;
-using PLUGIN_LUA_FN    = int (*)(lua_State* L);
+using PLUGIN_LUA_FN = int (*)(lua_State* L);
 
 /*
     These methods are for the plugin to implement
@@ -129,50 +132,11 @@ using PPLUGIN_EXIT_FUNC = OPTIONAL void (*)();
 namespace HyprlandAPI {
 
     /*
-        Deprecated: doesn't do anything anymore, use Event::bus()
-
-        Register a dynamic (function) callback to a selected event.
-        Pointer will be free'd by Hyprland on unregisterCallback().
-
-        returns: a pointer to the newly allocated function. nullptr on fail.
-
-        WARNING: Losing this pointer will unregister the callback!
-    */
-    APICALL [[deprecated]] [[nodiscard]] SP<HOOK_CALLBACK_FN> registerCallbackDynamic(HANDLE handle, const std::string& event, HOOK_CALLBACK_FN fn);
-
-    /*
-        Unregisters a callback. If the callback was dynamic, frees the memory.
-
-        returns: true on success, false on fail
-
-        Deprecated: just reset the pointer you received with registerCallbackDynamic
-    */
-    APICALL [[deprecated]] bool unregisterCallback(HANDLE handle, SP<HOOK_CALLBACK_FN> fn);
-
-    /*
         Calls a hyprctl command.
 
         returns: the output (as in hyprctl)
     */
     APICALL std::string invokeHyprctlCommand(const std::string& call, const std::string& args, const std::string& format = "");
-
-    /*
-        Adds a layout to Hyprland.
-
-        returns: true on success. False otherwise.
-
-        deprecated: addTiledAlgo, addFloatingAlgo
-    */
-    APICALL [[deprecated]] bool addLayout(HANDLE handle, const std::string& name, IHyprLayout* layout);
-
-    /*
-        Removes an added layout from Hyprland.
-
-        returns: true on success. False otherwise.
-
-        deprecated: V2 removeAlgo
-    */
-    APICALL [[deprecated]] bool removeLayout(HANDLE handle, IHyprLayout* layout);
 
     /*
         Algorithm fns. Used for registering and removing. Return success.
@@ -193,7 +157,7 @@ namespace HyprlandAPI {
 
         returns: true on success. False otherwise.
     */
-    APICALL bool addNotification(HANDLE handle, const std::string& text, const CHyprColor& color, const float timeMs);
+    APICALL bool addNotification(HANDLE handle, const SPluginNotification& notification);
 
     /*
         Creates a trampoline function hook to an internal hl func.
@@ -214,16 +178,6 @@ namespace HyprlandAPI {
     APICALL bool removeFunctionHook(HANDLE handle, CFunctionHook* hook);
 
     /*
-        Gets a function address from a signature.
-        This is useful for hooking private functions.
-
-        returns: function address, or nullptr on fail.
-
-        Deprecated because of findFunctionsByName.
-    */
-    APICALL [[deprecated]] void* getFunctionAddressFromSignature(HANDLE handle, const std::string& sig);
-
-    /*
         Adds a window decoration to a window
 
         returns: true on success. False otherwise.
@@ -241,17 +195,8 @@ namespace HyprlandAPI {
         Adds a keybind dispatcher.
 
         returns: true on success. False otherwise.
-
-        DEPRECATED: use addDispatcherV2
     */
-    APICALL [[deprecated]] bool addDispatcher(HANDLE handle, const std::string& name, std::function<void(std::string)> handler);
-
-    /*
-        Adds a keybind dispatcher.
-
-        returns: true on success. False otherwise.
-    */
-    APICALL bool addDispatcherV2(HANDLE handle, const std::string& name, std::function<SDispatchResult(std::string)> handler);
+    APICALL bool addDispatcher(HANDLE handle, const std::string& name, std::function<SDispatchResult(std::string)> handler);
 
     /*
         Removes a keybind dispatcher.
@@ -259,21 +204,6 @@ namespace HyprlandAPI {
         returns: true on success. False otherwise.
     */
     APICALL bool removeDispatcher(HANDLE handle, const std::string& name);
-
-    /*
-        Adds a notification.
-
-        data has to contain:
-         - text: std::string or const char*
-         - time: uint64_t
-         - color: CHyprColor -> CHyprColor(0) will apply the default color for the notification icon
-
-        data may contain:
-         - icon: eIcons
-
-        returns: true on success. False otherwise.
-    */
-    APICALL bool addNotificationV2(HANDLE handle, const std::unordered_map<std::string, std::any>& data);
 
     /*
         Returns a vector of found functions matching the provided name.
@@ -311,7 +241,7 @@ namespace HyprlandAPI {
 
         returns: true on success. False otherwise.
     */
-    APICALL bool addConfigValueV2(HANDLE handle, SP<Config::Values::IValue> value);
+    APICALL bool addConfigValue(HANDLE handle, SP<Config::Values::IValue> value);
 
     /*
         Register a plugin-owned Lua C callback under hl.plugin.<namespace>.<name>.

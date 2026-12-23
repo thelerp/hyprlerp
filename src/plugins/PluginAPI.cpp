@@ -43,42 +43,11 @@ APICALL const char* __hyprland_api_get_hash() {
     return ver.c_str();
 }
 
-APICALL SP<HOOK_CALLBACK_FN> HyprlandAPI::registerCallbackDynamic(HANDLE handle, const std::string& event, HOOK_CALLBACK_FN fn) {
-    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
-
-    if (!PLUGIN)
-        return nullptr;
-
-    //auto PFN = g_pHookSystem->hookDynamic(event, fn, handle);
-    //PLUGIN->m_registeredCallbacks.emplace_back(event, WP<HOOK_CALLBACK_FN>(PFN));
-    return nullptr;
-}
-
-APICALL bool HyprlandAPI::unregisterCallback(HANDLE handle, SP<HOOK_CALLBACK_FN> fn) {
-    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
-
-    if (!PLUGIN)
-        return false;
-
-    //g_pHookSystem->unhook(fn);
-    // std::erase_if(PLUGIN->m_registeredCallbacks, [&](const auto& other) { return other.second.lock() == fn; });
-
-    return true;
-}
-
 APICALL std::string HyprlandAPI::invokeHyprctlCommand(const std::string& call, const std::string& args, const std::string& format) {
     if (args.empty())
         return IPC::Socket1::sock()->invoke(std::format("{}/{}", format, call));
     else
         return IPC::Socket1::sock()->invoke(std::format("{}/{} {}", format, call, args));
-}
-
-APICALL bool HyprlandAPI::addLayout(HANDLE handle, const std::string& name, IHyprLayout* layout) {
-    return false;
-}
-
-APICALL bool HyprlandAPI::removeLayout(HANDLE handle, IHyprLayout* layout) {
-    return false;
 }
 
 APICALL bool HyprlandAPI::addTiledAlgo(HANDLE handle, const std::string& name, const std::type_info* typeInfo, std::function<UP<Layout::ITiledAlgorithm>()>&& factory) {
@@ -119,13 +88,13 @@ APICALL bool HyprlandAPI::reloadConfig() {
     return true;
 }
 
-APICALL bool HyprlandAPI::addNotification(HANDLE handle, const std::string& text, const CHyprColor& color, const float timeMs) {
+APICALL bool HyprlandAPI::addNotification(HANDLE handle, const SPluginNotification& notification) {
     auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
 
-    Notification::overlay()->addNotification(text, color, timeMs);
+    Notification::overlay()->addNotification(notification.text, notification.color, sc<float>(notification.timeMs), notification.icon);
 
     return true;
 }
@@ -182,73 +151,12 @@ APICALL bool HyprlandAPI::removeWindowDecoration(HANDLE handle, IHyprWindowDecor
     return false;
 }
 
-APICALL void* HyprlandAPI::getFunctionAddressFromSignature(HANDLE handle, const std::string& sig) {
-    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
-
-    if (!PLUGIN)
-        return nullptr;
-
-    return dlsym(nullptr, sig.c_str());
-}
-
-APICALL bool HyprlandAPI::addDispatcher(HANDLE handle, const std::string& name, std::function<void(std::string)> handler) {
-    return false;
-}
-
-APICALL bool HyprlandAPI::addDispatcherV2(HANDLE handle, const std::string& name, std::function<SDispatchResult(std::string)> handler) {
+APICALL bool HyprlandAPI::addDispatcher(HANDLE handle, const std::string& name, std::function<SDispatchResult(std::string)> handler) {
     return false;
 }
 
 APICALL bool HyprlandAPI::removeDispatcher(HANDLE handle, const std::string& name) {
     return false;
-}
-
-APICALL bool addNotificationV2(HANDLE handle, const std::unordered_map<std::string, std::any>& data) {
-    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
-
-    if (!PLUGIN)
-        return false;
-
-    try {
-        auto iterator = data.find("text");
-        if (iterator == data.end())
-            return false;
-
-        // mandatory
-        std::string text;
-        try {
-            text = std::any_cast<std::string>(iterator->second);
-        } catch (std::exception& e) {
-            // attempt const char*
-            text = std::any_cast<const char*>(iterator->second);
-        }
-
-        iterator = data.find("time");
-        if (iterator == data.end())
-            return false;
-
-        const auto TIME = std::any_cast<uint64_t>(iterator->second);
-
-        iterator = data.find("color");
-        if (iterator == data.end())
-            return false;
-
-        const auto COLOR = std::any_cast<CHyprColor>(iterator->second);
-
-        // optional
-        eIcons icon = ICON_NONE;
-        iterator    = data.find("icon");
-        if (iterator != data.end())
-            icon = std::any_cast<eIcons>(iterator->second);
-
-        Notification::overlay()->addNotification(text, COLOR, TIME, icon);
-
-    } catch (std::exception& e) {
-        // bad any_cast most likely, plugin error
-        return false;
-    }
-
-    return true;
 }
 
 APICALL std::vector<SFunctionMatch> HyprlandAPI::findFunctionsByName(HANDLE handle, const std::string& name) {
@@ -439,7 +347,7 @@ APICALL bool HyprlandAPI::unregisterHyprCtlCommand(HANDLE handle, SP<IPC::Socket
     return true;
 }
 
-APICALL bool HyprlandAPI::addConfigValueV2(HANDLE handle, SP<Config::Values::IValue> value) {
+APICALL bool HyprlandAPI::addConfigValue(HANDLE handle, SP<Config::Values::IValue> value) {
     auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
