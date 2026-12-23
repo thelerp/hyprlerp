@@ -15,8 +15,10 @@ float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-float blurShapeCoverage(vec2 pos) {
+float blurShapeCoverageAndBest(vec2 pos, out int bestIdx, out float minSd) {
     float maxCov = 0.0;
+    bestIdx      = -1;
+    minSd        = 1e9;
     for (int i = 0; i < 24; ++i) {
         if (i >= blurShapeCount)
             break;
@@ -26,9 +28,19 @@ float blurShapeCoverage(vec2 pos) {
             float sd  = blurShapeSdf(ext, blurShapeParams[i].x, pos);
             float cov = clamp(0.5 - sd, 0.0, 1.0) * sa;
             maxCov    = max(maxCov, cov);
+            if (sd < minSd) {
+                minSd   = sd;
+                bestIdx = i;
+            }
         }
     }
     return maxCov;
+}
+
+float blurShapeCoverage(vec2 pos) {
+    int   unusedIdx;
+    float unusedSd;
+    return blurShapeCoverageAndBest(pos, unusedIdx, unusedSd);
 }
 
 #endif

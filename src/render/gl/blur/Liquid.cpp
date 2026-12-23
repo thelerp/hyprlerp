@@ -218,6 +218,8 @@ static bool matches(const SLiquidMaskCache& cache, const CBox& box, const SLiqui
         return false;
     if (cache.finalFB->m_size.x + 0.5 < geom.maskSize.x || cache.finalFB->m_size.y + 0.5 < geom.maskSize.y)
         return false;
+    if (std::abs(cache.sdfStep - geom.texelPx) >= 1e-4F)
+        return false;
     if (std::abs((cache.sdfRect.x - cache.renderBox.x) - (geom.sdfRect.x - box.x)) >= 0.01 || std::abs((cache.sdfRect.y - cache.renderBox.y) - (geom.sdfRect.y - box.y)) >= 0.01)
         return false;
     if (matchOrigin && (std::abs(cache.renderBox.x - box.x) >= 0.01 || std::abs(cache.renderBox.y - box.y) >= 0.01))
@@ -253,7 +255,8 @@ static GLuint ensureLinearSampler(CHyprOpenGLImpl& impl) {
 }
 
 bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold,
-                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey, float minStep, const CBox& surfaceBox) {
+                                    float coverageAlpha, uint64_t commitRev, const std::array<float, 4>& liquidKey, float minStep, const CBox& surfaceBox,
+                                    const CRegion* visibleRegion) {
     if (!impl.m_exts.EXT_color_buffer_half_float || !surfaceTex || !surfaceTex->ok() || surfaceTex->m_type == TEXTURE_EXTERNAL || box.width < 1.0 || box.height < 1.0) {
         cache.valid = false;
         return false;
@@ -272,20 +275,57 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     }
 
     const auto scaledSdfRect = [&geom](const Vector2D& fbSize) { return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx}; };
-
-    if (matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect, true)) {
-        cache.renderBox = box;
-        cache.sdfRect   = scaledSdfRect(cache.finalFB->m_size);
-        return true;
+    const CBox maskBounds    = {0.0, 0.0, sc<double>(maskW), sc<double>(maskH)};
+    const bool hasVisibleClip = visibleRegion && !visibleRegion->empty();
+    CRegion    requestedMask;
+    if (hasVisibleClip) {
+        requestedMask = visibleRegion->copy();
+        requestedMask.translate(-geom.sdfRect.pos());
+        requestedMask.scale(1.0 / geom.texelPx);
+        requestedMask.expand(2.0);
+        requestedMask.intersect(maskBounds);
+    } else {
+        requestedMask = CRegion{maskBounds};
     }
 
-    const int  initStep   = liquidJfaInitialStep(maxDistance, geom.texelPx);
-    const CBox maskBounds = {0.0, 0.0, sc<double>(maskW), sc<double>(maskH)};
-    bool       usePartial = false;
-    CRegion    seedRegion, sdfRegion, finalRegion;
+    const bool baseMatches = matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, isSubRect, true);
+    if (baseMatches) {
+        const bool regionCovered = cache.fullMaskValid || requestedMask.empty() || requestedMask.copy().subtract(cache.validRegion).empty();
+        if (regionCovered) {
+            cache.renderBox = box;
+            cache.sdfRect   = scaledSdfRect(cache.finalFB->m_size);
+            return true;
+        }
+    }
 
-    if (!cache.fullDamage && !cache.pendingDamage.empty() && cache.pendingSurfaceSize.x > 0 && cache.pendingSurfaceSize.y > 0 &&
-        matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, true, false)) {
+    const int    initStep     = liquidJfaInitialStep(maxDistance, geom.texelPx);
+    const int    jfaReach     = initStep * 2;
+    const int    smoothPad    = 4;
+    const double fullMaskArea = sc<double>(maskW) * sc<double>(maskH);
+    const auto   regionArea   = [](const CRegion& reg) {
+        double area = 0.0;
+        reg.forEachRect([&](const auto& r) { area += sc<double>(r.x2 - r.x1) * sc<double>(r.y2 - r.y1); });
+        return area;
+    };
+
+    bool    useClipped            = false;
+    bool    preserveExistingFinal = false;
+    CRegion seedRegion, sdfRegion, finalRegion;
+
+    if (baseMatches && !cache.fullMaskValid) {
+        CRegion uncovered = requestedMask.copy().subtract(cache.validRegion);
+        if (!uncovered.empty()) {
+            finalRegion           = std::move(uncovered);
+            sdfRegion             = finalRegion.copy().expand(smoothPad).intersect(maskBounds);
+            seedRegion            = sdfRegion.copy().expand(jfaReach).intersect(maskBounds);
+            const double seedArea = regionArea(seedRegion);
+            if (seedArea > 0.0 && seedArea < 0.70 * fullMaskArea) {
+                useClipped            = true;
+                preserveExistingFinal = true;
+            }
+        }
+    } else if (!cache.fullDamage && !cache.pendingDamage.empty() && cache.pendingSurfaceSize.x > 0 && cache.pendingSurfaceSize.y > 0 &&
+               matches(cache, box, geom, maxDistance, alphaThreshold, coverageAlpha, commitRev, liquidKey, true, false)) {
         CRegion dirtyMask = cache.pendingDamage.copy();
         dirtyMask.scale({texBox.width / cache.pendingSurfaceSize.x, texBox.height / cache.pendingSurfaceSize.y});
         dirtyMask.translate(texBox.pos() - geom.sdfRect.pos());
@@ -293,21 +333,37 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         dirtyMask.expand(2.0);
         dirtyMask.intersect(maskBounds);
 
-        if (dirtyMask.empty()) {
+        CRegion uncovered = cache.fullMaskValid ? CRegion{} : requestedMask.copy().subtract(cache.validRegion);
+        if (dirtyMask.empty() && uncovered.empty()) {
             cache.commitRevision = commitRev;
             cache.pendingDamage.clear();
             return true;
         }
 
-        const int jfaReach  = initStep * 2;
-        const int smoothPad = 4;
-        finalRegion         = dirtyMask.copy().expand(jfaReach + smoothPad).intersect(maskBounds);
-        sdfRegion           = finalRegion.copy().expand(smoothPad).intersect(maskBounds);
-        seedRegion          = sdfRegion.copy().expand(jfaReach).intersect(maskBounds);
+        finalRegion = dirtyMask.copy().expand(jfaReach + smoothPad).intersect(maskBounds);
+        if (!uncovered.empty())
+            finalRegion.add(uncovered);
+        sdfRegion             = finalRegion.copy().expand(smoothPad).intersect(maskBounds);
+        seedRegion            = sdfRegion.copy().expand(jfaReach).intersect(maskBounds);
+        const double seedArea = regionArea(seedRegion);
+        if (seedArea > 0.0 && seedArea < 0.70 * fullMaskArea) {
+            useClipped            = true;
+            preserveExistingFinal = true;
+        }
+    }
 
-        double seedArea = 0.0;
-        seedRegion.forEachRect([&](const auto& r) { seedArea += sc<double>(r.x2 - r.x1) * sc<double>(r.y2 - r.y1); });
-        usePartial = seedArea > 0.0 && seedArea < 0.70 * sc<double>(maskW) * sc<double>(maskH);
+    if (!useClipped && hasVisibleClip && !requestedMask.empty()) {
+        CRegion      visFinal = requestedMask.copy();
+        CRegion      visSdf   = visFinal.copy().expand(smoothPad).intersect(maskBounds);
+        CRegion      visSeed  = visSdf.copy().expand(jfaReach).intersect(maskBounds);
+        const double seedArea = regionArea(visSeed);
+        if (seedArea > 0.0 && seedArea < 0.70 * fullMaskArea) {
+            finalRegion           = std::move(visFinal);
+            sdfRegion             = std::move(visSdf);
+            seedRegion            = std::move(visSeed);
+            useClipped            = true;
+            preserveExistingFinal = false;
+        }
     }
 
     if (!cache.finalFB) {
@@ -392,9 +448,9 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         }
     };
 
-    const CRegion* seedClip  = usePartial ? &seedRegion : nullptr;
-    const CRegion* sdfClip   = usePartial ? &sdfRegion : nullptr;
-    const CRegion* finalClip = usePartial ? &finalRegion : nullptr;
+    const CRegion* seedClip  = useClipped ? &seedRegion : nullptr;
+    const CRegion* sdfClip   = useClipped ? &sdfRegion : nullptr;
+    const CRegion* finalClip = useClipped ? &finalRegion : nullptr;
 
     // seed outside texels and record sub-texel coverage (sampler object avoids mutating surfaceTex)
     bindMaskTarget(seedFBs[0]);
@@ -446,11 +502,13 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     sdfShader->setUniformFloat(SHADER_LIQUID_MAX_DISTANCE, maxDistance);
     drawQuad(sdfShader, sdfClip);
 
-    // separable gaussian on .r, .g stays sharp
+    // separable gaussian on .r and .ba, .g stays sharp (5-tap hardware bilinear)
     auto smoothShader = impl.useShader(impl.getShaderVariant(SH_FRAG_LIQUIDSMOOTH));
     smoothShader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, proj.getMatrix());
     smoothShader->setUniformInt(SHADER_LIQUID_DIST_TEX, 0);
     smoothShader->setUniformInt2(SHADER_LIQUID_MASK_SIZE, maskW, maskH);
+
+    glBindSampler(0, ensureLinearSampler(impl));
 
     bindMaskTarget(smoothFB);
     impl.setActiveTexture(GL_TEXTURE0);
@@ -461,7 +519,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
 
     const int finalW = sc<int>(finalGLFB->m_size.x);
     const int finalH = sc<int>(finalGLFB->m_size.y);
-    if (!usePartial && (finalW > maskW || finalH > maskH) && (cache.lastMaskW == 0 || maskW < cache.lastMaskW || maskH < cache.lastMaskH)) {
+    if (!preserveExistingFinal && (finalW > maskW || finalH > maskH) && (cache.lastMaskW == 0 || maskW < cache.lastMaskW || maskH < cache.lastMaskH)) {
         finalGLFB->bind();
         impl.setViewport(0, 0, finalW, finalH);
         impl.disableScissor();
@@ -475,6 +533,7 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     horizTex->bind();
     smoothShader->setUniformInt2(SHADER_LIQUID_DIRECTION, 0, 1);
     drawQuad(smoothShader, finalClip);
+    glBindSampler(0, 0);
     impl.disableScissor();
 
     // Discard transient JFA/smooth scratch attachments after building the mask.
@@ -489,9 +548,24 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
     cache.maxDistance    = maxDistance;
     cache.alphaThreshold = alphaThreshold;
     cache.coverageAlpha  = coverageAlpha;
+    cache.sdfStep        = geom.texelPx;
     cache.commitRevision = commitRev;
     cache.lastMaskW      = maskW;
     cache.lastMaskH      = maskH;
+    if (useClipped) {
+        if (preserveExistingFinal) {
+            if (!cache.fullMaskValid) {
+                cache.validRegion.add(finalRegion);
+                cache.fullMaskValid = CRegion{maskBounds}.subtract(cache.validRegion).empty();
+            }
+        } else {
+            cache.validRegion   = finalRegion;
+            cache.fullMaskValid = CRegion{maskBounds}.subtract(cache.validRegion).empty();
+        }
+    } else {
+        cache.validRegion   = CRegion{maskBounds};
+        cache.fullMaskValid = true;
+    }
     cache.pendingDamage.clear();
     cache.fullDamage = false;
     cache.valid      = true;
@@ -515,7 +589,7 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
         return;
 
     m_listeners.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
-        std::erase_if(m_recentBoxes, [](const auto& entry) { return entry.first.expired(); });
+        std::erase_if(m_recentBoxes, [](const auto& entry) { return entry.monitor.expired(); });
         if (m_recentBoxes.empty())
             return;
         static auto PLIQUIDENABLED = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
@@ -530,21 +604,32 @@ CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
             return;
 
         bool damagedAny = false;
-        for (const auto& [monRef, boxPx] : m_recentBoxes) {
-            const auto mon = monRef.lock();
-            if (!mon || boxPx.width <= 0.0 || boxPx.height <= 0.0)
+        for (const auto& entry : m_recentBoxes) {
+            const auto mon = entry.monitor.lock();
+            if (!mon || entry.boxPx.width <= 0.0 || entry.boxPx.height <= 0.0)
                 continue;
             const float    pxScale = liquidPixelScale(mon->m_scale);
             const double   halo    = 120.0 * pxScale;
             const Vector2D curPx   = (pos - mon->m_position) * mon->m_scale;
             const Vector2D prevPx  = (m_lastPointerDamagePos - mon->m_position) * mon->m_scale;
-            const CBox     curBox  = CBox{curPx.x - halo, curPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx);
-            const CBox     prevBox = m_hasLastPointerDamage ? CBox{prevPx.x - halo, prevPx.y - halo, halo * 2.0, halo * 2.0}.intersection(boxPx) : CBox{};
+            const CBox     curBox  = CBox{curPx.x - halo, curPx.y - halo, halo * 2.0, halo * 2.0}.intersection(entry.boxPx);
+            const CBox     prevBox = m_hasLastPointerDamage ? CBox{prevPx.x - halo, prevPx.y - halo, halo * 2.0, halo * 2.0}.intersection(entry.boxPx) : CBox{};
             CRegion        dmg;
             if (!curBox.empty())
                 dmg.add(curBox.copy().expand(2.0).round());
             if (!prevBox.empty())
                 dmg.add(prevBox.copy().expand(2.0).round());
+            // liquidEffect.glsl skips pointer/directional rim in the flat interior (tS >= bezel),
+            // so subtracting the flat interior avoids redundant redraws on interior hover moves.
+            if (!dmg.empty() && entry.rimInsetPx > 0.F && entry.boxPx.width > entry.rimInsetPx * 2.0 + 4.0 && entry.boxPx.height > entry.rimInsetPx * 2.0 + 4.0) {
+                const CBox interior = {
+                    entry.boxPx.x + entry.rimInsetPx,
+                    entry.boxPx.y + entry.rimInsetPx,
+                    entry.boxPx.width - entry.rimInsetPx * 2.0,
+                    entry.boxPx.height - entry.rimInsetPx * 2.0,
+                };
+                dmg.subtract(interior.copy().round());
+            }
             if (!dmg.empty()) {
                 mon->addDamage(dmg);
                 damagedAny = true;
@@ -562,16 +647,18 @@ CLiquidBlurMaterial::~CLiquidBlurMaterial() {
     std::erase(g_liquidMaterials, this);
 }
 
-void CLiquidBlurMaterial::recordRecentBox(const PHLMONITORREF& mon, const CBox& boxPx) const {
+void CLiquidBlurMaterial::recordRecentBox(const PHLMONITORREF& mon, const CBox& boxPx, float rimInsetPx) const {
     const auto locked = mon.lock();
     if (!locked)
         return;
-    for (const auto& [existingMon, existingBox] : m_recentBoxes) {
-        if (existingMon.lock() == locked && boxesMatch(existingBox, boxPx))
+    for (auto& existing : m_recentBoxes) {
+        if (existing.monitor.lock() == locked && boxesMatch(existing.boxPx, boxPx)) {
+            existing.rimInsetPx = std::min(existing.rimInsetPx, rimInsetPx);
             return;
+        }
     }
-    if (m_recentBoxes.size() < 64)
-        m_recentBoxes.emplace_back(mon, boxPx);
+    if (m_recentBoxes.size() < 96)
+        m_recentBoxes.push_back({.monitor = mon, .boxPx = boxPx, .rimInsetPx = rimInsetPx});
 }
 
 void CLiquidBlurMaterial::pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegion& frameDamage) {
@@ -581,13 +668,13 @@ void CLiquidBlurMaterial::pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegi
         return;
     }
     std::erase_if(m_recentBoxes, [&mon, &frameDamage](const auto& entry) {
-        if (entry.first.expired())
+        if (entry.monitor.expired())
             return true;
-        if (!mon || entry.first.lock() != mon)
+        if (!mon || entry.monitor.lock() != mon)
             return false;
         // Only expire entries whose full footprint is redrawn in this frame; if still
         // visible they will re-register during bindLiquidFinish.
-        return CRegion{entry.second.copy().round()}.subtract(frameDamage).empty();
+        return CRegion{entry.boxPx.copy().round()}.subtract(frameDamage).empty();
     });
 }
 
@@ -749,15 +836,17 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
     const float                effBezel       = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
     const float                maxDistance    = liquidMaxDistance(effBezel);
 
-    float                      sdfStep = cfg.sdfStep;
+    float sdfStep = cfg.sdfStep;
     if (sdfStep < 1.0F) {
         const auto  autoGeom = computeLiquidSdfGeometry(context.blurContext.liquidBox, 0.0F);
         const float minAuto  = (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) ? std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)) : 2.0F;
         sdfStep              = std::max(autoGeom.texelPx, minAuto);
     }
 
+    const CRegion* visReg = context.blurContext.liquidVisibleRegion ? context.blurContext.liquidVisibleRegion : &context.outputDamage;
+
     buildLiquidSdfMask(m_impl, *context.blurContext.liquidMaskCache, context.blurContext.liquidSurfaceTex, context.blurContext.liquidBox, maxDistance, alphaThreshold,
-                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, sdfStep, context.blurContext.liquidSurfaceBox);
+                       coverageAlpha, context.blurContext.liquidCommitRev, liquidKey, sdfStep, context.blurContext.liquidSurfaceBox, visReg);
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {
@@ -823,16 +912,33 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
         shapeRect = sh.box;
     }
 
-    if (effStrength > 0.0F && cfg.rim > 0.0F && ctx.m_data.pMonitor && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && shapeRect.width > 0.0 &&
-        shapeRect.height > 0.0) {
-        for (const auto* mat : g_liquidMaterials)
-            mat->recordRecentBox(ctx.m_data.pMonitor, shapeRect);
-    }
-
     const auto scales = liquidScalesFor(ctx);
     // Multi-shape mode scales bezel/thickness per winning shape in liquidEffect.glsl.
     const float sizeScale = hasShapes ? 1.0F : liquidSizeScale(shapeRect, scales.pixel);
-    shader->setUniformFloat(SHADER_LIQUID_BEZEL, std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F));
+    const float bezelPx   = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
+
+    if (effStrength > 0.0F && cfg.rim > 0.0F && ctx.m_data.pMonitor && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && shapeRect.width > 0.0 &&
+        shapeRect.height > 0.0) {
+        if (hasShapes) {
+            const size_t shapeCount = std::min(context.blurContext.blurShapes.size(), MAX_BLUR_SHAPES);
+            for (size_t i = 0; i < shapeCount; ++i) {
+                const auto& sh = context.blurContext.blurShapes[i];
+                if (sh.box.width <= 0.0 || sh.box.height <= 0.0 || sh.alpha <= 1e-4F)
+                    continue;
+                const float shBezel = std::max(cfg.bezelWidth * liquidSizeScale(sh.box, scales.pixel) * scales.monitor, 1.0F);
+                const float insetPx = std::ceil(shBezel + 4.0F * scales.pixel);
+                for (const auto* mat : g_liquidMaterials)
+                    mat->recordRecentBox(ctx.m_data.pMonitor, sh.box, insetPx);
+            }
+        } else {
+            // Analytical single rounded rect has a flat interior; arbitrary key-color SDF masks do not.
+            const float insetPx = hasShape ? std::ceil(bezelPx + 4.0F * scales.pixel) : 0.F;
+            for (const auto* mat : g_liquidMaterials)
+                mat->recordRecentBox(ctx.m_data.pMonitor, shapeRect, insetPx);
+        }
+    }
+
+    shader->setUniformFloat(SHADER_LIQUID_BEZEL, bezelPx);
     shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(cfg.thickness * sizeScale * scales.monitor, 0.0F));
     shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(cfg.dispersion * scales.dispersion, 0.0F, 0.5F));
     shader->setUniformFloat(SHADER_LIQUID_PX_SCALE, scales.pixel);

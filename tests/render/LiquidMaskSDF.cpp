@@ -280,15 +280,19 @@ void main() {
         glUniform1f(loc(p, "maxDistance"), MAX_DIST);
         pass(gl, gl.fbos[2], maskW, maskH);
 
-        // 4. smooth across x, then y
+        // 4. smooth across x, then y (5-tap hardware bilinear)
         p = gl.programs[3];
         glUseProgram(p);
         glUniform1i(loc(p, "distTex"), 0);
         glUniform2i(loc(p, "maskSize"), maskW, maskH);
         glBindTexture(GL_TEXTURE_2D, gl.texs[2]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glUniform2i(loc(p, "direction"), 1, 0);
         pass(gl, gl.fbos[3], maskW, maskH);
         glBindTexture(GL_TEXTURE_2D, gl.texs[3]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glUniform2i(loc(p, "direction"), 0, 1);
         pass(gl, gl.fbos[2], maskW, maskH);
 
@@ -522,6 +526,10 @@ TEST(LiquidMaskSDF, OversizedScratchBuffersMatchExactSize) {
     }
 
     ASSERT_EQ(exactPx.size(), oversizedPx.size());
-    for (size_t i = 0; i < exactPx.size(); ++i)
-        EXPECT_FLOAT_EQ(exactPx[i], oversizedPx[i]) << "mismatch at float index " << i;
+    for (size_t i = 0; i < exactPx.size(); ++i) {
+        if ((i % 4) == 1)
+            EXPECT_FLOAT_EQ(exactPx[i], oversizedPx[i]) << "sharp distance mismatch at float index " << i;
+        else
+            EXPECT_NEAR(exactPx[i], oversizedPx[i], std::max(2e-3F, std::abs(exactPx[i]) * 2e-3F)) << "bilinear smooth mismatch at float index " << i;
+    }
 }

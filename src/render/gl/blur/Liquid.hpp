@@ -44,7 +44,8 @@ namespace Render::GL {
     int                uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape> shapes, CBox* outBounds = nullptr);
 
     bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
-                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, float minStep = 0.F, const CBox& surfaceBox = {});
+                            uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, float minStep = 0.F, const CBox& surfaceBox = {},
+                            const CRegion* visibleRegion = nullptr);
 
     void pruneLiquidRecentBoxes(PHLMONITOR monitor, const CRegion& frameDamage);
     void bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit);
@@ -69,11 +70,17 @@ namespace Render::GL {
         void                      bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const;
 
       private:
-        void                                                recordRecentBox(const PHLMONITORREF& mon, const CBox& boxPx) const;
-        void                                                pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegion& frameDamage);
+        struct SRecentLiquidBox {
+            PHLMONITORREF monitor;
+            CBox          boxPx;
+            float         rimInsetPx = 0.F;
+        };
 
-        CHyprOpenGLImpl&                                    m_impl;
-        mutable std::vector<std::pair<PHLMONITORREF, CBox>> m_recentBoxes;
+        void                                  recordRecentBox(const PHLMONITORREF& mon, const CBox& boxPx, float rimInsetPx = 0.F) const;
+        void                                  pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegion& frameDamage);
+
+        CHyprOpenGLImpl&                      m_impl;
+        mutable std::vector<SRecentLiquidBox> m_recentBoxes;
         Vector2D                                            m_lastPointerDamagePos;
         bool                                                m_hasLastPointerDamage = false;
         struct {

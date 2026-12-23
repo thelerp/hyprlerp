@@ -95,7 +95,15 @@ void liquidRoundedRectSdf(vec4 ext, vec4 radii, vec2 pos, float bezel, float pxS
     }
 }
 
-vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
+vec4 liquidFlatInterior(sampler2D bgTex, vec2 uv) {
+    vec4  c = texture(bgTex, uv);
+    float luma;
+    vec3  vivid;
+    vec3  col = liquidApplyGrain(liquidApplyTint(liquidUnpremul(c), luma, vivid));
+    return vec4(max(col, 0.0) * c.a, c.a);
+}
+
+vec4 liquidEffectWithShape(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy, bool hasPreShape, int preBestIdx, float preMinSd) {
     float uvScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     float pxScale = liquidPxScale > 0.0 ? liquidPxScale : 1.0;
     vec2  uvPad   = max(1.5 * (abs(dx) + abs(dy)), vec2(0.001));
@@ -121,19 +129,23 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
 
         g = length(dist.ba) > 1e-4 ? normalize(dist.ba) : vec2(0.0);
     } else if (blurShapeCount > 0) {
-        int   bestIdx = -1;
-        float minSd   = 1e9;
-        for (int i = 0; i < 24; ++i) {
-            if (i >= blurShapeCount)
-                break;
-            vec4  ext = blurShapeExtents[i];
-            float sa  = blurShapeParams[i].y;
-            if (ext.z <= 0.0 || ext.w <= 0.0 || sa <= 1e-4)
-                continue;
-            float sd = blurShapeSdf(ext, blurShapeParams[i].x, gl_FragCoord.xy);
-            if (sd < minSd) {
-                minSd   = sd;
-                bestIdx = i;
+        int   bestIdx = preBestIdx;
+        float minSd   = preMinSd;
+        if (!hasPreShape) {
+            bestIdx = -1;
+            minSd   = 1e9;
+            for (int i = 0; i < 24; ++i) {
+                if (i >= blurShapeCount)
+                    break;
+                vec4  ext = blurShapeExtents[i];
+                float sa  = blurShapeParams[i].y;
+                if (ext.z <= 0.0 || ext.w <= 0.0 || sa <= 1e-4)
+                    continue;
+                float sd = blurShapeSdf(ext, blurShapeParams[i].x, gl_FragCoord.xy);
+                if (sd < minSd) {
+                    minSd   = sd;
+                    bestIdx = i;
+                }
             }
         }
         if (bestIdx < 0 || minSd > 1.0)
@@ -144,6 +156,9 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
         float refDim = 180.0 * clamp(pxScale, 0.5, 2.5);
         shapeScale   = clamp(minDim / refDim, 0.45, 1.0);
         float effBz  = max(liquidBezel * shapeScale, 1.0);
+        // Fast path for flat interiors where smooth corner distance stays past the bezel.
+        if (clamp(liquidStrength, 0.0, 1.0) <= 1e-4 || (-minSd >= effBz + 3.0 * pxScale && -minSd > 2.2 * pxScale))
+            return liquidFlatInterior(bgTex, safeUV);
         liquidRoundedRectSdf(ext, vec4(blurShapeParams[bestIdx].x), gl_FragCoord.xy, effBz, pxScale, 0.001, t, tS, g);
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
         liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, liquidBezel, pxScale, 0.0, t, tS, g);
@@ -156,13 +171,8 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
     float strength = clamp(liquidStrength, 0.0, 1.0);
     float bz       = max(liquidBezel * shapeScale, 1.0);
     // Flat interior / frost fast path: skip refraction and rim.
-    if (strength <= 1e-4 || (tS >= bz && t > 2.2 * pxScale)) {
-        vec4  c = texture(bgTex, safeUV);
-        float luma;
-        vec3  vivid;
-        vec3  col = liquidApplyGrain(liquidApplyTint(liquidUnpremul(c), luma, vivid));
-        return vec4(max(col, 0.0) * c.a, c.a);
-    }
+    if (strength <= 1e-4 || (tS >= bz && t > 2.2 * pxScale))
+        return liquidFlatInterior(bgTex, safeUV);
 
     float u        = clamp(tS / bz, 0.0, 1.0);
     float om       = 1.0 - u;
@@ -221,4 +231,8 @@ vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
 
     col = liquidApplyGrain(col);
     return vec4(max(col, 0.0) * outAlpha, outAlpha);
+}
+
+vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
+    return liquidEffectWithShape(bgTex, baseUV, dx, dy, false, -1, 1e9);
 }
