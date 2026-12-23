@@ -184,4 +184,185 @@ namespace {
         ASSERT_GT(n, 0);
         EXPECT_EQ(std::string_view(reply.data(), sc<size_t>(n)), "unknown request");
     }
+
+    TEST_F(CSocketReliabilityTest, Socket2ByteBoundedBackpressureAllowsBurstAndEvictsOverflow) {
+        const auto             s2Path = std::format("{}/.socket2.sock", m_tmpDir.string());
+        IPC::Socket2::CSocket2 sock2;
+        ASSERT_TRUE(std::filesystem::exists(s2Path));
+
+        auto healthy = connectUnix(s2Path);
+        auto slow    = connectUnix(s2Path);
+        ASSERT_TRUE(healthy.isValid());
+        ASSERT_TRUE(slow.isValid());
+        dispatch();
+
+        // Fill kernel send buffer and queue >64 tiny events in userspace deque (< 256 KiB total).
+        const std::string padPayload(1000, 'a');
+        for (int i = 0; i < 250; ++i)
+            sock2.postEvent({.event = "pad", .data = padPayload});
+
+        for (int i = 0; i < 100; ++i)
+            sock2.postEvent({.event = "tick", .data = std::to_string(i)});
+
+        std::string healthyReceived;
+        for (int iter = 0; iter < 64; ++iter) {
+            std::array<char, 16384> buf{};
+            for (;;) {
+                const ssize_t n = recv(healthy.get(), buf.data(), buf.size(), MSG_DONTWAIT);
+                if (n <= 0)
+                    break;
+                healthyReceived.append(buf.data(), sc<size_t>(n));
+            }
+            dispatch();
+        }
+
+        EXPECT_NE(healthyReceived.find("tick>>0\n"), std::string::npos);
+        EXPECT_NE(healthyReceived.find("tick>>99\n"), std::string::npos);
+
+        // Push slow peer past the 256 KiB userspace backlog limit while draining healthy peer.
+        const std::string floodPayload(1000, 'x');
+        for (int i = 0; i < 700; ++i) {
+            sock2.postEvent({.event = "flood", .data = floodPayload});
+            if ((i + 1) % 32 == 0) {
+                std::array<char, 16384> discard{};
+                while (recv(healthy.get(), discard.data(), discard.size(), MSG_DONTWAIT) > 0) {}
+                dispatch();
+            }
+        }
+        dispatch();
+
+        // Drain whatever reached the kernel buffer on slow peer; it must hit EOF (evicted).
+        bool                    slowHitEof = false;
+        std::array<char, 16384> slowBuf{};
+        for (int iter = 0; iter < 128; ++iter) {
+            const ssize_t n = recv(slow.get(), slowBuf.data(), slowBuf.size(), MSG_DONTWAIT);
+            if (n == 0) {
+                slowHitEof = true;
+                break;
+            }
+            if (n < 0)
+                break;
+        }
+        EXPECT_TRUE(slowHitEof);
+
+        // Healthy peer stays connected and receives subsequent events.
+        while (recv(healthy.get(), slowBuf.data(), slowBuf.size(), MSG_DONTWAIT) > 0) {}
+        sock2.postEvent({.event = "alive", .data = "yes"});
+        dispatch();
+        std::array<char, 64> aliveBuf{};
+        const ssize_t        aliveN = recv(healthy.get(), aliveBuf.data(), aliveBuf.size(), MSG_DONTWAIT);
+        ASSERT_GT(aliveN, 0);
+        EXPECT_NE(std::string_view(aliveBuf.data(), sc<size_t>(aliveN)).find("alive>>yes\n"), std::string_view::npos);
+    }
+
+    TEST_F(CSocketReliabilityTest, Socket2DeduplicatesAndCoalescesStateEventsPreservingLifecycle) {
+        const auto             s2Path = std::format("{}/.socket2.sock", m_tmpDir.string());
+        IPC::Socket2::CSocket2 sock2;
+        ASSERT_TRUE(std::filesystem::exists(s2Path));
+
+        auto peer = connectUnix(s2Path);
+        ASSERT_TRUE(peer.isValid());
+        dispatch();
+
+        auto drainAll = [&](int fd) {
+            std::string             out;
+            std::array<char, 4096>  buf{};
+            for (;;) {
+                const ssize_t n = recv(fd, buf.data(), buf.size(), MSG_DONTWAIT);
+                if (n <= 0)
+                    break;
+                out.append(buf.data(), sc<size_t>(n));
+            }
+            return out;
+        };
+
+        // Back-to-back duplicate dockbusy and activewindow payloads collapse to a single emission.
+        sock2.postEvent({.event = "dockbusy", .data = "DP-1,1"});
+        sock2.postEvent({.event = "dockbusy", .data = "DP-1,1"});
+        sock2.postEvent({.event = "activewindow", .data = "app,first"});
+        sock2.postEvent({.event = "activewindow", .data = "app,second"});
+        dispatch();
+
+        const auto firstBatch = drainAll(peer.get());
+        EXPECT_EQ(firstBatch, "dockbusy>>DP-1,1\nactivewindow>>app,second\n");
+
+        // Repeating the same state in a later dispatch is suppressed.
+        sock2.postEvent({.event = "dockbusy", .data = "DP-1,1"});
+        sock2.postEvent({.event = "activewindow", .data = "app,second"});
+        dispatch();
+        EXPECT_TRUE(drainAll(peer.get()).empty());
+
+        // Distinct monitors keep separate dockbusy keys within the same burst.
+        sock2.postEvent({.event = "dockbusy", .data = "DP-1,0"});
+        sock2.postEvent({.event = "dockbusy", .data = "HDMI-A-1,1"});
+        dispatch();
+        const auto multiMon = drainAll(peer.get());
+        EXPECT_NE(multiMon.find("dockbusy>>DP-1,0\n"), std::string::npos);
+        EXPECT_NE(multiMon.find("dockbusy>>HDMI-A-1,1\n"), std::string::npos);
+
+        // Lifecycle events flush pending coalesced state first and are delivered immediately without dedup.
+        sock2.postEvent({.event = "activewindow", .data = "app,before-open"});
+        sock2.postEvent({.event = "openwindow", .data = "1,1,app,title"});
+        sock2.postEvent({.event = "workspace", .data = "2"});
+        sock2.postEvent({.event = "workspace", .data = "2"});
+
+        const auto ordered = drainAll(peer.get());
+        EXPECT_EQ(ordered, "activewindow>>app,before-open\nopenwindow>>1,1,app,title\nworkspace>>2\nworkspace>>2\n");
+    }
+
+    TEST_F(CSocketReliabilityTest, Socket2OptInFilterDeliversMatchingEventsOnly) {
+        const auto             s2Path = std::format("{}/.socket2.sock", m_tmpDir.string());
+        IPC::Socket2::CSocket2 sock2;
+        ASSERT_TRUE(std::filesystem::exists(s2Path));
+
+        auto filtered   = connectUnix(s2Path);
+        auto unfiltered = connectUnix(s2Path);
+        ASSERT_TRUE(filtered.isValid());
+        ASSERT_TRUE(unfiltered.isValid());
+        dispatch();
+
+        const std::string filterCmd = "filter:dockbusy,workspace\n";
+        ASSERT_EQ(send(filtered.get(), filterCmd.data(), filterCmd.size(), MSG_NOSIGNAL), sc<ssize_t>(filterCmd.size()));
+        dispatch();
+
+        sock2.postEvent({.event = "activewindow", .data = "app,hidden"});
+        sock2.postEvent({.event = "dockbusy", .data = "DP-1,1"});
+        sock2.postEvent({.event = "workspace", .data = "3"});
+        sock2.postEvent({.event = "openwindow", .data = "99,3,app,win"});
+        dispatch();
+
+        auto drainAll = [&](int fd) {
+            std::string            out;
+            std::array<char, 4096> buf{};
+            for (;;) {
+                const ssize_t n = recv(fd, buf.data(), buf.size(), MSG_DONTWAIT);
+                if (n <= 0)
+                    break;
+                out.append(buf.data(), sc<size_t>(n));
+            }
+            return out;
+        };
+
+        const auto filteredOut   = drainAll(filtered.get());
+        const auto unfilteredOut = drainAll(unfiltered.get());
+
+        EXPECT_NE(filteredOut.find("dockbusy>>DP-1,1\n"), std::string::npos);
+        EXPECT_NE(filteredOut.find("workspace>>3\n"), std::string::npos);
+        EXPECT_EQ(filteredOut.find("activewindow>>"), std::string::npos);
+        EXPECT_EQ(filteredOut.find("openwindow>>"), std::string::npos);
+
+        EXPECT_NE(unfilteredOut.find("activewindow>>app,hidden\n"), std::string::npos);
+        EXPECT_NE(unfilteredOut.find("dockbusy>>DP-1,1\n"), std::string::npos);
+        EXPECT_NE(unfilteredOut.find("workspace>>3\n"), std::string::npos);
+        EXPECT_NE(unfilteredOut.find("openwindow>>99,3,app,win\n"), std::string::npos);
+
+        // filter:* resets the peer back to the full unfiltered stream.
+        const std::string resetCmd = "filter:*\n";
+        ASSERT_EQ(send(filtered.get(), resetCmd.data(), resetCmd.size(), MSG_NOSIGNAL), sc<ssize_t>(resetCmd.size()));
+        dispatch();
+
+        sock2.postEvent({.event = "openwindow", .data = "100,3,app,win2"});
+        dispatch();
+        EXPECT_NE(drainAll(filtered.get()).find("openwindow>>100,3,app,win2\n"), std::string::npos);
+    }
 }

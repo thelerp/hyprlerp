@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "../../helpers/memory/Memory.hpp"
 #include "../../helpers/memory/ManagerRegistry.hpp"
@@ -16,12 +19,21 @@ namespace IPC::Socket2 {
     class CSocket2 : public Core::Manager<> {
       public:
         CSocket2();
-        ~CSocket2() = default;
+        ~CSocket2();
 
         void postEvent(SEvent&& event);
+        void flushPending();
 
       private:
-        UP<IImplementation> m_impl;
+        struct SPendingEvent {
+            std::string key;
+            std::string formatted;
+        };
+
+        UP<IImplementation>                          m_impl;
+        std::vector<SPendingEvent>                   m_pending;
+        std::unordered_map<std::string, std::string> m_lastDelivered;
+        uint64_t                                     m_flushSeq = 0;
     };
 
     UP<CSocket2>& sock();
