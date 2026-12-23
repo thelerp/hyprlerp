@@ -277,7 +277,7 @@ bool CMonitorWindowTransaction::matchesPendingResize(PHLWINDOW window) const {
     if (!SURFACE || !SURFACE->m_current.texture)
         return false;
 
-    const auto EXPECTED = window->size(IGeometric::GEOMETRIC_GOAL).floor();
+    const auto EXPECTED = window->expectedConfiguredClientSize().floor();
     if (window->backend().isX11())
         return window->backend().clientToLogical(CBox{{}, SURFACE->m_current.size}, m_monitor.lock()).size().round() == EXPECTED;
 

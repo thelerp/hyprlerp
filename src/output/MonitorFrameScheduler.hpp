@@ -12,6 +12,7 @@ struct wl_event_source;
 namespace EventLoop {
     class CEventLoopTimer;
 }
+class CFrameSchedulerPacingTest;
 
 namespace Monitor {
     class CMonitorFrameScheduler {
@@ -52,12 +53,18 @@ namespace Monitor {
         }
         bool                           usesFenceTiming();
         std::optional<stc::time_point> targetVBlank() const {
-            if (!m_hasTargetVBlank)
-                return std::nullopt;
-            return m_targetVBlank;
+            const auto& frame = m_stagingThird ? m_stagedFrame : m_presentingFrame;
+            return frame ? frame->targetVBlank : std::nullopt;
         }
 
       private:
+        struct SInFlightFrame {
+            stc::time_point                scheduledWakeup;
+            stc::time_point                renderBegun;
+            std::optional<stc::time_point> targetVBlank;
+            bool                           jitDeferred = false;
+        };
+
         bool                           canRender();
         void                           onFinishRender();
         bool                           newSchedulingEnabled();
@@ -73,8 +80,6 @@ namespace Monitor {
         bool                           m_thirdSyncDone          = false;
         bool                           m_stagingThird           = false;
         bool                           m_compositeTimerArmed    = false;
-        bool                           m_hasTargetVBlank        = false;
-        bool                           m_jitDeferredCurrent     = false;
         uint64_t                       m_armedInFenceToken      = 0;
         bool                           m_inFencePendingDelivery = false;
         bool                           m_inFenceAlreadyFired    = false;
@@ -82,9 +87,8 @@ namespace Monitor {
         int                            m_idleWakeGuardFrames    = 0;
         uint64_t                       m_presentCount           = 0;
         uint64_t                       m_droppedVBlanks         = 0;
-        stc::time_point                m_scheduledWakeup;
-        stc::time_point                m_lastRenderBegun;
-        stc::time_point                m_targetVBlank;
+        std::optional<SInFlightFrame>  m_presentingFrame;
+        std::optional<SInFlightFrame>  m_stagedFrame;
         std::chrono::nanoseconds       m_safetyMargin{1'500'000};
         CRenderJournal                 m_journal;
 
@@ -98,5 +102,6 @@ namespace Monitor {
         WP<CMonitorFrameScheduler>     m_self;
 
         friend class CMonitor;
+        friend class ::CFrameSchedulerPacingTest;
     };
 }

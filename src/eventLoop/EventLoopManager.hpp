@@ -83,6 +83,7 @@ namespace EventLoop {
         void                removeReadableWaiter(const WP<SReadableWaiter>& waiter);
         void                onFdReadable(SReadableWaiter* waiter);
         void                onFdReadableFail(SReadableWaiter* waiter);
+        void                onAqFdError(int fd, uint32_t mask);
 
       private:
         // Manages the event sources after AQ pollFDs change.

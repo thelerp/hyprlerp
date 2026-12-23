@@ -125,12 +125,14 @@ void CMonitorFrameScheduler::tryOverlapThirdFrame(const PHLMONITOR& pMonitor) {
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> overlapping frame (hysteresis={}).", pMonitor->m_name, m_tripleBufferFrames);
 
     cancelCompositeTimer();
-    const auto NOW       = stc::now();
-    m_scheduledWakeup    = NOW;
-    m_lastRenderBegun    = NOW;
-    m_thirdSyncDone      = false;
-    m_hasTargetVBlank    = false;
-    m_jitDeferredCurrent = false;
+    const auto NOW  = stc::now();
+    m_stagedFrame   = SInFlightFrame{
+        .scheduledWakeup = NOW,
+        .renderBegun     = NOW,
+        .targetVBlank    = std::nullopt,
+        .jitDeferred     = false,
+    };
+    m_thirdSyncDone = false;
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
     auto self           = m_self;
@@ -151,6 +153,7 @@ void CMonitorFrameScheduler::tryOverlapThirdFrame(const PHLMONITOR& pMonitor) {
     } else {
         m_pendingThird  = false;
         m_renderAtFrame = true;
+        m_stagedFrame.reset();
     }
 }
 
@@ -159,9 +162,10 @@ void CMonitorFrameScheduler::onSyncFired() {
     if (!PMONITOR || !newSchedulingEnabled())
         return;
 
-    const auto NOW           = stc::now();
-    const auto FENCE_ELAPSED = std::max(NOW - m_scheduledWakeup, NOW - m_lastRenderBegun);
-    const auto INTERVAL      = PMONITOR->refreshInterval();
+    const auto& ACTIVE_FRAME  = m_pendingThird ? m_stagedFrame : m_presentingFrame;
+    const auto  NOW           = stc::now();
+    const auto  FENCE_ELAPSED = ACTIVE_FRAME ? std::max(NOW - ACTIVE_FRAME->scheduledWakeup, NOW - ACTIVE_FRAME->renderBegun) : std::chrono::nanoseconds(0);
+    const auto  INTERVAL      = PMONITOR->refreshInterval();
 
     // Always record wakeup-to-fence duration directly when the explicit sync fence signals:
     // this captures wakeup lateness + CPU submit + true GPU completion on the exact frame,
@@ -209,13 +213,15 @@ void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
     if (!newSchedulingEnabled())
         return;
 
-    if (m_hasTargetVBlank && !m_pendingThird) {
+    const auto PRESENTED_FRAME = std::exchange(m_presentingFrame, std::nullopt);
+    if (PRESENTED_FRAME && PRESENTED_FRAME->targetVBlank.has_value()) {
+        const auto TARGET   = *PRESENTED_FRAME->targetVBlank;
         const auto INTERVAL = PMONITOR->refreshInterval();
-        const bool MISSED   = INTERVAL.count() > 0 && presentTime > m_targetVBlank + INTERVAL / 2;
-        if (MISSED && (presentTime - m_targetVBlank) < INTERVAL * 10)
-            m_droppedVBlanks += sc<uint64_t>(((presentTime - m_targetVBlank).count() + INTERVAL.count() / 2) / INTERVAL.count());
+        const bool MISSED   = INTERVAL.count() > 0 && presentTime > TARGET + INTERVAL / 2;
+        if (MISSED && (presentTime - TARGET) < INTERVAL * 10)
+            m_droppedVBlanks += sc<uint64_t>(((presentTime - TARGET).count() + INTERVAL.count() / 2) / INTERVAL.count());
 
-        if (m_jitDeferredCurrent) {
+        if (PRESENTED_FRAME->jitDeferred) {
             const auto BASE_MAR = baseSafetyMargin(INTERVAL);
             if (MISSED) {
                 m_safetyMargin = std::min(std::max(m_safetyMargin, BASE_MAR) + MARGIN_MISS_BUMP, (INTERVAL * 60) / 100);
@@ -224,8 +230,6 @@ void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
                 m_safetyMargin = std::max(BASE_MAR, m_safetyMargin - MARGIN_HIT_DECAY);
             }
         }
-        m_hasTargetVBlank    = false;
-        m_jitDeferredCurrent = false;
     }
 
     if (!m_pendingThird) {
@@ -243,14 +247,23 @@ void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
         if (!m || !m->m_output)
             return;
 
-        auto ml = m.lock();
-
-        Render::renderer()->commitPendingAndDoExplicitSync(ml);
+        auto       ml = m.lock();
+        const bool OK = Render::renderer()->commitPendingAndDoExplicitSync(ml);
 
         if (!self)
             return;
 
-        self->m_renderAtFrame = true;
+        if (!OK) {
+            LOG(Log::WARN, "CMonitorFrameScheduler: {} -> staged commit failed, restoring frame-event scheduling", ml->m_name);
+            self->m_stagedFrame.reset();
+            self->m_pendingThird  = false;
+            self->m_thirdSyncDone = false;
+            self->m_renderAtFrame = true;
+            return;
+        }
+
+        self->m_presentingFrame = std::exchange(self->m_stagedFrame, std::nullopt);
+        self->m_renderAtFrame   = true;
 
         if (THIRD_ALREADY_DONE && self->m_tripleBufferFrames > 0 && self->canRender() && self->newSchedulingEnabled()) {
             self->tryOverlapThirdFrame(ml);
@@ -270,10 +283,18 @@ void CMonitorFrameScheduler::executeFrame(bool jitDeferred) {
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> executing frame (jit={}).", PMONITOR->m_name, jitDeferred);
 
     const auto NOW = stc::now();
-    if (!jitDeferred)
-        m_scheduledWakeup = NOW;
-    m_lastRenderBegun    = NOW;
-    m_jitDeferredCurrent = jitDeferred;
+    if (!jitDeferred || !m_presentingFrame) {
+        SInFlightFrame frame;
+        frame.scheduledWakeup = NOW;
+        frame.renderBegun     = NOW;
+        if (m_presentingFrame)
+            frame.targetVBlank = m_presentingFrame->targetVBlank;
+        frame.jitDeferred = jitDeferred;
+        m_presentingFrame = frame;
+    } else {
+        m_presentingFrame->renderBegun = NOW;
+        m_presentingFrame->jitDeferred = true;
+    }
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
     // FIXME: this is horrible. "renderMonitor" should not be able to do that.
@@ -286,8 +307,7 @@ void CMonitorFrameScheduler::executeFrame(bool jitDeferred) {
 
     if (!PMONITOR->m_output || (!PMONITOR->m_output->pendingPageFlip() && !PMONITOR->m_commitCoordinator->hasPendingCommit())) {
         PMONITOR->flushDeferredFrameCallbacks(Time::steadyNow());
-        m_hasTargetVBlank    = false;
-        m_jitDeferredCurrent = false;
+        m_presentingFrame.reset();
         return;
     }
 
@@ -329,7 +349,7 @@ void CMonitorFrameScheduler::notifyHeavyTransition() {
 
     if (m_compositeTimerArmed) {
         cancelCompositeTimer();
-        m_hasTargetVBlank = false;
+        m_presentingFrame.reset();
     }
 }
 
@@ -425,9 +445,12 @@ void CMonitorFrameScheduler::onFrame() {
             if (DELAY > MIN_JIT_DELAY) {
                 if (armCompositeTimer(WAKE_AT, DELAY)) {
                     m_compositeTimerArmed = true;
-                    m_scheduledWakeup     = WAKE_AT;
-                    m_targetVBlank        = nextVBlank;
-                    m_hasTargetVBlank     = true;
+                    m_presentingFrame     = SInFlightFrame{
+                        .scheduledWakeup = WAKE_AT,
+                        .renderBegun     = WAKE_AT,
+                        .targetVBlank    = nextVBlank,
+                        .jitDeferred     = true,
+                    };
                     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> JIT defer {:.2f}ms (pred={:.2f}ms, margin={:.2f}ms, rolled={})", PMONITOR->m_name, DELAY.count() / 1e6,
                         PREDICTED.count() / 1e6, m_safetyMargin.count() / 1e6, rolledPast);
                     return;
@@ -436,8 +459,10 @@ void CMonitorFrameScheduler::onFrame() {
         }
     }
 
-    m_targetVBlank    = nextVBlank;
-    m_hasTargetVBlank = PMONITOR->m_hasPresentTime && FIXED_VSYNC;
+    SInFlightFrame frame;
+    if (PMONITOR->m_hasPresentTime && FIXED_VSYNC)
+        frame.targetVBlank = nextVBlank;
+    m_presentingFrame = frame;
     executeFrame(false);
 }
 

@@ -1,6 +1,8 @@
 #include <eventLoop/EventLoopManager.hpp>
 #include <eventLoop/EventLoopTimer.hpp>
 
+#include <array>
+#include <sys/socket.h>
 #include <wayland-server-core.h>
 
 #include <gtest/gtest.h>
@@ -140,4 +142,20 @@ TEST_F(CEventLoopManagerTest, timerAddedDuringFireRunsNextPass) {
 
     EventLoop::mgr()->onTimerFire();
     EXPECT_EQ(ranAdded, 1);
+}
+
+TEST_F(CEventLoopManagerTest, onFdReadableFailInvokesCallbackInsteadOfDeadlocking) {
+    std::array<int, 2> sockets{-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
+    Hyprutils::OS::CFileDescriptor readEnd{sockets[0]};
+    Hyprutils::OS::CFileDescriptor writeEnd{sockets[1]};
+
+    bool                           invoked = false;
+    auto                           waiter  = EventLoop::mgr()->doOnReadable(std::move(readEnd), [&invoked] { invoked = true; });
+    ASSERT_FALSE(waiter.expired());
+
+    EventLoop::mgr()->onFdReadableFail(waiter.get());
+
+    EXPECT_TRUE(invoked);
+    EXPECT_TRUE(waiter.expired());
 }

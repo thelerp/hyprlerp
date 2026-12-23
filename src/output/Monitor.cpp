@@ -2106,9 +2106,6 @@ bool CMonitor::attemptDirectScanout() {
 
     // #TODO this entire bit needs figuring out, vrr goes down the drain without it
     if (PBUFFER == m_output->state->state().buffer && *PSAME) {
-        PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock());
-        PROTO::presentation->tagQueued(m_self.lock(), 0, m_tearingState.activelyTearing, m_vrrActive);
-
         const bool CURSORUPDATED = m_scanoutNeedsCursorUpdate;
         if (m_scanoutNeedsCursorUpdate) {
             if (!m_output->test()) {
@@ -2116,13 +2113,19 @@ bool CMonitor::attemptDirectScanout() {
                 return false;
             }
 
+            PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock());
+            PROTO::presentation->tagQueued(m_self.lock(), 0, m_tearingState.activelyTearing, m_vrrActive);
+
             if (!m_output->commit()) {
                 LOG(Log::TRACE, "attemptDirectScanout: failed to commit cursor update");
+                PROTO::presentation->discardQueued(m_self.lock(), 0);
                 m_lastScanout.reset();
                 return false;
             }
 
             m_scanoutNeedsCursorUpdate = false;
+        } else {
+            PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock(), true);
         }
 
         //#TODO this entire bit is bootleg deluxe, above bit is to not make vrr go down the drain, returning early here means fifo gets forever locked.

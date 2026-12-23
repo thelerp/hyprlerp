@@ -160,10 +160,10 @@ class CTransactionTestRenderer : public Render::IHyprRenderer {
                     const Render::SWindowRenderPresentation&) override {
         ADD_FAILURE() << "Unexpected shadow draw";
     }
-    void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float) override {
+    void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, int, float) override {
         ADD_FAILURE() << "Unexpected glow draw";
     }
-    void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float,
+    void drawGlow(Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, const Config::CGradientValueData&, float, int,
                   float) override {
         ADD_FAILURE() << "Unexpected glow draw";
     }
@@ -2711,4 +2711,26 @@ TEST_F(CMonitorWindowTransactionTest, ClosingTheLastReplacementRetiresSnapshotsW
     EXPECT_TRUE(fadeout->done());
     EXPECT_FALSE(timer(m_monitor)->armed());
     EXPECT_FALSE(transaction.hasPendingPresentation());
+}
+
+TEST_F(CMonitorWindowTransactionTest, SelfFramedCsdInsetMatchesPendingResizeImmediately) {
+    auto window = makeWindow({10, 20, 400, 300});
+    window->m_csdContentInset = CWindow::SCsdContentInset{.left = 12.0, .top = 10.0, .right = 12.0, .bottom = 14.0};
+
+    EXPECT_EQ(window->expectedConfiguredClientSize(), Vector2D(424, 324));
+
+    const CBox goal{10, 20, 500, 360};
+    ASSERT_TRUE(m_monitor->m_windowTransaction->queue(window, goal));
+    EXPECT_TRUE(pending(window));
+    EXPECT_EQ(window->expectedConfiguredClientSize(), Vector2D(524, 384));
+
+    // A commit at the un-inset goal size does not match the inset-expanded configure.
+    commit(window, {500, 360}, {500, 360});
+    EXPECT_TRUE(pending(window));
+
+    // A commit matching expectedConfiguredClientSize resolves the transaction without waiting for timeout.
+    commit(window, {524, 384}, {524, 384});
+    EXPECT_FALSE(pending(window));
+    EXPECT_EQ(appliedGoal(window), goal);
+    EXPECT_FALSE(timer(m_monitor)->armed());
 }

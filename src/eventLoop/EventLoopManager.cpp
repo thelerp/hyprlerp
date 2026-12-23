@@ -68,6 +68,11 @@ static int timerWrite(int fd, uint32_t mask, void* data) {
 }
 
 static int aquamarineFDWrite(int fd, uint32_t mask, void* data) {
+    if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) {
+        EventLoop::mgr()->onAqFdError(fd, mask);
+        return 0;
+    }
+
     auto POLLFD = sc<Aquamarine::SPollFD*>(data);
     POLLFD->onSignal();
     return 0;
@@ -124,7 +129,28 @@ void CEventLoopManager::onFdReadableFail(SReadableWaiter* waiter) {
     if (it == m_readableWaiters.end())
         return;
 
+    LOG(Log::ERR, "onFdReadableFail: waiter fd {} errored/hung up, releasing waiter callback", waiter->fd.get());
+
+    if (waiter->source) {
+        wl_event_source_remove(waiter->source);
+        waiter->source = nullptr;
+    }
+
+    UP<SReadableWaiter> taken = std::move(*it);
     m_readableWaiters.erase(it);
+
+    if (taken->fn)
+        taken->fn();
+}
+
+void CEventLoopManager::onAqFdError(int fd, uint32_t mask) {
+    LOG(Log::ERR, "aquamarineFDWrite: fd {} error/hangup (mask=0x{:x}), removing event source", fd, mask);
+
+    if (auto it = m_aqEventSources.find(fd); it != m_aqEventSources.end()) {
+        if (it->second.eventSource)
+            wl_event_source_remove(it->second.eventSource);
+        m_aqEventSources.erase(it);
+    }
 }
 
 void CEventLoopManager::enterLoop() {
