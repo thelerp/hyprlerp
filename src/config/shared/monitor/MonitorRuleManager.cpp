@@ -3,6 +3,7 @@
 #include "../../../debug/log/Logger.hpp"
 #include "../../../protocols/OutputManagement.hpp"
 #include "../../../output/Monitor.hpp"
+#include "../../../output/OutputConfigTransaction.hpp"
 #include "../../../Compositor.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../eventLoop/EventLoopManager.hpp"
@@ -38,44 +39,12 @@ void CMonitorRuleManager::add(CMonitorRule&& x) {
 
 CMonitorRule CMonitorRuleManager::get(const PHLMONITOR PMONITOR) {
     auto applyWlrOutputConfig = [PMONITOR](CMonitorRule rule) -> CMonitorRule {
-        const auto CONFIG = PROTO::outputManagement->getOutputStateFor(PMONITOR);
+        const auto CONFIG = PROTO::outputManagement ? PROTO::outputManagement->getOutputStateFor(PMONITOR) : nullptr;
 
         if (!CONFIG)
             return rule;
 
-        LOG(Log::DEBUG, "CConfigManager::getMonitorRuleFor: found a wlr_output_manager override for {}", PMONITOR->m_name);
-
-        LOG(Log::DEBUG, " > overriding enabled: {} -> {}", !rule.m_disabled, !CONFIG->enabled);
-        rule.m_disabled = !CONFIG->enabled;
-
-        if ((CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_MODE) || (CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_CUSTOM_MODE)) {
-            LOG(Log::DEBUG, " > overriding mode: {:.0f}x{:.0f}@{:.2f}Hz -> {:.0f}x{:.0f}@{:.2f}Hz", rule.m_resolution.x, rule.m_resolution.y, rule.m_refreshRate,
-                CONFIG->resolution.x, CONFIG->resolution.y, CONFIG->refresh / 1000.F);
-            rule.m_resolution  = CONFIG->resolution;
-            rule.m_refreshRate = CONFIG->refresh / 1000.F;
-        }
-
-        if (CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_POSITION) {
-            LOG(Log::DEBUG, " > overriding offset: {:.0f}, {:.0f} -> {:.0f}, {:.0f}", rule.m_offset.x, rule.m_offset.y, CONFIG->position.x, CONFIG->position.y);
-            rule.m_offset = CONFIG->position;
-        }
-
-        if (CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_TRANSFORM) {
-            LOG(Log::DEBUG, " > overriding transform: {} -> {}", sc<uint8_t>(rule.m_transform), sc<uint8_t>(CONFIG->transform));
-            rule.m_transform = CONFIG->transform;
-        }
-
-        if (CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_SCALE) {
-            LOG(Log::DEBUG, " > overriding scale: {} -> {}", sc<uint8_t>(rule.m_scale), sc<uint8_t>(CONFIG->scale));
-            rule.m_scale = CONFIG->scale;
-        }
-
-        if (CONFIG->committedProperties & OUTPUT_HEAD_COMMITTED_ADAPTIVE_SYNC) {
-            LOG(Log::DEBUG, " > overriding vrr: {} -> {}", rule.m_vrr.value_or(0), CONFIG->adaptiveSync);
-            rule.m_vrr = sc<int>(CONFIG->adaptiveSync);
-        }
-
-        return rule;
+        return Monitor::applyWlrOutputStateToRule(std::move(rule), *CONFIG, PMONITOR->m_name);
     };
 
     if (PMONITOR->m_isUnsafeFallback) {
@@ -161,69 +130,18 @@ void CMonitorRuleManager::scheduleReload() {
     enqueueDeferredReload();
 }
 
+void CMonitorRuleManager::cancelScheduledReload() {
+    m_reloadScheduled = false;
+    m_reloadIdle.reset();
+}
+
 void CMonitorRuleManager::ensureMonitorStatus() {
     m_reloadScheduled = false;
     m_reloadIdle.reset();
 
-    std::vector<PHLMONITOR>       monsForRefresh;
-
     Hyprutils::Utils::CScopeGuard x([this] { m_events.stateReloaded.emit(); });
 
-    for (auto const& m : State::monitorState()->allMonitors()) {
-        if (!m || !m->m_output || m->m_isUnsafeFallback)
-            continue;
-
-        auto rule = get(m);
-
-        bool mustApplySoft = false;
-
-        // check if mirror matches first of all
-        if (!!m->m_mirrorOf == rule.m_mirrorOf.empty()) {
-            // mismatch: we either have a mirror and rule says HEEEELLL NAW or the other way
-
-            if (m->m_mirrorOf)
-                mustApplySoft = true;
-            else if (std::ranges::any_of(State::monitorState()->monitors(), [&rule](const auto& m) { return m->matchesStaticSelector(rule.m_mirrorOf); }))
-                mustApplySoft = true;
-        }
-
-        auto cmp = rule.compare(m->m_activeMonitorRule);
-
-        if (!mustApplySoft && cmp == COMPARISON_FULL_MATCH)
-            continue;
-
-        m->m_splash = nullptr;
-
-        monsForRefresh.emplace_back(m);
-
-        if (cmp != COMPARISON_NO_MATCH) {
-            m->applyMonitorRuleSoft(Config::CMonitorRule{rule});
-            continue;
-        }
-
-        if (!m->applyMonitorRule(Config::CMonitorRule{rule})) {
-            LOG(Log::ERR, "[MonitorRuleManager] failed to apply rule to {}!", m->m_name);
-            continue;
-        }
-    }
-
-    if (monsForRefresh.empty())
-        return;
-
-    for (const auto& m : monsForRefresh) {
-        if (!m->m_output)
-            continue;
-
-        if (m->m_enabled == m->m_activeMonitorRule.m_disabled)
-            m->m_activeMonitorRule.m_disabled ? m->onDisconnect() : m->onConnect(true);
-    }
-
-    for (auto const& w : Desktop::windowState()->windows()) {
-        w->updateSurfaceScaleTransformDetails();
-    }
-
-    State::monitorLayoutController()->arrange();
-    State::monitorLayoutController()->checkOverlapsAndNotify();
+    Monitor::applyResolvedMonitorRules([this](const PHLMONITOR& m) { return get(m); }, /*stopOnFailure*/ false, /*forceApply*/ false);
 }
 
 void CMonitorRuleManager::ensureVRR(PHLMONITOR pMonitor) {

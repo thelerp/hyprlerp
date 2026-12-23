@@ -82,7 +82,8 @@ static void checkDefaultCursorWarp(PHLMONITOR monitor) {
     if (firstLaunch) {
         firstLaunch = false;
         Pointer::pointerController()->warpTo(POS, true);
-        Input::mgr()->refocus();
+        if (Input::mgr())
+            Input::mgr()->refocus();
         return;
     }
 
@@ -91,7 +92,8 @@ static void checkDefaultCursorWarp(PHLMONITOR monitor) {
         if (MONITOR && MONITOR->m_id == monitor->m_id) {
             cursorDefaultDone = true;
             Pointer::pointerController()->warpTo(POS, true);
-            Input::mgr()->refocus();
+            if (Input::mgr())
+                Input::mgr()->refocus();
             return;
         }
     }
@@ -99,7 +101,8 @@ static void checkDefaultCursorWarp(PHLMONITOR monitor) {
     // modechange happened check if cursor is on that monitor and warp it to middle to not place it out of bounds if resolution changed.
     if (State::monitorState()->query().vec(Pointer::mgr()->untransformedPosition()).run() == monitor) {
         Pointer::pointerController()->warpTo(POS, true);
-        Input::mgr()->refocus();
+        if (Input::mgr())
+            Input::mgr()->refocus();
     }
 }
 

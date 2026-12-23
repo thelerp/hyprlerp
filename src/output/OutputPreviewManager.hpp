@@ -1,5 +1,6 @@
 #pragma once
 
+#include "OutputConfigTransaction.hpp"
 #include "../config/shared/monitor/MonitorRule.hpp"
 #include "../helpers/math/Math.hpp"
 #include "../helpers/memory/Memory.hpp"
@@ -8,9 +9,11 @@
 
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace EventLoop {
@@ -38,6 +41,7 @@ namespace Monitor {
         using ClockFn    = std::function<Time::steady_tp()>;
 
         static constexpr std::chrono::milliseconds DEFAULT_TIMEOUT{15000};
+        static constexpr std::chrono::milliseconds MAX_PREVIEW_TIMEOUT{std::chrono::seconds{300}};
 
         COutputPreviewManager();
         explicit COutputPreviewManager(ApplyFn applyFn, SnapshotFn snapshotFn = {}, ClockFn clockFn = {});
@@ -54,8 +58,12 @@ namespace Monitor {
         void                                       onMonitorTopologyChanged();
 
         bool                                       active() const;
+        bool                                       hasActivePreview() const {
+            return active();
+        }
         uint64_t                                   activePreviewId() const;
         std::optional<Time::steady_tp>             activeDeadline() const;
+        int64_t                                    remainingMs() const;
         const std::vector<SOutputPreviewSnapshot>& pendingSnapshots() const;
 
       private:
@@ -64,6 +72,8 @@ namespace Monitor {
             Time::steady_tp                     deadline{};
             std::vector<SOutputPreviewSnapshot> snapshots;
             std::vector<Config::CMonitorRule>   rollbackRules;
+            SOutputConfigSnapshot               snapshot;
+            bool                                usedTransaction = false;
             SP<EventLoop::CEventLoopTimer>      timer;
         };
 
@@ -92,5 +102,8 @@ namespace Monitor {
         } m_listeners;
     };
 
-    UP<COutputPreviewManager>& outputPreviewMgr();
+    UP<COutputPreviewManager>&                                         outputPreviewMgr();
+    COutputPreviewManager*                                             ensureOutputPreviewMgr();
+    std::expected<Config::CMonitorRule, std::string>                   parseMonitorRuleSpec(std::string_view spec);
+    std::expected<std::vector<Config::CMonitorRule>, std::string>      parseMonitorRuleList(std::string_view specs);
 }

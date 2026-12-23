@@ -4,6 +4,7 @@
 #include "../input/InputManager.hpp"
 #include "../event/EventBus.hpp"
 #include "../output/Monitor.hpp"
+#include "../output/OutputConfigTransaction.hpp"
 #include "../config/shared/monitor/MonitorRuleManager.hpp"
 #include "../state/MonitorState.hpp"
 
@@ -35,10 +36,12 @@ COutputManager::COutputManager(SP<CZwlrOutputManagerV1> resource_) : m_resource(
     });
 
     // send all heads at start
-    for (auto const& m : State::monitorState()->allMonitors()) {
-        LOG(Log::DEBUG, " | sending output head for {}", m->m_name);
+    if (State::monitorState()) {
+        for (auto const& m : State::monitorState()->allMonitors()) {
+            LOG(Log::DEBUG, " | sending output head for {}", m->m_name);
 
-        makeAndSendNewHead(m);
+            makeAndSendNewHead(m);
+        }
     }
 
     sendDone();
@@ -84,6 +87,9 @@ void COutputManager::ensureMonitorSent(PHLMONITOR pMonitor) {
 }
 
 void COutputManager::sendDone() {
+    if (!m_resource || !m_resource->resource() || !Core::compositor() || !Core::compositor()->m_wlDisplay)
+        return;
+
     m_resource->sendDone(wl_display_next_serial(Core::compositor()->m_wlDisplay));
 }
 
@@ -267,6 +273,11 @@ COutputConfiguration::COutputConfiguration(SP<CZwlrOutputConfigurationV1> resour
     m_resource->setOnDestroy([this](CZwlrOutputConfigurationV1* r) { PROTO::outputManagement->destroyResource(this); });
 
     m_resource->setEnableHead([this](CZwlrOutputConfigurationV1* r, uint32_t id, wl_resource* outputHead) {
+        if (m_used) {
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+            return;
+        }
+
         const auto HEAD = PROTO::outputManagement->headFromResource(outputHead);
 
         if (!HEAD) {
@@ -281,6 +292,11 @@ COutputConfiguration::COutputConfiguration(SP<CZwlrOutputConfigurationV1> resour
             return;
         }
 
+        if (isHeadConfigured(PMONITOR)) {
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_CONFIGURED_HEAD, "Head already configured");
+            return;
+        }
+
         const auto RESOURCE = PROTO::outputManagement->m_configurationHeads.emplace_back(
             makeShared<COutputConfigurationHead>(makeShared<CZwlrOutputConfigurationHeadV1>(m_resource->client(), m_resource->version(), id), PMONITOR));
 
@@ -290,12 +306,17 @@ COutputConfiguration::COutputConfiguration(SP<CZwlrOutputConfigurationV1> resour
             return;
         }
 
-        m_heads.emplace_back(RESOURCE);
+        addEnabledHead(RESOURCE);
 
         LOG(Log::DEBUG, "enableHead on {}. For now, doing nothing. Waiting for apply().", PMONITOR->m_name);
     });
 
     m_resource->setDisableHead([this](CZwlrOutputConfigurationV1* r, wl_resource* outputHead) {
+        if (m_used) {
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+            return;
+        }
+
         const auto HEAD = PROTO::outputManagement->headFromResource(outputHead);
 
         if (!HEAD) {
@@ -310,20 +331,16 @@ COutputConfiguration::COutputConfiguration(SP<CZwlrOutputConfigurationV1> resour
             return;
         }
 
-        LOG(Log::DEBUG, "disableHead on {}", PMONITOR->m_name);
-
-        SWlrManagerSavedOutputState newState;
-        if (m_owner->m_monitorStates.contains(PMONITOR->m_name))
-            newState = m_owner->m_monitorStates.at(PMONITOR->m_name);
-
-        newState.enabled = false;
-
-        Config::monitorRuleMgr()->scheduleReload();
-
-        m_owner->m_monitorStates[PMONITOR->m_name] = newState;
+        LOG(Log::DEBUG, "disableHead on {}. Waiting for test() or apply().", PMONITOR->m_name);
+        disableHead(PMONITOR);
     });
 
     m_resource->setTest([this](CZwlrOutputConfigurationV1* r) {
+        if (m_used) {
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+            return;
+        }
+
         const auto SUCCESS = applyTestConfiguration(true);
 
         if (SUCCESS)
@@ -333,33 +350,99 @@ COutputConfiguration::COutputConfiguration(SP<CZwlrOutputConfigurationV1> resour
     });
 
     m_resource->setApply([this](CZwlrOutputConfigurationV1* r) {
+        if (m_used) {
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+            return;
+        }
+
         const auto SUCCESS = applyTestConfiguration(false);
 
         if (SUCCESS)
-            PROTO::outputManagement->m_pendingConfigurationSuccessEvents.emplace_back(m_self);
+            m_resource->sendSucceeded();
         else
             m_resource->sendFailed();
 
-        m_owner->sendDone();
+        if (m_owner)
+            m_owner->sendDone();
     });
 }
 
 bool COutputConfiguration::good() {
-    return m_resource->resource();
+    return m_resource && m_resource->resource();
+}
+
+bool COutputConfiguration::isHeadConfigured(const PHLMONITOR& pMonitor) const {
+    if (!pMonitor)
+        return false;
+
+    const bool inEnabled = std::ranges::any_of(m_heads, [&pMonitor](const auto& headw) {
+        const auto head = headw.lock();
+        return head && head->m_monitor.lock() == pMonitor;
+    });
+    if (inEnabled)
+        return true;
+
+    return std::ranges::any_of(m_disabledHeads, [&pMonitor](const auto& ref) { return ref.lock() == pMonitor; });
+}
+
+bool COutputConfiguration::addEnabledHead(SP<COutputConfigurationHead> head) {
+    if (!head)
+        return false;
+
+    if (m_used) {
+        if (good())
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+        return false;
+    }
+
+    const auto pMonitor = head->m_monitor.lock();
+    if (pMonitor && isHeadConfigured(pMonitor)) {
+        if (good())
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_CONFIGURED_HEAD, "Head already configured");
+        return false;
+    }
+
+    m_heads.emplace_back(head);
+    return true;
+}
+
+bool COutputConfiguration::disableHead(PHLMONITOR pMonitor) {
+    if (!pMonitor)
+        return false;
+
+    if (m_used) {
+        if (good())
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+        return false;
+    }
+
+    if (isHeadConfigured(pMonitor)) {
+        if (good())
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_CONFIGURED_HEAD, "Head already configured");
+        return false;
+    }
+
+    m_disabledHeads.emplace_back(pMonitor);
+    return true;
 }
 
 bool COutputConfiguration::applyTestConfiguration(bool test) {
-    if (test) {
-        LOG(Log::WARN, "TODO: STUB: applyTestConfiguration for test not implemented, returning true.");
-        return true;
+    if (m_used) {
+        if (good())
+            m_resource->error(ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED, "Configuration already used");
+        return false;
     }
 
-    LOG(Log::DEBUG, "Applying configuration");
+    m_used = true;
 
     if (!m_owner) {
         LOG(Log::ERR, "applyTestConfiguration: no owner?!");
         return false;
     }
+
+    auto                                                         stagedStates = m_owner->m_monitorStates;
+    Monitor::COutputConfigTransaction                            tx(Monitor::eOutputConfigSource::WLR_OUTPUT_MANAGEMENT);
+    std::unordered_map<std::string, PHLMONITOR>                  touchedMonitors;
 
     for (auto const& headw : m_heads) {
         auto head = headw.lock();
@@ -367,28 +450,34 @@ bool COutputConfiguration::applyTestConfiguration(bool test) {
         if (!head)
             continue;
 
-        const auto PMONITOR = head->m_monitor;
+        const auto PMONITOR = head->m_monitor.lock();
 
         if (!PMONITOR)
             continue;
 
-        LOG(Log::DEBUG, "Saving config for monitor {}", PMONITOR->m_name);
-
         SWlrManagerSavedOutputState newState;
-        if (m_owner->m_monitorStates.contains(PMONITOR->m_name))
-            newState = m_owner->m_monitorStates.at(PMONITOR->m_name);
+        if (stagedStates.contains(PMONITOR->m_name))
+            newState = stagedStates.at(PMONITOR->m_name);
 
         newState.enabled = true;
 
         if (head->m_state.committedProperties & eWlrOutputCommittedProperties::OUTPUT_HEAD_COMMITTED_MODE) {
-            newState.resolution = head->m_state.mode->getMode()->pixelSize;
-            newState.refresh    = head->m_state.mode->getMode()->refreshRate;
+            auto modeObj = head->m_state.mode.lock();
+            auto aqMode  = modeObj ? modeObj->getMode() : nullptr;
+            if (!aqMode) {
+                LOG(Log::ERR, "applyTestConfiguration: missing mode for monitor {}", PMONITOR->m_name);
+                return false;
+            }
+            newState.resolution = aqMode->pixelSize;
+            newState.refresh    = aqMode->refreshRate;
             newState.committedProperties |= eWlrOutputCommittedProperties::OUTPUT_HEAD_COMMITTED_MODE;
+            newState.committedProperties &= ~eWlrOutputCommittedProperties::OUTPUT_HEAD_COMMITTED_CUSTOM_MODE;
             LOG(Log::DEBUG, " > Mode: {:.0f}x{:.0f}@{}mHz", newState.resolution.x, newState.resolution.y, newState.refresh);
         } else if (head->m_state.committedProperties & eWlrOutputCommittedProperties::OUTPUT_HEAD_COMMITTED_CUSTOM_MODE) {
             newState.resolution = head->m_state.customMode.size;
             newState.refresh    = head->m_state.customMode.refresh;
             newState.committedProperties |= eWlrOutputCommittedProperties::OUTPUT_HEAD_COMMITTED_CUSTOM_MODE;
+            newState.committedProperties &= ~eWlrOutputCommittedProperties::OUTPUT_HEAD_COMMITTED_MODE;
             LOG(Log::DEBUG, " > Custom mode: {:.0f}x{:.0f}@{}mHz", newState.resolution.x, newState.resolution.y, newState.refresh);
         }
 
@@ -416,15 +505,63 @@ bool COutputConfiguration::applyTestConfiguration(bool test) {
             LOG(Log::DEBUG, " > transform: {}", (uint8_t)newState.transform);
         }
 
-        // reset properties for next set.
-        head->m_state.committedProperties = 0;
-
-        Config::monitorRuleMgr()->scheduleReload();
-
-        m_owner->m_monitorStates[PMONITOR->m_name] = newState;
+        stagedStates[PMONITOR->m_name]    = newState;
+        touchedMonitors[PMONITOR->m_name] = PMONITOR;
     }
 
-    LOG(Log::DEBUG, "Saved configuration");
+    for (auto const& monw : m_disabledHeads) {
+        const auto PMONITOR = monw.lock();
+        if (!PMONITOR)
+            continue;
+
+        SWlrManagerSavedOutputState newState;
+        if (stagedStates.contains(PMONITOR->m_name))
+            newState = stagedStates.at(PMONITOR->m_name);
+
+        newState.enabled                  = false;
+        stagedStates[PMONITOR->m_name]    = newState;
+        touchedMonitors[PMONITOR->m_name] = PMONITOR;
+    }
+
+    for (const auto& [name, monitor] : touchedMonitors) {
+        auto baseRule   = Config::monitorRuleMgr() ? Config::monitorRuleMgr()->get(monitor) : monitor->m_activeMonitorRule;
+        auto mergedRule = Monitor::applyWlrOutputStateToRule(std::move(baseRule), stagedStates.at(name), name);
+        tx.stageMonitorOverride(name, std::move(mergedRule));
+    }
+
+    if (test) {
+        const auto val = tx.validate();
+        if (!val.ok) {
+            LOG(Log::DEBUG, "[OutputManagement] test configuration failed validation: {}", val.error);
+            return false;
+        }
+
+        const auto tst = tx.testOnly();
+        if (!tst.ok) {
+            LOG(Log::DEBUG, "[OutputManagement] test configuration failed atomic test: {}", tst.error);
+            return false;
+        }
+
+        return true;
+    }
+
+    LOG(Log::DEBUG, "Applying configuration");
+
+    tx.stageWlrOverrides(m_owner, std::move(stagedStates));
+
+    const auto commitRes = tx.commit(nullptr, /*strictTest*/ true);
+    if (!commitRes.ok) {
+        LOG(Log::ERR, "[OutputManagement] failed to apply configuration: {}", commitRes.error);
+        return false;
+    }
+
+    for (auto const& headw : m_heads) {
+        if (auto head = headw.lock())
+            head->m_state.committedProperties = 0;
+    }
+    m_disabledHeads.clear();
+
+    LOG(Log::DEBUG, "Applied configuration");
 
     return true;
 }
@@ -577,10 +714,12 @@ bool COutputConfigurationHead::good() {
 }
 
 COutputManagementProtocol::COutputManagementProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {
-    m_listeners.monitorRulesReloaded = Config::monitorRuleMgr()->m_events.stateReloaded.listen([this] {
-        updateAllOutputs();
-        sendPendingSuccessEvents();
-    });
+    if (Config::monitorRuleMgr()) {
+        m_listeners.monitorRulesReloaded = Config::monitorRuleMgr()->m_events.stateReloaded.listen([this] {
+            updateAllOutputs();
+            sendPendingSuccessEvents();
+        });
+    }
 }
 
 void COutputManagementProtocol::bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id) {
@@ -616,6 +755,9 @@ void COutputManagementProtocol::destroyResource(COutputConfigurationHead* resour
 }
 
 void COutputManagementProtocol::updateAllOutputs() {
+    if (!State::monitorState())
+        return;
+
     for (auto const& m : State::monitorState()->allMonitors()) {
         for (auto const& mgr : m_managers) {
             mgr->ensureMonitorSent(m);
@@ -650,6 +792,50 @@ SP<SWlrManagerSavedOutputState> COutputManagementProtocol::getOutputStateFor(PHL
     }
 
     return nullptr;
+}
+
+std::unordered_map<std::string, SWlrManagerSavedOutputState> COutputManagementProtocol::snapshotOutputStates() const {
+    std::unordered_map<std::string, SWlrManagerSavedOutputState> merged;
+    for (auto const& mgr : m_managers) {
+        if (!mgr)
+            continue;
+        for (const auto& [name, state] : mgr->m_monitorStates)
+            merged.try_emplace(name, state);
+    }
+    return merged;
+}
+
+void COutputManagementProtocol::restoreOutputStates(const std::unordered_map<std::string, SWlrManagerSavedOutputState>& states) {
+    for (auto const& mgr : m_managers) {
+        if (!mgr)
+            continue;
+        mgr->m_monitorStates = states;
+    }
+}
+
+std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>> COutputManagementProtocol::snapshotPerManagerStates() const {
+    std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>> out;
+    out.reserve(m_managers.size());
+    for (auto const& mgr : m_managers) {
+        if (!mgr)
+            continue;
+        out.emplace_back(WP<COutputManager>(mgr), mgr->m_monitorStates);
+    }
+    return out;
+}
+
+void COutputManagementProtocol::restorePerManagerStates(
+    const std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>>& states) {
+    for (auto const& mgr : m_managers) {
+        if (!mgr)
+            continue;
+
+        const auto it = std::ranges::find_if(states, [&mgr](const auto& entry) { return entry.first.lock() == mgr; });
+        if (it != states.end())
+            mgr->m_monitorStates = it->second;
+        else
+            mgr->m_monitorStates.clear();
+    }
 }
 
 void COutputManagementProtocol::sendPendingSuccessEvents() {

@@ -2,15 +2,19 @@
 
 #include "Monitor.hpp"
 #include "../config/shared/monitor/MonitorRuleManager.hpp"
+#include "../config/shared/monitor/Parser.hpp"
 #include "../debug/log/Logger.hpp"
 #include "../event/EventBus.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../eventLoop/EventLoopTimer.hpp"
 #include "../state/MonitorState.hpp"
 
+#include <hyprutils/string/String.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <format>
 #include <ranges>
 #include <unordered_map>
 
@@ -19,6 +23,247 @@ using namespace Monitor;
 UP<COutputPreviewManager>& Monitor::outputPreviewMgr() {
     static UP<COutputPreviewManager> p;
     return p;
+}
+
+COutputPreviewManager* Monitor::ensureOutputPreviewMgr() {
+    auto& p = outputPreviewMgr();
+    if (!p)
+        p = makeUnique<COutputPreviewManager>();
+    return p.get();
+}
+
+namespace {
+    std::string trimView(std::string_view sv) {
+        return Hyprutils::String::trim(std::string{sv});
+    }
+
+    std::string toLowerCopy(std::string_view sv) {
+        std::string out(sv);
+        std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return out;
+    }
+
+    std::vector<std::string> splitPreservingEmpty(std::string_view sv, char delim) {
+        std::vector<std::string> out;
+        size_t                   start = 0;
+        while (start <= sv.size()) {
+            const size_t pos = sv.find(delim, start);
+            if (pos == std::string_view::npos) {
+                out.emplace_back(trimView(sv.substr(start)));
+                break;
+            }
+            out.emplace_back(trimView(sv.substr(start, pos - start)));
+            start = pos + 1;
+        }
+        return out;
+    }
+
+    std::expected<void, std::string> applyMonitorRuleOption(Config::CMonitorRuleParser& parser, const std::string& rawKey, const std::string& value) {
+        const auto key = toLowerCopy(rawKey);
+
+        if (key == "mode") {
+            if (!parser.parseMode(value))
+                return std::unexpected(std::format("invalid mode '{}'", value));
+            return {};
+        }
+        if (key == "position" || key == "pos") {
+            if (!parser.parsePosition(value))
+                return std::unexpected(std::format("invalid position '{}'", value));
+            return {};
+        }
+        if (key == "scale") {
+            if (!parser.parseScale(value))
+                return std::unexpected(std::format("invalid scale '{}'", value));
+            return {};
+        }
+        if (key == "disabled" || key == "disable") {
+            const auto v = toLowerCopy(value);
+            if (v.empty() || v == "1" || v == "true" || v == "yes") {
+                parser.setDisabled();
+                return {};
+            }
+            if (v == "0" || v == "false" || v == "no") {
+                parser.rule().m_disabled = false;
+                return {};
+            }
+            return std::unexpected(std::format("invalid disabled value '{}'", value));
+        }
+        if (key == "transform") {
+            if (!parser.parseTransform(value))
+                return std::unexpected(std::format("invalid transform '{}'", value));
+            return {};
+        }
+        if (key == "mirror") {
+            parser.setMirror(value);
+            return {};
+        }
+        if (key == "bitdepth") {
+            if (!parser.parseBitdepth(value))
+                return std::unexpected(std::format("invalid bitdepth '{}'", value));
+            return {};
+        }
+        if (key == "cm") {
+            if (!parser.parseCM(value))
+                return std::unexpected(std::format("invalid cm '{}'", value));
+            return {};
+        }
+        if (key == "sdrbrightness") {
+            if (!parser.parseSDRBrightness(value))
+                return std::unexpected(std::format("invalid sdrbrightness '{}'", value));
+            return {};
+        }
+        if (key == "sdrsaturation") {
+            if (!parser.parseSDRSaturation(value))
+                return std::unexpected(std::format("invalid sdrsaturation '{}'", value));
+            return {};
+        }
+        if (key == "vrr") {
+            if (!parser.parseVRR(value))
+                return std::unexpected(std::format("invalid vrr '{}'", value));
+            return {};
+        }
+        if (key == "icc") {
+            if (!parser.parseICC(value))
+                return std::unexpected(std::format("invalid icc '{}'", value));
+            return {};
+        }
+
+        return std::unexpected(std::format("unknown monitor rule option '{}'", rawKey));
+    }
+
+    bool isKeyValueFirstToken(std::string_view token) {
+        const auto eq = token.find('=');
+        if (eq == std::string_view::npos)
+            return false;
+
+        const auto key = toLowerCopy(trimView(token.substr(0, eq)));
+        return key == "output" || key == "name" || key == "mode" || key == "position" || key == "pos" || key == "scale" || key == "disabled" || key == "disable";
+    }
+}
+
+std::expected<Config::CMonitorRule, std::string> Monitor::parseMonitorRuleSpec(std::string_view spec) {
+    const auto trimmed = trimView(spec);
+    if (trimmed.empty())
+        return std::unexpected("empty monitor rule");
+
+    const auto tokens = splitPreservingEmpty(trimmed, ',');
+    if (tokens.empty())
+        return std::unexpected("empty monitor rule");
+
+    if (isKeyValueFirstToken(tokens[0])) {
+        std::string outputName;
+        for (const auto& tok : tokens) {
+            if (tok.empty())
+                continue;
+            const auto eq = tok.find('=');
+            if (eq == std::string::npos)
+                return std::unexpected(std::format("expected key=value pair, got '{}'", tok));
+            const auto key = toLowerCopy(trimView(tok.substr(0, eq)));
+            if (key == "output" || key == "name")
+                outputName = trimView(tok.substr(eq + 1));
+        }
+
+        Config::CMonitorRuleParser parser(outputName);
+        for (const auto& tok : tokens) {
+            if (tok.empty())
+                continue;
+            const auto eq  = tok.find('=');
+            const auto key = toLowerCopy(trimView(tok.substr(0, eq)));
+            const auto val = trimView(tok.substr(eq + 1));
+            if (key == "output" || key == "name")
+                continue;
+            if (const auto res = applyMonitorRuleOption(parser, key, val); !res)
+                return std::unexpected(res.error());
+        }
+
+        if (const auto err = parser.getError(); err.has_value())
+            return std::unexpected(*err);
+        return parser.rule();
+    }
+
+    if (tokens.size() < 2)
+        return std::unexpected("monitor rule requires at least output name and mode");
+
+    Config::CMonitorRuleParser parser(tokens[0]);
+
+    const auto                 secondLower = toLowerCopy(tokens[1]);
+    if (secondLower == "disable" || secondLower == "disabled") {
+        parser.setDisabled();
+        return parser.rule();
+    }
+
+    if (!parser.parseMode(tokens[1]))
+        return std::unexpected(std::format("invalid mode '{}'", tokens[1]));
+
+    if (tokens.size() >= 3 && !tokens[2].empty() && !parser.parsePosition(tokens[2]))
+        return std::unexpected(std::format("invalid position '{}'", tokens[2]));
+
+    if (tokens.size() >= 4 && !tokens[3].empty() && !parser.parseScale(tokens[3]))
+        return std::unexpected(std::format("invalid scale '{}'", tokens[3]));
+
+    for (size_t i = 4; i < tokens.size();) {
+        if (tokens[i].empty()) {
+            ++i;
+            continue;
+        }
+
+        const auto lower = toLowerCopy(tokens[i]);
+        if (lower == "disable" || lower == "disabled") {
+            parser.setDisabled();
+            ++i;
+            continue;
+        }
+
+        if (const auto eq = tokens[i].find('='); eq != std::string::npos) {
+            const auto key = trimView(tokens[i].substr(0, eq));
+            const auto val = trimView(tokens[i].substr(eq + 1));
+            if (const auto res = applyMonitorRuleOption(parser, key, val); !res)
+                return std::unexpected(res.error());
+            ++i;
+            continue;
+        }
+
+        if (i + 1 >= tokens.size())
+            return std::unexpected(std::format("missing value for option '{}'", tokens[i]));
+
+        if (const auto res = applyMonitorRuleOption(parser, tokens[i], tokens[i + 1]); !res)
+            return std::unexpected(res.error());
+        i += 2;
+    }
+
+    if (const auto err = parser.getError(); err.has_value())
+        return std::unexpected(*err);
+
+    return parser.rule();
+}
+
+std::expected<std::vector<Config::CMonitorRule>, std::string> Monitor::parseMonitorRuleList(std::string_view specs) {
+    const auto trimmed = trimView(specs);
+    if (trimmed.empty())
+        return std::unexpected("no monitor rules provided");
+
+    std::vector<Config::CMonitorRule> rules;
+    size_t                            start = 0;
+    while (start <= trimmed.size()) {
+        const size_t pos = trimmed.find(';', start);
+        const auto   seg = pos == std::string::npos ? std::string_view{trimmed}.substr(start) : std::string_view{trimmed}.substr(start, pos - start);
+        const auto   one = trimView(seg);
+        if (!one.empty()) {
+            auto parsed = parseMonitorRuleSpec(one);
+            if (!parsed)
+                return std::unexpected(parsed.error());
+            rules.emplace_back(std::move(*parsed));
+        }
+
+        if (pos == std::string::npos)
+            break;
+        start = pos + 1;
+    }
+
+    if (rules.empty())
+        return std::unexpected("no monitor rules provided");
+
+    return rules;
 }
 
 COutputPreviewManager::COutputPreviewManager() {
@@ -167,11 +412,122 @@ bool COutputPreviewManager::applyRules(const std::vector<Config::CMonitorRule>& 
 }
 
 SPreviewResult COutputPreviewManager::beginPreview(const std::vector<Config::CMonitorRule>& candidateRules, std::chrono::milliseconds timeout) {
-    if (m_pending)
+    if (m_pending || m_applying)
         return {.ok = false, .id = 0, .error = "an output preview is already active"};
 
     if (timeout.count() <= 0)
         return {.ok = false, .id = 0, .error = "preview timeout must be positive"};
+
+    if (timeout > MAX_PREVIEW_TIMEOUT)
+        timeout = MAX_PREVIEW_TIMEOUT;
+
+    if (!m_applyFn) {
+        if (!Config::monitorRuleMgr())
+            return {.ok = false, .id = 0, .error = "monitor rule manager unavailable"};
+
+        if (State::monitorState()) {
+            std::vector<PHLMONITOR> liveMonitors;
+            for (const auto& m : State::monitorState()->allMonitors()) {
+                if (m && !m->m_isUnsafeFallback)
+                    liveMonitors.emplace_back(m);
+            }
+
+            if (!liveMonitors.empty()) {
+                size_t visibleCount = 0;
+                for (const auto& m : liveMonitors) {
+                    const Config::CMonitorRule* matched = nullptr;
+                    for (const auto& rule : candidateRules | std::views::reverse) {
+                        if (!rule.m_name.empty() && m->matchesStaticSelector(rule.m_name)) {
+                            matched = &rule;
+                            break;
+                        }
+                    }
+                    if (!matched) {
+                        for (const auto& rule : candidateRules) {
+                            if (rule.m_name.empty()) {
+                                matched = &rule;
+                                break;
+                            }
+                        }
+                    }
+
+                    const bool willBeEnabled = matched ? !matched->m_disabled : m->m_enabled;
+                    const bool dpmsReady     = !m->m_enabled || m->m_dpmsStatus;
+                    if (willBeEnabled && dpmsReady)
+                        ++visibleCount;
+                }
+
+                if (visibleCount == 0)
+                    return {.ok = false, .id = 0, .error = "at least one display must remain enabled"};
+            }
+        }
+
+        m_applying = true;
+        const Hyprutils::Utils::CScopeGuard applyingGuard([this] { m_applying = false; });
+
+        COutputConfigTransaction            tx(eOutputConfigSource::PREVIEW);
+        tx.stageRuleSet(candidateRules);
+
+        SOutputConfigSnapshot snapshot;
+        const auto            txRes = tx.commit(&snapshot, /*strictTest*/ true);
+        if (!txRes.ok)
+            return {.ok = false, .id = 0, .error = txRes.error.empty() ? "failed to apply output preview" : txRes.error};
+
+        if (State::monitorState()) {
+            bool hasLive    = false;
+            bool anyVisible = false;
+            for (const auto& m : State::monitorState()->allMonitors()) {
+                if (!m || m->m_isUnsafeFallback)
+                    continue;
+                hasLive = true;
+                if (m->m_enabled && m->m_dpmsStatus)
+                    anyVisible = true;
+            }
+            if (hasLive && !anyVisible) {
+                COutputConfigTransaction::rollback(snapshot);
+                return {.ok = false, .id = 0, .error = "at least one display must remain enabled"};
+            }
+        }
+
+        std::vector<SOutputPreviewSnapshot> previewSnapshots;
+        previewSnapshots.reserve(snapshot.monitors.size());
+        for (const auto& mon : snapshot.monitors) {
+            previewSnapshots.push_back(SOutputPreviewSnapshot{
+                .monitorName = mon.name,
+                .rule        = mon.activeRule,
+                .enabled     = mon.enabled,
+                .position    = mon.position,
+            });
+        }
+        if (previewSnapshots.empty()) {
+            previewSnapshots.reserve(snapshot.managerRules.size());
+            for (const auto& rule : snapshot.managerRules) {
+                previewSnapshots.push_back(SOutputPreviewSnapshot{
+                    .monitorName = rule.m_name,
+                    .rule        = rule,
+                    .enabled     = !rule.m_disabled,
+                    .position    = rule.m_offset,
+                });
+            }
+        }
+
+        const uint64_t id      = ++m_nextId;
+        auto           pending = makeUnique<SPendingPreview>();
+        pending->id              = id;
+        pending->deadline        = now() + timeout;
+        pending->snapshots       = std::move(previewSnapshots);
+        pending->rollbackRules   = snapshot.managerRules;
+        pending->snapshot        = std::move(snapshot);
+        pending->usedTransaction = true;
+        pending->timer           = makeShared<EventLoop::CEventLoopTimer>(
+            timeout, [this, id](SP<EventLoop::CEventLoopTimer>, void*) { onTimeout(id); }, nullptr);
+
+        if (EventLoop::mgr())
+            EventLoop::mgr()->addTimer(pending->timer);
+
+        m_pending = std::move(pending);
+        return {.ok = true, .id = id, .error = {}};
+    }
 
     const auto snapshots = captureSnapshots();
     if (!validateCandidateRules(snapshots, candidateRules))
@@ -185,7 +541,7 @@ SPreviewResult COutputPreviewManager::beginPreview(const std::vector<Config::CMo
         return {.ok = false, .id = 0, .error = "failed to apply output preview"};
     }
 
-    const uint64_t id = ++m_nextId;
+    const uint64_t id      = ++m_nextId;
     auto           pending = makeUnique<SPendingPreview>();
     pending->id            = id;
     pending->deadline      = now() + timeout;
@@ -250,6 +606,17 @@ std::optional<Time::steady_tp> COutputPreviewManager::activeDeadline() const {
     return m_pending->deadline;
 }
 
+int64_t COutputPreviewManager::remainingMs() const {
+    if (!m_pending)
+        return 0;
+
+    const auto current = now();
+    if (current >= m_pending->deadline)
+        return 0;
+
+    return std::chrono::duration_cast<std::chrono::milliseconds>(m_pending->deadline - current).count();
+}
+
 const std::vector<SOutputPreviewSnapshot>& COutputPreviewManager::pendingSnapshots() const {
     static const std::vector<SOutputPreviewSnapshot> EMPTY;
     return m_pending ? m_pending->snapshots : EMPTY;
@@ -262,7 +629,15 @@ bool COutputPreviewManager::rollbackActive() {
     auto pending = std::move(m_pending);
     disarmTimer(pending->timer);
 
-    const bool restored = applyRules(pending->rollbackRules);
+    bool restored = false;
+    if (pending->usedTransaction) {
+        m_applying = true;
+        const Hyprutils::Utils::CScopeGuard applyingGuard([this] { m_applying = false; });
+        restored = COutputConfigTransaction::rollback(pending->snapshot);
+    } else {
+        restored = applyRules(pending->rollbackRules);
+    }
+
     if (!restored)
         LOG(Log::ERR, "[OutputPreviewManager] failed to restore previous display configuration");
     return restored;

@@ -70,6 +70,7 @@
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <cstring>
 #include <climits>
+#include <cmath>
 #include <optional>
 #include <ranges>
 #include <vector>
@@ -300,7 +301,7 @@ void CMonitor::onConnect(bool noRule) {
     m_frameScheduler->m_self = WP<CMonitorFrameScheduler>(m_frameScheduler);
     m_windowTransaction      = makeUnique<CMonitorWindowTransaction>(m_self.lock());
 
-    m_tearingState.canTear = m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM;
+    m_tearingState.canTear = m_output->getBackend() && m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM;
 
     m_description = m_output->description;
     // remove comma character from description. This allow monitor specific rules to work on monitor with comma on their description
@@ -310,7 +311,7 @@ void CMonitor::onConnect(bool noRule) {
     m_shortDescription = trim(std::format("{} {} {}", m_output->make, m_output->model, m_output->serial));
     std::erase(m_shortDescription, ',');
 
-    if (m_output->getBackend()->type() != Aquamarine::AQ_BACKEND_DRM)
+    if (!m_output->getBackend() || m_output->getBackend()->type() != Aquamarine::AQ_BACKEND_DRM)
         m_createdByUser = true; // should be true. WL and Headless backends should be addable / removable
 
     // get monitor rule that matches
@@ -650,7 +651,8 @@ void CMonitor::onImageDescriptionChanged() {
         PROTO::colorManagement->onMonitorImageDescriptionChanged(m_self);
     m_blurFBDirty = true;
     // the output's colour transform changed, so everything already composited is stale
-    Render::renderer()->damageMonitor(m_self.lock());
+    if (Render::renderer())
+        Render::renderer()->damageMonitor(m_self.lock());
     m_events.imageDescriptionChanged.emit();
 }
 
@@ -747,10 +749,12 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
         m_output->state->setAdaptiveSync(false);
         m_output->state->setEnabled(false);
 
-        m_activeMonitorRule = std::move(pMonitorRule);
-
-        if (!m_state.commit())
+        if (!m_state.commit()) {
             LOG(Log::WARN, "state.commit() failed in CMonitor::applyMonitorRule");
+            return false;
+        }
+
+        m_activeMonitorRule = std::move(pMonitorRule);
 
         m_events.modeChanged.emit();
 
@@ -855,7 +859,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
         // then if requested is custom, try custom mode first
         if (RULE->m_drmMode.type == DRM_MODE_TYPE_USERDEF) {
-            if (m_output->getBackend()->type() != Aquamarine::eBackendType::AQ_BACKEND_DRM)
+            if (!m_output->getBackend() || m_output->getBackend()->type() != Aquamarine::eBackendType::AQ_BACKEND_DRM)
                 LOG(Log::ERR, "Tried to set custom modeline on non-DRM output");
             else
                 requestedModes.push_back(makeShared<Aquamarine::SOutputMode>(Aquamarine::SOutputMode{
@@ -932,7 +936,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     // try requested as custom mode jic it works
     if (!success && RULE->m_resolution.x > 0 && RULE->m_resolution.y > 0) {
-        auto        refreshRate = m_output->getBackend()->type() == Aquamarine::eBackendType::AQ_BACKEND_DRM ? RULE->m_refreshRate * 1000 : 0;
+        auto        refreshRate = (m_output->getBackend() && m_output->getBackend()->type() == Aquamarine::eBackendType::AQ_BACKEND_DRM) ? RULE->m_refreshRate * 1000 : 0;
         auto        mode        = makeShared<Aquamarine::SOutputMode>(Aquamarine::SOutputMode{.pixelSize = RULE->m_resolution, .refreshRate = refreshRate});
         std::string modeStr     = std::format("{:X0}@{:.2f}Hz", mode->pixelSize, mode->refreshRate / 1000.f);
 
@@ -979,7 +983,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
         m_activeMonitorRule = std::move(pMonitorRule);
         LOG(Log::ERR, "Monitor {} has NO FALLBACK MODES, and an INVALID one was requested: {:X0}@{:.2f}Hz", m_name, RULE->m_resolution, RULE->m_refreshRate);
         scheduleModeRetry();
-        return true;
+        return false;
     }
 
     clearModeRetry();
@@ -1061,8 +1065,10 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     m_output->scheduleFrame();
 
-    if (!m_state.commit())
+    if (!m_state.commit()) {
         LOG(Log::ERR, "Couldn't commit output named {}", m_name);
+        return false;
+    }
 
     Vector2D xfmd     = m_transform % 2 == 1 ? Vector2D{m_pixelSize.y, m_pixelSize.x} : m_pixelSize;
     m_size            = (xfmd / m_scale).round();
@@ -1089,6 +1095,198 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
     markDirty(MONITOR_DIRTY_WORKAREA);
 
     return true;
+}
+
+bool CMonitor::testMonitorRule(const Config::CMonitorRule& rule) {
+    if (m_isUnsafeFallback)
+        return true;
+
+    if (!m_output || !m_output->state)
+        return false;
+
+    if (rule.m_disabled || m_output->nonDesktop)
+        return true;
+
+    const auto                 savedOutputState = m_output->state->saveState();
+    const bool                 hasSwapchain     = m_output->swapchain != nullptr;
+    SP<Aquamarine::CSwapchain> scratchSwapchain;
+
+    CScopeGuard                restoreGuard([&]() { m_output->state->restoreState(savedOutputState); });
+
+    const auto                 is10BitFormat = [](uint32_t fmt) {
+        return fmt == DRM_FORMAT_XRGB2101010 || fmt == DRM_FORMAT_XBGR2101010 || fmt == DRM_FORMAT_ARGB2101010 || fmt == DRM_FORMAT_ABGR2101010;
+    };
+
+    const uint32_t currentFormat =
+        m_drmFormat != DRM_FORMAT_INVALID ? m_drmFormat : (savedOutputState.state.drmFormat != DRM_FORMAT_INVALID ? savedOutputState.state.drmFormat : DRM_FORMAT_XRGB8888);
+    uint32_t probeFormat = currentFormat;
+
+    if (rule.m_enable10bit != is10BitFormat(currentFormat)) {
+        const auto renderFormats = m_output->getRenderFormats();
+        const auto pickFormat    = [&](std::span<const uint32_t> preferred) -> std::optional<uint32_t> {
+            for (const uint32_t fmt : preferred) {
+                if (std::ranges::any_of(renderFormats, [fmt](const auto& rf) { return rf.drmFormat == fmt; }))
+                    return fmt;
+            }
+            return std::nullopt;
+        };
+
+        if (rule.m_enable10bit) {
+            static constexpr auto formats10bit = std::to_array<uint32_t>({DRM_FORMAT_XRGB2101010, DRM_FORMAT_ARGB2101010, DRM_FORMAT_XBGR2101010, DRM_FORMAT_ABGR2101010});
+            if (const auto picked = pickFormat(formats10bit))
+                probeFormat = *picked;
+        } else {
+            static constexpr auto formats8bit = std::to_array<uint32_t>({DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888, DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888});
+            if (const auto picked = pickFormat(formats8bit))
+                probeFormat = *picked;
+            else
+                probeFormat = DRM_FORMAT_XRGB8888;
+        }
+    }
+
+    const auto runTest = [&](const SP<Aquamarine::SOutputMode>& mode, bool isCustom) -> bool {
+        if (isCustom)
+            m_output->state->setCustomMode(mode);
+        else
+            m_output->state->setMode(mode);
+
+        if (hasSwapchain && mode) {
+            const auto& liveOpts = m_output->swapchain->currentOptions();
+            if (liveOpts.length > 0 && liveOpts.scanout && liveOpts.size == mode->pixelSize && liveOpts.format == probeFormat) {
+                auto buf = m_output->swapchain->next(nullptr);
+                m_output->swapchain->rollback();
+                if (!buf)
+                    return false;
+                m_output->state->setBuffer(std::move(buf));
+            } else {
+                auto allocator = m_output->swapchain->getAllocator();
+                if (!allocator)
+                    return false;
+
+                if (!scratchSwapchain)
+                    scratchSwapchain = Aquamarine::CSwapchain::create(allocator, m_output->getBackend());
+
+                auto scratchOpts    = liveOpts;
+                scratchOpts.length  = 1;
+                scratchOpts.size    = mode->pixelSize;
+                scratchOpts.format  = probeFormat;
+                scratchOpts.scanout = true;
+
+                if (!scratchSwapchain->reconfigure(scratchOpts))
+                    return false;
+
+                auto buf = scratchSwapchain->next(nullptr);
+                if (!buf)
+                    return false;
+                m_output->state->setBuffer(std::move(buf));
+            }
+        }
+
+        return m_output->test();
+    };
+
+    m_output->state->setEnabled(true);
+    if (rule.m_vrr.has_value())
+        m_output->state->setAdaptiveSync(rule.m_vrr.value_or(0) == 1);
+    m_output->state->setFormat(probeFormat);
+    m_output->state->setMaxBpc(rule.m_enable10bit ? 10 : 8);
+
+    std::vector<SP<Aquamarine::SOutputMode>> requestedModes;
+
+    auto                                     addBest3Modes = [&](auto const& sortFunc) {
+        auto sortedModes = m_output->modes;
+        std::ranges::sort(sortedModes, sortFunc);
+        if (sortedModes.size() > 3)
+            sortedModes.erase(sortedModes.begin() + 3, sortedModes.end());
+        requestedModes.insert_range(requestedModes.end(), sortedModes | std::views::reverse);
+    };
+
+    const bool isExplicitRes = rule.m_resolution.x > 0 && rule.m_resolution.y > 0;
+
+    if (rule.m_drmMode.type == DRM_MODE_TYPE_USERDEF) {
+        if (!m_output->getBackend() || m_output->getBackend()->type() != Aquamarine::eBackendType::AQ_BACKEND_DRM)
+            return false;
+
+        auto customMode = makeShared<Aquamarine::SOutputMode>(Aquamarine::SOutputMode{
+            .pixelSize = {rule.m_drmMode.hdisplay, rule.m_drmMode.vdisplay}, .refreshRate = rule.m_drmMode.vrefresh, .modeInfo = rule.m_drmMode});
+        return runTest(customMode, true);
+    }
+
+    if (isExplicitRes) {
+        std::vector<SP<Aquamarine::SOutputMode>> matchingModes;
+        for (const auto& mode : m_output->modes) {
+            if (DELTALESSTHAN(mode->pixelSize.x, rule.m_resolution.x, 1) && DELTALESSTHAN(mode->pixelSize.y, rule.m_resolution.y, 1)) {
+                if (rule.m_refreshRate <= 0.F || DELTALESSTHAN(mode->refreshRate / 1000.f, rule.m_refreshRate, 1))
+                    matchingModes.push_back(mode);
+            }
+        }
+
+        std::ranges::sort(matchingModes, [&](const auto& a, const auto& b) {
+            if (rule.m_refreshRate <= 0.F)
+                return a->refreshRate > b->refreshRate;
+            return std::abs((a->refreshRate / 1000.f) - rule.m_refreshRate) < std::abs((b->refreshRate / 1000.f) - rule.m_refreshRate);
+        });
+
+        for (const auto& mode : matchingModes) {
+            if (runTest(mode, false))
+                return true;
+        }
+
+        const auto refreshRate =
+            (m_output->getBackend() && m_output->getBackend()->type() == Aquamarine::eBackendType::AQ_BACKEND_DRM) ? sc<unsigned int>(rule.m_refreshRate * 1000.f) : 0U;
+        auto customMode = makeShared<Aquamarine::SOutputMode>(Aquamarine::SOutputMode{.pixelSize = rule.m_resolution, .refreshRate = refreshRate});
+        return runTest(customMode, true);
+    }
+
+    if (m_output->preferredMode())
+        requestedModes.push_back(m_output->preferredMode());
+
+    if (rule.m_resolution == Vector2D()) {
+        requestedModes = m_output->modes;
+        if (requestedModes.size() > 3)
+            requestedModes.erase(requestedModes.begin() + 3, requestedModes.end());
+        std::ranges::reverse(requestedModes.begin(), requestedModes.end());
+
+        if (m_output->preferredMode())
+            requestedModes.push_back(m_output->preferredMode());
+    } else if (rule.m_resolution == Vector2D(-1, -1)) {
+        addBest3Modes([](auto const& a, auto const& b) {
+            if (std::round(a->refreshRate) > std::round(b->refreshRate))
+                return true;
+            if (DELTALESSTHAN(sc<float>(a->refreshRate), sc<float>(b->refreshRate), 1.F) && a->pixelSize.x > b->pixelSize.x && a->pixelSize.y > b->pixelSize.y)
+                return true;
+            return false;
+        });
+    } else if (rule.m_resolution == Vector2D(-1, -2)) {
+        addBest3Modes([](auto const& a, auto const& b) {
+            if (a->pixelSize.x > b->pixelSize.x && a->pixelSize.y > b->pixelSize.y)
+                return true;
+            if (DELTALESSTHAN(a->pixelSize.x, b->pixelSize.x, 1) && DELTALESSTHAN(a->pixelSize.y, b->pixelSize.y, 1) &&
+                std::round(a->refreshRate) > std::round(b->refreshRate))
+                return true;
+            return false;
+        });
+    } else if (rule.m_resolution == Vector2D(-1, -3)) {
+        addBest3Modes([](auto const& a, auto const& b) {
+            if (a->pixelSize.x > b->pixelSize.x)
+                return true;
+            if (a->pixelSize.x == b->pixelSize.x && std::round(a->refreshRate) > std::round(b->refreshRate))
+                return true;
+            return false;
+        });
+    }
+
+    for (auto const& mode : requestedModes | std::views::reverse) {
+        if (runTest(mode, false))
+            return true;
+    }
+
+    for (auto const& mode : m_output->modes) {
+        if (runTest(mode, false))
+            return true;
+    }
+
+    return false;
 }
 
 void CMonitor::scheduleModeRetry() {
@@ -1299,6 +1497,9 @@ void CMonitor::setXWaylandScale(float scale_) {
 }
 
 void CMonitor::setMirror(const std::string& mirrorOf) {
+    if (mirrorOf.empty() && !m_mirrorOf)
+        return;
+
     const auto PMIRRORMON = State::monitorState()->query().relativeTo(Desktop::focusState()->monitor()).configString(mirrorOf).run();
 
     if (PMIRRORMON == m_mirrorOf)

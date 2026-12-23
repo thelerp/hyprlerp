@@ -457,6 +457,7 @@ namespace Monitor {
         //
         bool applyMonitorRule(Config::CMonitorRule&& pMonitorRule);
         bool applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule);
+        bool testMonitorRule(const Config::CMonitorRule& rule);
 
         //
         const Mat3x3&                                               getTransformMatrix();

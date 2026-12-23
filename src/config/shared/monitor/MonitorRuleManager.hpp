@@ -27,6 +27,7 @@ namespace Config {
         void                             add(CMonitorRule&&);
 
         void                             scheduleReload();
+        void                             cancelScheduledReload();
         bool                             reloadScheduled() const {
             return m_reloadScheduled;
         }

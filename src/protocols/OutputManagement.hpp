@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstdint>
 #include <unordered_map>
+#include <utility>
 #include "WaylandProtocol.hpp"
 #include "wlr-output-management-unstable-v1.hpp"
 #include "../helpers/signal/Signal.hpp"
@@ -133,15 +134,26 @@ class COutputConfiguration {
   public:
     COutputConfiguration(SP<CZwlrOutputConfigurationV1> resource_, SP<COutputManager> owner_);
 
-    bool good();
+    bool                                            good();
+    bool                                            addEnabledHead(SP<COutputConfigurationHead> head);
+    bool                                            disableHead(PHLMONITOR pMonitor);
+    bool                                            applyTestConfiguration(bool test);
+    const std::vector<PHLMONITORREF>&               disabledHeads() const {
+        return m_disabledHeads;
+    }
+    const std::vector<WP<COutputConfigurationHead>>& enabledHeads() const {
+        return m_heads;
+    }
 
   private:
+    bool                                      isHeadConfigured(const PHLMONITOR& pMonitor) const;
+
     SP<CZwlrOutputConfigurationV1>            m_resource;
     std::vector<WP<COutputConfigurationHead>> m_heads;
+    std::vector<PHLMONITORREF>                m_disabledHeads;
     WP<COutputManager>                        m_owner;
     WP<COutputConfiguration>                  m_self;
-
-    bool                                      applyTestConfiguration(bool test);
+    bool                                      m_used = false;
 
     friend class COutputManagementProtocol;
     friend class COutputManager;
@@ -154,9 +166,18 @@ class COutputManagementProtocol : public IWaylandProtocol {
     virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
 
     // doesn't have to return one
-    SP<SWlrManagerSavedOutputState> getOutputStateFor(PHLMONITOR pMonitor);
+    SP<SWlrManagerSavedOutputState>                                                                          getOutputStateFor(PHLMONITOR pMonitor);
 
-    void                            sendPendingSuccessEvents();
+    std::unordered_map<std::string, SWlrManagerSavedOutputState>                                             snapshotOutputStates() const;
+    void                                                                                                     restoreOutputStates(const std::unordered_map<std::string, SWlrManagerSavedOutputState>& states);
+    std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>> snapshotPerManagerStates() const;
+    void restorePerManagerStates(const std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>>& states);
+
+    const std::vector<SP<COutputManager>>& managers() const {
+        return m_managers;
+    }
+
+    void sendPendingSuccessEvents();
 
   private:
     void destroyResource(COutputManager* resource);
