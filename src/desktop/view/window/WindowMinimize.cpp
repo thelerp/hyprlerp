@@ -230,8 +230,10 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
             m_workspace, Fullscreen::controller()->hasFullscreen(m_workspace) ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
 
     if (m_workspace) {
-        m_workspace->updateWindows();
-        if (!FLOATING_NON_FULLSCREEN) {
+        if (FLOATING_NON_FULLSCREEN)
+            m_workspace->updateWindowsForFloatingChange();
+        else {
+            m_workspace->updateWindows();
             m_workspace->updateWindowData();
             if (m_workspace->space())
                 m_workspace->space()->recalculate();
@@ -325,8 +327,10 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
         Fullscreen::controller()->syncMinimizedMaximizedRestore(self);
 
     if (m_workspace) {
-        m_workspace->updateWindows();
-        if (!FLOATING_NON_FULLSCREEN) {
+        if (FLOATING_NON_FULLSCREEN)
+            m_workspace->updateWindowsForFloatingChange();
+        else {
+            m_workspace->updateWindows();
             m_workspace->updateWindowData();
             if (m_workspace->space())
                 m_workspace->space()->recalculate();

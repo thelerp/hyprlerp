@@ -40,6 +40,7 @@ namespace Desktop::Rule {
         void                                                        recheckStaticRules();
         Config::CCornersData                                        roundingValue() const;
         void                                                        removeCustomProp(CWindowRuleEffectContainer::storageType effect);
+        bool                                                        hasExecRuleWithProperty(eRuleProperty prop) const;
 
         // static props
         struct {

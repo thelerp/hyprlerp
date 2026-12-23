@@ -669,3 +669,12 @@ void CWindowRuleApplicator::propertiesChanged(std::underlying_type_t<eRuleProper
     // for plugins
     Event::bus()->m_events.window.updateRules.emit(m_window.lock());
 }
+
+bool CWindowRuleApplicator::hasExecRuleWithProperty(eRuleProperty prop) const {
+    const auto mask = sc<std::underlying_type_t<eRuleProperty>>(prop);
+    for (const auto& wr : m_execRules) {
+        if (wr && wr->isEnabled() && (wr->getPropertiesMask() & mask) != 0)
+            return true;
+    }
+    return false;
+}

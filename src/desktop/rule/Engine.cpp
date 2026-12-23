@@ -77,6 +77,17 @@ void CRuleEngine::removePluginLayerEffect(uint16_t effect) {
     }
 }
 
+bool CRuleEngine::hasWindowRuleWithProperty(eRuleProperty prop) const {
+    const auto mask = sc<std::underlying_type_t<eRuleProperty>>(prop);
+    for (const auto& rule : m_rules) {
+        if (!rule || rule->type() != RULE_TYPE_WINDOW || !rule->isEnabled())
+            continue;
+        if ((rule->getPropertiesMask() & mask) != 0)
+            return true;
+    }
+    return false;
+}
+
 const std::vector<SP<IRule>>& CRuleEngine::rules() {
     return m_rules;
 }

@@ -58,8 +58,15 @@ void CWindowTarget::updatePos(uint8_t flags) {
         return window()->grouping().group() ? window()->grouping().group()->current() : window();
     };
 
-    Render::renderer()->damageWindow(m_window.lock());
-    CScopeGuard x([this] { Render::renderer()->damageWindow(m_window.lock()); });
+    const bool DEFER_UPDATES = Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->isDeferringMoveUpdates(m_self.lock());
+    const CBox PREV_BOX      = DEFER_UPDATES ? CBox{} : m_window->getFullWindowBoundingBox();
+
+    if (!DEFER_UPDATES)
+        Render::renderer()->damageWindow(m_window.lock());
+    CScopeGuard x([this, DEFER_UPDATES, PREV_BOX] {
+        if (!DEFER_UPDATES && m_window && m_window->getFullWindowBoundingBox() != PREV_BOX)
+            Render::renderer()->damageWindow(m_window.lock());
+    });
 
     if (!m_space || !m_space->workspace())
         return;
@@ -245,13 +252,15 @@ void CWindowTarget::updatePos(uint8_t flags) {
 }
 
 void CWindowTarget::updateWindowGeometry(const CBox& box, uint8_t flags) {
-    const auto MONITOR = m_space && m_space->workspace() ? m_space->workspace()->m_monitor.lock() : m_window->m_monitor.lock();
+    const bool DEFER_UPDATES = Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->isDeferringMoveUpdates(m_self.lock());
+    const auto MONITOR       = m_space && m_space->workspace() ? m_space->workspace()->m_monitor.lock() : m_window->m_monitor.lock();
     if (MONITOR && MONITOR->m_enabled && MONITOR->m_windowTransaction && m_window->canStageGeometry() && !(flags & TARGET_UPDATE_NO_CLIENT_CONFIGURE)) {
-        if (!MONITOR->m_windowTransaction->queue(m_window.lock(), box))
+        if (!MONITOR->m_windowTransaction->queue(m_window.lock(), box) && !DEFER_UPDATES)
             m_window->presentation().updateDecorations();
     } else {
         m_window->setBox(box);
-        m_window->presentation().updateDecorations();
+        if (!DEFER_UPDATES)
+            m_window->presentation().updateDecorations();
     }
 
     if (!(flags & TARGET_UPDATE_NO_CLIENT_CONFIGURE))
@@ -259,6 +268,9 @@ void CWindowTarget::updateWindowGeometry(const CBox& box, uint8_t flags) {
 }
 
 void CWindowTarget::assignToSpace(const SP<CSpace>& space, std::optional<Vector2D> focalPoint) {
+    if (m_space == space && !m_ghostSpace)
+        return;
+
     if (!space) {
         ITarget::assignToSpace(space, focalPoint);
         return;

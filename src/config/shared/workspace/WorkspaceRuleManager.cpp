@@ -138,3 +138,13 @@ std::string CWorkspaceRuleManager::getBoundMonitorStringForWS(const ::Workspace:
 const std::vector<SP<CWorkspaceRule>>& CWorkspaceRuleManager::getAllWorkspaceRules() {
     return m_rules;
 }
+
+bool CWorkspaceRuleManager::hasDynamicWorkspaceRules() const {
+    for (const auto& rule : m_rules) {
+        if (!rule || !rule->isEnabled())
+            continue;
+        if (rule->m_workspaceString.contains('['))
+            return true;
+    }
+    return false;
+}

@@ -435,3 +435,77 @@ TEST_F(WindowFadeoutSizeChangeUnit, CancelClearsImmediatelyAndRemovesFromFadingO
     fadeout->cancel();
     EXPECT_TRUE(fadeout->done());
 }
+
+TEST_F(WindowFadeoutSizeChangeUnit, TightSnapshotRenderBoxMapsWindowToExactScreenCoordinates) {
+    // Monitor at (100, 50), scale 2.0, size (1920, 1080), transformedSize (3840, 2160).
+    // Source window box: (300, 200, 400, 300) -> monitor-local (200, 150, 400, 300).
+    // Tight snapshot covers monitor-local logical box (180, 130, 440, 340).
+    const CBox SOURCE_BOX{300, 200, 400, 300};
+    auto       win                       = createWindow(SOURCE_BOX);
+    auto       snapshot                  = makeShared<CSizeChangeFadeoutFB>();
+    snapshot->m_snapshotLogicalBox       = CBox{180, 130, 440, 340};
+
+    auto fadeout = CWindowFadeout::createForSizeChange(win, snapshot, SOURCE_BOX);
+    ASSERT_TRUE(fadeout);
+
+    // At initial box (SCALE = 1, 1):
+    //   x = (200 - (200 - 180) * 1) * 2 = 360
+    //   y = (150 - (150 - 130) * 1) * 2 = 260
+    //   w = 440 * 2 = 880, h = 340 * 2 = 680
+    const CBox INITIAL_RB = fadeout->renderBox(eSceneMode::MONITOR);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.x, 360.0);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.y, 260.0);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.w, 880.0);
+    EXPECT_DOUBLE_EQ(INITIAL_RB.h, 680.0);
+
+    // Move and scale live window to (200, 100, 800, 600) -> monitor-local (100, 50), SCALE = (2, 2).
+    // Window top-left in snapshot UV is u = (200 - 180) / 440, v = (150 - 130) / 340.
+    // On screen, u must land at 100 * 2 = 200 and v must land at 50 * 2 = 100.
+    win->positionAnimation()->setValueAndWarp({200, 100});
+    win->sizeAnimation()->setValueAndWarp({800, 600});
+
+    const CBox   SCALED_RB = fadeout->renderBox(eSceneMode::MONITOR);
+    const double u0        = (200.0 - 180.0) / 440.0;
+    const double v0        = (150.0 - 130.0) / 340.0;
+    const double u1        = (200.0 + 400.0 - 180.0) / 440.0;
+    const double v1        = (150.0 + 300.0 - 130.0) / 340.0;
+    EXPECT_NEAR(SCALED_RB.x + u0 * SCALED_RB.w, 200.0, 1e-6);
+    EXPECT_NEAR(SCALED_RB.y + v0 * SCALED_RB.h, 100.0, 1e-6);
+    EXPECT_NEAR(SCALED_RB.x + u1 * SCALED_RB.w, 1800.0, 1e-6);
+    EXPECT_NEAR(SCALED_RB.y + v1 * SCALED_RB.h, 1300.0, 1e-6);
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, TightSnapshotGeometryClampsAndRespectsDownscaleCap) {
+    // Small floating dialog on 4K (1920x1080 logical @ 2x -> 3840x2160 px): stays tight and 1:1.
+    const auto dialog = computeWindowSnapshotGeometry(CBox{200, 150, 400, 300}, {1920, 1080}, {3840, 2160}, 2.0, true);
+    EXPECT_TRUE(dialog.tight);
+    EXPECT_FLOAT_EQ(dialog.snapScale, 1.0F);
+    EXPECT_DOUBLE_EQ(dialog.pixelBox.x, 392.0);
+    EXPECT_DOUBLE_EQ(dialog.pixelBox.y, 292.0);
+    EXPECT_DOUBLE_EQ(dialog.pixelBox.w, 816.0);
+    EXPECT_DOUBLE_EQ(dialog.pixelBox.h, 616.0);
+    EXPECT_EQ(dialog.fbSize, dialog.pixelBox.size());
+    EXPECT_DOUBLE_EQ(dialog.logicalBox.x, 196.0);
+    EXPECT_DOUBLE_EQ(dialog.logicalBox.y, 146.0);
+    EXPECT_DOUBLE_EQ(dialog.logicalBox.w, 408.0);
+    EXPECT_DOUBLE_EQ(dialog.logicalBox.h, 308.0);
+
+    // Partially off-screen floating window clamps cleanly to monitor bounds.
+    const auto clamped = computeWindowSnapshotGeometry(CBox{-50, 900, 300, 300}, {1920, 1080}, {3840, 2160}, 2.0, true);
+    EXPECT_TRUE(clamped.tight);
+    EXPECT_DOUBLE_EQ(clamped.pixelBox.x, 0.0);
+    EXPECT_DOUBLE_EQ(clamped.pixelBox.y, 1792.0);
+    EXPECT_DOUBLE_EQ(clamped.pixelBox.x + clamped.pixelBox.w, 508.0);
+    EXPECT_DOUBLE_EQ(clamped.pixelBox.y + clamped.pixelBox.h, 2160.0);
+
+    // Full-4K window falls back to non-tight and applies half-scale cap when allowed.
+    const auto full = computeWindowSnapshotGeometry(CBox{0, 0, 1920, 1080}, {1920, 1080}, {3840, 2160}, 2.0, true);
+    EXPECT_FALSE(full.tight);
+    EXPECT_FLOAT_EQ(full.snapScale, 0.5F);
+    EXPECT_EQ(full.fbSize, (Vector2D{1920, 1080}));
+
+    // Empty box falls back safely to full monitor.
+    const auto empty = computeWindowSnapshotGeometry(CBox{100, 100, 0, 0}, {1920, 1080}, {1920, 1080}, 1.0, true);
+    EXPECT_FALSE(empty.tight);
+    EXPECT_EQ(empty.fbSize, (Vector2D{1920, 1080}));
+}

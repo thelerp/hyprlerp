@@ -60,6 +60,7 @@ namespace Workspace {
         void      changeID(SWorkspaceNumberedID id);
         void      forceReportSizesToWindows();
         void      updateWindows();
+        void      updateWindowsForFloatingChange();
 
         struct {
             CSignalT<> destroy;

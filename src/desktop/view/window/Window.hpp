@@ -230,6 +230,9 @@ namespace Desktop::View {
         void                       onMap();
         void                       setHidden(bool hidden);
         bool                       isHidden() const;
+        bool                       isUnmapping() const {
+            return m_unmapping;
+        }
         bool                       shouldBlur() const;
         bool                       shouldBlur(const Render::SWindowRenderPresentation& presentation) const;
         bool                       isAllowedOverFullscreen() const;

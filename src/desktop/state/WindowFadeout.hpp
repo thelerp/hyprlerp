@@ -20,6 +20,7 @@ namespace Desktop {
         virtual eFadeoutPlane         plane() const override;
         virtual int                   zIndex() const override;
         virtual CBox                  renderBox() const override;
+        virtual CBox                  renderBox(Render::eSceneMode mode) const override;
         virtual float                 alpha() const override;
         virtual bool                  done() const override;
         virtual SFadeoutRenderEffects effects() const override;
@@ -46,9 +47,11 @@ namespace Desktop {
         static SP<CWindowFadeout> createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot,
                                              std::optional<CBox> sourceBox = std::nullopt);
         CBox                      currentBox() const;
+        CBox                      renderBoxForFB(const SP<Render::IFramebuffer>& fb) const;
 
         PHLWINDOWREF              m_window;
         bool                      m_cancelled = false;
+        SBoxExtents               m_damageExtents;
         std::optional<CBox>       m_lastDamageBox;
     };
 }

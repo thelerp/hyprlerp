@@ -84,9 +84,16 @@ void CGlobalWindowController::moveWindowToWorkspace(PHLWINDOW pWindow, PHLWORKSP
             pWindow->finishAnimation();
     }
 
-    pWorkspace->updateWindows();
-    if (pWindow->m_workspace)
-        pWindow->m_workspace->updateWindows();
+    const bool FLOATING_NON_FULLSCREEN = pWindow->isFloating() && !FULLSCREEN && !pWindow->grouping().group();
+    if (FLOATING_NON_FULLSCREEN) {
+        pWorkspace->updateWindowsForFloatingChange();
+        if (pWindow->m_workspace && pWindow->m_workspace != pWorkspace)
+            pWindow->m_workspace->updateWindowsForFloatingChange();
+    } else {
+        pWorkspace->updateWindows();
+        if (pWindow->m_workspace && pWindow->m_workspace != pWorkspace)
+            pWindow->m_workspace->updateWindows();
+    }
     updateSuspendedStates();
 
     if (!WASVISIBLE && pWindow->m_workspace && pWindow->m_workspace->visible()) {

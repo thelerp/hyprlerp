@@ -142,6 +142,10 @@ SP<ITarget> CDragStateController::target() const {
     return m_target.lock();
 }
 
+bool CDragStateController::isDeferringMoveUpdates(const SP<ITarget>& target) const {
+    return target && m_deferringMoveUpdatesFor.lock() == target;
+}
+
 eMouseBindMode CDragStateController::mode() const {
     return m_dragMode;
 }
@@ -606,10 +610,15 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
 
         newPos = newPos.round();
 
-        if (DRAGGINGTARGET->floating())
-            Layout::mgr()->setTargetGeom({newPos, newSize}, DRAGGINGTARGET);
-        else
-            DRAGGINGTARGET->setPositionGlobal({newPos, newSize});
+        {
+            m_deferringMoveUpdatesFor = DRAGGINGTARGET;
+            Hyprutils::Utils::CScopeGuard clearDefer([this] { m_deferringMoveUpdatesFor.reset(); });
+
+            if (DRAGGINGTARGET->floating())
+                Layout::mgr()->setTargetGeom({newPos, newSize}, DRAGGINGTARGET);
+            else
+                DRAGGINGTARGET->setPositionGlobal({newPos, newSize});
+        }
 
         if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET); ALGO && DRAGGINGTARGET->floating() && !m_draggingTiled && m_dragThresholdReached)
             ALGO->dragMoved(DRAGGINGTARGET, mousePos);
@@ -697,7 +706,11 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
                 CBox wb = {newPos, newSize};
                 wb.round();
 
-                Layout::mgr()->setTargetGeom(wb, DRAGGINGTARGET);
+                {
+                    m_deferringMoveUpdatesFor = DRAGGINGTARGET;
+                    Hyprutils::Utils::CScopeGuard clearDefer([this] { m_deferringMoveUpdatesFor.reset(); });
+                    Layout::mgr()->setTargetGeom(wb, DRAGGINGTARGET);
+                }
                 DRAGGINGTARGET->warpPositionSize();
             }
         } else {
@@ -718,12 +731,14 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
     if (PMONITOR && PMONITOR->m_activeWorkspace && DRAGGINGTARGET->floating() /* If we're resizing a tiled target, don't do this */) {
         const auto OLD_SPACE = DRAGGINGTARGET->space();
         const auto WS        = PMONITOR->m_activeSpecialWorkspace ? PMONITOR->m_activeSpecialWorkspace : PMONITOR->m_activeWorkspace;
-        DRAGGINGTARGET->assignToSpace(WS->space());
+        if (WS->space() != OLD_SPACE) {
+            DRAGGINGTARGET->assignToSpace(WS->space());
 
-        if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET);
-            ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && DRAGGINGTARGET->space() != OLD_SPACE) {
-            ALGO->dragBegan(DRAGGINGTARGET, mousePos);
-            ALGO->dragMoved(DRAGGINGTARGET, mousePos);
+            if (const auto ALGO = floatingAlgoOf(DRAGGINGTARGET);
+                ALGO && m_dragMode == MBIND_MOVE && !m_draggingTiled && m_dragThresholdReached && DRAGGINGTARGET->space() != OLD_SPACE) {
+                ALGO->dragBegan(DRAGGINGTARGET, mousePos);
+                ALGO->dragMoved(DRAGGINGTARGET, mousePos);
+            }
         }
     }
 

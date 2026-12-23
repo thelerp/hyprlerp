@@ -81,6 +81,12 @@ SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFram
     fadeout->m_blur          = shouldBlurWindow(window);
     fadeout->m_blurXray      = window->m_ruleApplicator->xray().valueOr(*PBLURXRAY != 0);
 
+    const auto FULL_EXTENTS  = Render::decorationPositioner() ? window->getFullWindowExtents() : SBoxExtents{{16.0, 16.0}, {16.0, 16.0}};
+    fadeout->m_damageExtents = {
+        .topLeft     = {std::ceil(std::max(0.0, FULL_EXTENTS.topLeft.x)) + 4.0, std::ceil(std::max(0.0, FULL_EXTENTS.topLeft.y)) + 4.0},
+        .bottomRight = {std::ceil(std::max(0.0, FULL_EXTENTS.bottomRight.x)) + 4.0, std::ceil(std::max(0.0, FULL_EXTENTS.bottomRight.y)) + 4.0},
+    };
+
     if (*PDIMAROUND && window->m_ruleApplicator->dimAround().valueOrDefault())
         fadeout->m_effects.dimAroundAlpha = *PDIMAROUND;
 
@@ -93,7 +99,18 @@ void CWindowFadeout::damageFadeoutBox() {
         return;
     }
 
-    const CBox curr = currentBox().expand(96.0);
+    CBox curr = currentBox();
+    if (m_sourceSize.x > 0.0 && m_sourceSize.y > 0.0) {
+        const double scaleX = std::max(1.0, curr.w / m_sourceSize.x);
+        const double scaleY = std::max(1.0, curr.h / m_sourceSize.y);
+        curr.addExtents({
+            .topLeft     = {m_damageExtents.topLeft.x * scaleX, m_damageExtents.topLeft.y * scaleY},
+            .bottomRight = {m_damageExtents.bottomRight.x * scaleX, m_damageExtents.bottomRight.y * scaleY},
+        });
+    } else {
+        curr.addExtents(m_damageExtents);
+    }
+
     const CBox box  = m_lastDamageBox ? unionBoxes(*m_lastDamageBox, curr) : curr;
     m_lastDamageBox = curr;
     Render::renderer()->damageBox(box);
@@ -280,7 +297,7 @@ CBox CWindowFadeout::currentBox() const {
     return {(MONITOR ? MONITOR->m_position : Vector2D{}) + m_sourcePos, m_sourceSize};
 }
 
-CBox CWindowFadeout::renderBox() const {
+CBox CWindowFadeout::renderBoxForFB(const SP<Render::IFramebuffer>& fb) const {
     const auto MONITOR = m_monitor.lock();
     if (!MONITOR || m_sourceSize.x <= 0 || m_sourceSize.y <= 0)
         return {};
@@ -288,9 +305,27 @@ CBox CWindowFadeout::renderBox() const {
     const CBox     BOX   = currentBox();
     const Vector2D SCALE = {BOX.w / m_sourceSize.x, BOX.h / m_sourceSize.y};
 
+    if (fb && fb->m_snapshotLogicalBox && fb->m_snapshotLogicalBox->w > 0.0 && fb->m_snapshotLogicalBox->h > 0.0) {
+        const CBox& SNAP = *fb->m_snapshotLogicalBox;
+        return {
+            ((BOX.x - MONITOR->m_position.x) - ((m_sourcePos.x - SNAP.x) * SCALE.x)) * MONITOR->m_scale,
+            ((BOX.y - MONITOR->m_position.y) - ((m_sourcePos.y - SNAP.y) * SCALE.y)) * MONITOR->m_scale,
+            (SNAP.w * MONITOR->m_scale) * SCALE.x,
+            (SNAP.h * MONITOR->m_scale) * SCALE.y,
+        };
+    }
+
     return {((BOX.x - MONITOR->m_position.x) * MONITOR->m_scale) - ((m_sourcePos.x * MONITOR->m_scale) * SCALE.x),
             ((BOX.y - MONITOR->m_position.y) * MONITOR->m_scale) - ((m_sourcePos.y * MONITOR->m_scale) * SCALE.y), MONITOR->m_transformedSize.x * SCALE.x,
             MONITOR->m_transformedSize.y * SCALE.y};
+}
+
+CBox CWindowFadeout::renderBox() const {
+    return renderBoxForFB(m_framebuffer ? m_framebuffer : m_workspaceFramebuffer);
+}
+
+CBox CWindowFadeout::renderBox(Render::eSceneMode mode) const {
+    return renderBoxForFB(framebuffer(mode));
 }
 
 float CWindowFadeout::alpha() const {

@@ -16,6 +16,7 @@ namespace Desktop::Rule {
         void                          clearAllRules();
         void                          removePluginWindowEffect(uint16_t effect);
         void                          removePluginLayerEffect(uint16_t effect);
+        bool                          hasWindowRuleWithProperty(eRuleProperty prop) const;
         const std::vector<SP<IRule>>& rules();
 
       private:

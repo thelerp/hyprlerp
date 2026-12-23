@@ -88,6 +88,9 @@ namespace Desktop {
         SP<Render::IFramebuffer>      framebuffer() const;
         SP<Render::IFramebuffer>      framebuffer(Render::eSceneMode mode) const;
         virtual CBox                  renderBox() const = 0;
+        virtual CBox                  renderBox(Render::eSceneMode) const {
+            return renderBox();
+        }
         virtual float                 alpha() const     = 0;
         virtual bool                  done() const      = 0;
         virtual SFadeoutRenderEffects effects() const;

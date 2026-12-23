@@ -503,7 +503,21 @@ void CWindow::moveToWorkspace(PHLWORKSPACE pWorkspace) {
 
     m_presentation->setAnimationsToMove();
 
-    Desktop::globalWindowController()->updateAllWindowsDecorations();
+    const bool FLOATING_NON_FULLSCREEN = isFloating() && !Fullscreen::controller()->isFullscreen(m_self.lock()) && !m_grouping->group();
+    if (FLOATING_NON_FULLSCREEN) {
+        m_presentation->refreshValues();
+        if (m_backend) {
+            auto parent = m_backend->parent();
+            for (int depth = 0; parent && parent != m_self.lock() && depth < 16; ++depth, parent = parent->backend().parent()) {
+                if (parent->mapped()) {
+                    parent->presentation().refreshValues();
+                    if (Render::renderer())
+                        Render::renderer()->damageWindow(parent, true);
+                }
+            }
+        }
+    } else
+        Desktop::globalWindowController()->updateAllWindowsDecorations();
 
     if (valid(pWorkspace)) {
         IPC::Socket2::sock()->postEvent({.event = "movewindow", .data = std::format("{:x},{}", rc<uintptr_t>(this), pWorkspace->addressableName())});
@@ -565,12 +579,32 @@ void CWindow::onUnmap() {
 
     m_effects->reset();
 
+    const bool FLOATING_NON_FULLSCREEN = isFloating() && !Fullscreen::controller()->isFullscreen(m_self.lock()) && !m_grouping->group();
+    const bool HAS_DYN_WS_RULES        = !Config::workspaceRuleMgr() || Config::workspaceRuleMgr()->hasDynamicWorkspaceRules();
+
     if (m_workspace) {
-        m_workspace->updateWindows();
-        m_workspace->updateWindowData();
+        if (FLOATING_NON_FULLSCREEN)
+            m_workspace->updateWindowsForFloatingChange();
+        else
+            m_workspace->updateWindows();
+
+        if (!FLOATING_NON_FULLSCREEN || HAS_DYN_WS_RULES)
+            m_workspace->updateWindowData();
     }
 
-    Desktop::globalWindowController()->updateAllWindowsDecorations();
+    if (FLOATING_NON_FULLSCREEN) {
+        if (m_backend) {
+            auto parent = m_backend->parent();
+            for (int depth = 0; parent && parent != m_self.lock() && depth < 16; ++depth, parent = parent->backend().parent()) {
+                if (parent->mapped()) {
+                    parent->presentation().refreshValues();
+                    if (Render::renderer())
+                        Render::renderer()->damageWindow(parent, true);
+                }
+            }
+        }
+    } else
+        Desktop::globalWindowController()->updateAllWindowsDecorations();
 
     m_workspace.reset();
 
@@ -1754,8 +1788,13 @@ void CWindow::mapWindow() {
     if (Seat::mgr()->m_mouse.expired() || !Input::mgr()->isConstrained())
         Input::mgr()->sendMotionEventsToFocused();
 
-    if (m_workspace)
-        m_workspace->updateWindows();
+    if (m_workspace) {
+        const bool FLOATING_NON_FULLSCREEN = isFloating() && !Fullscreen::controller()->isFullscreen(m_self.lock()) && !m_grouping->group();
+        if (FLOATING_NON_FULLSCREEN)
+            m_workspace->updateWindowsForFloatingChange();
+        else
+            m_workspace->updateWindows();
+    }
 
     m_stateTracker->start();
     Event::bus()->m_events.window.openLate.emit(m_self.lock());

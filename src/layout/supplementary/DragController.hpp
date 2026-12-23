@@ -47,6 +47,7 @@ namespace Layout::Supplementary {
         bool        updateDragWindow();
 
         SP<ITarget> target() const;
+        bool        isDeferringMoveUpdates(const SP<ITarget>& target) const;
 
         struct {
             CSignalT<> motion;
@@ -62,6 +63,7 @@ namespace Layout::Supplementary {
         friend class ::CWindowTargetAndDragTest;
 
         WP<ITarget>                          m_target;
+        WP<ITarget>                          m_deferringMoveUpdatesFor;
 
         eMouseBindMode                       m_dragMode             = MBIND_INVALID;
         bool                                 m_wasDraggingWindow    = false;

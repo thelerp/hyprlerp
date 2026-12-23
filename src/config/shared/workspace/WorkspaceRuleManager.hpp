@@ -30,6 +30,7 @@ namespace Config {
         std::optional<PHLMONITOR>              getBoundMonitorForWS(const ::Workspace::WorkspaceID&, ::Workspace::eWorkspaceType, std::string_view address);
         std::string                            getBoundMonitorStringForWS(const ::Workspace::WorkspaceID&, ::Workspace::eWorkspaceType, std::string_view address);
         const std::vector<SP<CWorkspaceRule>>& getAllWorkspaceRules();
+        bool                                   hasDynamicWorkspaceRules() const;
 
       private:
         std::vector<SP<CWorkspaceRule>> m_rules;

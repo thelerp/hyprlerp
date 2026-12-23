@@ -1,4 +1,5 @@
 #include "HLWorkspace.hpp"
+#include "../desktop/rule/Engine.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../desktop/view/Group.hpp"
 #include "../desktop/view/LayerSurface.hpp"
@@ -330,5 +331,18 @@ void Workspace::CHLWorkspace::updateWindows() {
     for (auto const& t : m_space->targets()) {
         if (t->window())
             t->window()->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_ON_WORKSPACE);
+    }
+}
+
+void Workspace::CHLWorkspace::updateWindowsForFloatingChange() {
+    const auto engine = Desktop::Rule::ruleEngine();
+    if (!engine || engine->hasWindowRuleWithProperty(Desktop::Rule::RULE_PROP_ON_WORKSPACE)) {
+        updateWindows();
+        return;
+    }
+
+    for (auto const& t : m_space->targets()) {
+        if (const auto w = t ? t->window() : nullptr; w && w->m_ruleApplicator && w->m_ruleApplicator->hasExecRuleWithProperty(Desktop::Rule::RULE_PROP_ON_WORKSPACE))
+            w->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_ON_WORKSPACE);
     }
 }

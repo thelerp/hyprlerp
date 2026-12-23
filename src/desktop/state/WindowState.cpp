@@ -65,12 +65,15 @@ void CWindowState::moveToZ(PHLWINDOW w, bool top) {
     }
 
     auto moveSingleToZ = [&](PHLWINDOW pw) -> void {
+        if (!top && pw->mapped())
+            Render::renderer()->damageWindow(pw, true);
+
         if (top)
             moveToTop(pw);
         else
             moveToBottom(pw);
 
-        if (pw->mapped())
+        if (top && pw->mapped())
             Render::renderer()->damageWindow(pw);
     };
 

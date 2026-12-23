@@ -36,6 +36,9 @@ void CWindowGroupTarget::updatePos(uint8_t flags) {
 }
 
 void CWindowGroupTarget::assignToSpace(const SP<CSpace>& space, std::optional<Vector2D> focalPoint) {
+    if (m_space == space && !m_ghostSpace)
+        return;
+
     ITarget::assignToSpace(space, focalPoint);
 
     if (space)

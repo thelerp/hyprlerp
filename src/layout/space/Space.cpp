@@ -33,7 +33,10 @@ void CSpace::add(SP<ITarget> t) {
     if (m_algorithm)
         m_algorithm->addTarget(t);
 
-    m_parent->updateWindows();
+    if (t && t->floating())
+        m_parent->updateWindowsForFloatingChange();
+    else
+        m_parent->updateWindows();
 }
 
 void CSpace::move(SP<ITarget> t, std::optional<Vector2D> focalPoint) {
@@ -46,7 +49,10 @@ void CSpace::move(SP<ITarget> t, std::optional<Vector2D> focalPoint) {
     if (m_algorithm)
         m_algorithm->moveTarget(t, focalPoint);
 
-    m_parent->updateWindows();
+    if (t && t->floating())
+        m_parent->updateWindowsForFloatingChange();
+    else
+        m_parent->updateWindows();
 }
 
 void CSpace::remove(SP<ITarget> t) {
@@ -59,8 +65,12 @@ void CSpace::remove(SP<ITarget> t) {
     if (m_algorithm)
         m_algorithm->removeTarget(t);
 
-    if (m_parent) // can be null if the workspace is gone
-        m_parent->updateWindows();
+    if (m_parent) { // can be null if the workspace is gone
+        if (t && t->floating())
+            m_parent->updateWindowsForFloatingChange();
+        else
+            m_parent->updateWindows();
+    }
 }
 
 void CSpace::setAlgorithmProvider(SP<CAlgorithm> algo) {
