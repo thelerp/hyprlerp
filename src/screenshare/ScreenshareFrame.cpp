@@ -6,17 +6,18 @@
 #include "../overview/MissionControl.hpp"
 #include "../permissions/DynamicPermissionManager.hpp"
 #include "../protocols/ColorManagement.hpp"
+#include "../protocols/LayerShell.hpp"
 #include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
 #include "../render/scene/SceneSelection.hpp"
-#include "../render/OpenGL.hpp"
 #include "../output/Monitor.hpp"
 #include "../state/MonitorState.hpp"
 #include "../workspace/HLWorkspace.hpp"
+#include "../desktop/view/Popup.hpp"
+#include "../desktop/view/Subsurface.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
-#include "../desktop/state/FocusState.hpp"
 #include "../render/pass/ClearPassElement.hpp"
 #include "../render/pass/RectPassElement.hpp"
 #include "helpers/cm/ColorManagement.hpp"
@@ -143,15 +144,10 @@ eScreenshareError CScreenshareFrame::share(SP<IHLBuffer> buffer, const CRegion& 
         Render::renderer()->damageMonitor(PMONITOR);
     }
 
-    // TODO: add a damage ring for output damage since last shared frame
-    CRegion frameDamage = CRegion(0, 0, m_bufferSize.x, m_bufferSize.y);
-
-    // copy everything on the first frame
-    if (m_isFirst)
-        m_damage = CRegion(0, 0, m_bufferSize.x, m_bufferSize.y);
-    else
-        m_damage = frameDamage.add(clientDamage);
-
+    // Export the full buffer region plus any client-supplied damage clamped to the buffer bounds.
+    m_damage = CRegion(0, 0, m_bufferSize.x, m_bufferSize.y);
+    if (!m_isFirst)
+        m_damage.add(clientDamage);
     m_damage.intersect(0, 0, m_bufferSize.x, m_bufferSize.y);
 
     return ERROR_NONE;
@@ -216,22 +212,23 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
             return;
         }
 
-        if (!TEXTURE->m_imageDescription)
-            LOG(Log::ERR, "CM: FIXME no source image description for screenshare");
+        const auto fallbackDesc = NColorManagement::getDefaultImageDescription();
+        if (!TEXTURE->m_imageDescription) {
+            LOG(Log::DEBUG, "CM: missing source image description for screenshare, falling back to default");
+            TEXTURE->m_imageDescription = fallbackDesc;
+        }
 
-        if (!ctx.m_data.currentFB->imageDescription())
-            LOG(Log::ERR, "CM: FIXME no target image description for screenshare");
+        if (!ctx.m_data.currentFB->imageDescription()) {
+            LOG(Log::DEBUG, "CM: missing target image description for screenshare, falling back to default");
+            ctx.m_data.currentFB->setImageDescription(fallbackDesc);
+        }
 
-        if (TEXTURE->m_imageDescription && ctx.m_data.currentFB->imageDescription())
-            LOG(Log::TRACE, "CM: screenshot renderMonitor {} -> {}", TEXTURE->m_imageDescription->value(), ctx.m_data.currentFB->imageDescription()->value());
+        LOG(Log::TRACE, "CM: screenshot renderMonitor {} -> {}", TEXTURE->m_imageDescription->value(), ctx.m_data.currentFB->imageDescription()->value());
     }
 
     const bool IS_CM_AWARE = PROTO::colorManagement && PROTO::colorManagement->isClientCMAware(m_session->m_client);
-    ctx.m_data.fbSize      = m_bufferSize;
-    Render::renderer()->setProjectionType(ctx, Render::RPT_EXPORT);
-    ctx.m_data.transformDamage = false;
-    ctx.m_data.noSimplify      = true;
-    Render::renderer()->setViewport(0, 0, m_bufferSize.x, m_bufferSize.y);
+    Render::renderer()->prepareOffscreenRenderContext(ctx, m_bufferSize, true);
+    ctx.m_data.noSimplify = true;
 
     const auto OLD                 = ctx.m_data.renderModif.enabled;
     ctx.m_data.renderModif.enabled = false;
@@ -363,6 +360,74 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     }
 }
 
+static PHLWINDOW windowForSurface(const SP<CWLSurfaceResource>& surf) {
+    if (!surf)
+        return nullptr;
+
+    const auto HLSURF = Desktop::View::CWLSurface::fromResource(surf);
+    const auto VIEW   = HLSURF ? HLSURF->view() : nullptr;
+    if (!VIEW)
+        return nullptr;
+
+    if (const auto WIN = Desktop::View::CWindow::fromView(VIEW))
+        return WIN;
+    if (const auto SUB = Desktop::View::CSubsurface::fromView(VIEW))
+        return SUB->windowOwner();
+    if (const auto POPUP = Desktop::View::CPopup::fromView(VIEW))
+        return POPUP->windowOwner();
+
+    return nullptr;
+}
+
+static int windowStackRank(const PHLWINDOW& w) {
+    if (w->m_state & WINDOW_STATE_PINNED)
+        return 4;
+    if (w->onSpecialWorkspace())
+        return w->isFloating() ? 3 : 2;
+    return w->isFloating() ? 1 : 0;
+}
+
+static bool isPointOccludedAboveWindow(const PHLWINDOW& pWindow, const PHLMONITOR& pMonitor, const Vector2D& pos) {
+    if (g_pMissionControl && g_pMissionControl->isActive())
+        return true;
+
+    if (pMonitor) {
+        for (const auto layer : {ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, ZWLR_LAYER_SHELL_V1_LAYER_TOP}) {
+            for (const auto& lsRef : pMonitor->m_layerSurfaceLayers[layer]) {
+                const auto ls = lsRef.lock();
+                if (!ls || !ls->mapped() || ls->isHiddenByFullscreen(pMonitor))
+                    continue;
+                if (ls->m_geometry.containsPoint(pos))
+                    return true;
+            }
+        }
+    }
+
+    const int targetRank   = windowStackRank(pWindow);
+    bool      passedTarget = false;
+    for (const auto& w : Desktop::windowState()->windows()) {
+        if (w == pWindow) {
+            passedTarget = true;
+            continue;
+        }
+
+        if (!w || !w->mapped() || w->isHidden())
+            continue;
+
+        const int rank = windowStackRank(w);
+        if (rank < targetRank || (rank == targetRank && !passedTarget))
+            continue;
+
+        if (pMonitor && !Render::renderer()->shouldRenderWindow(w, pMonitor))
+            continue;
+
+        if (w->getFullWindowBoundingBox().containsPoint(pos))
+            return true;
+    }
+
+    return false;
+}
+
 void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
     if (m_session->m_type != SHARE_WINDOW || done() || SessionLock::CSessionLockManager::locked())
         return;
@@ -372,33 +437,28 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
 
     const auto NOW = Time::steadyNow();
 
-    // TODO: implement a monitor independent render mode to buffer that does this in CHyprRenderer::begin() or something like that
-    ctx.m_data.fbSize = m_bufferSize;
-    Render::renderer()->setProjectionType(ctx, Render::RPT_EXPORT);
-    ctx.m_data.transformDamage = false;
-    Render::renderer()->setViewport(0, 0, m_bufferSize.x, m_bufferSize.y);
+    Render::renderer()->prepareOffscreenRenderContext(ctx, m_bufferSize, true);
 
-    ctx.m_blockSurfaceFeedback = Render::renderer()->shouldRenderWindow(PWINDOW); // block the feedback to avoid spamming the surface if it's visible
+    const bool WINDOW_VISIBLE  = Render::renderer()->shouldRenderWindow(PWINDOW);
+    ctx.m_blockSurfaceFeedback = WINDOW_VISIBLE; // block the feedback to avoid spamming the surface if it's visible
     Render::renderer()->renderWindow(ctx, PWINDOW, PMONITOR, PWINDOW->presentation().renderPresentation(nullptr), NOW, false, Render::RENDER_PASS_ALL, true, true);
 
-    if (!m_overlayCursor)
+    if (!m_overlayCursor || !WINDOW_VISIBLE)
         return;
 
-    auto pointerSurfaceResource = Seat::mgr()->m_state.pointerFocus.lock();
-
-    if (!pointerSurfaceResource)
+    if (g_pMissionControl && g_pMissionControl->isActive())
         return;
 
-    auto pointerSurface = Desktop::View::CWLSurface::fromResource(pointerSurfaceResource);
-    if (!pointerSurface)
+    const auto pointerPos = Pointer::mgr()->position();
+    if (!PWINDOW->getFullWindowBoundingBox().containsPoint(pointerPos))
         return;
 
-    auto box = pointerSurface->getSurfaceBoxGlobal();
-    if (!box.has_value() || box->intersection(m_session->m_window->getFullWindowBoundingBox()).empty())
+    if (const auto pointerSurfaceResource = Seat::mgr() ? Seat::mgr()->m_state.pointerFocus.lock() : nullptr) {
+        if (windowForSurface(pointerSurfaceResource) != PWINDOW)
+            return;
+    } else if (isPointOccludedAboveWindow(PWINDOW, PMONITOR, pointerPos)) {
         return;
-
-    if (Desktop::focusState()->window() != m_session->m_window)
-        return;
+    }
 
     CRegion    fakeDamage    = {0, 0, INT16_MAX, INT16_MAX};
     const auto BLOCKFEEDBACK = std::exchange(ctx.m_blockSurfaceFeedback, false);

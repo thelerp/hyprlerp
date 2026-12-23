@@ -148,6 +148,7 @@ void CScreencopyFrame::shareFrame(CZwlrScreencopyFrameV1* pFrame, wl_resource* b
                 break;
             }
             case RESULT_NOT_COPIED:
+            case RESULT_BUFFER_CONSTRAINTS:
                 LOG(Log::ERR, "Frame share failed in {:x}", (uintptr_t)this);
                 m_resource->sendFailed();
                 break;

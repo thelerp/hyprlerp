@@ -148,6 +148,7 @@ void CToplevelExportFrame::shareFrame(wl_resource* buffer, bool ignoreDamage) {
                 break;
             }
             case RESULT_NOT_COPIED:
+            case RESULT_BUFFER_CONSTRAINTS:
                 LOG(Log::ERR, "Frame share failed in {:x}", (uintptr_t)this);
                 m_resource->sendFailed();
                 break;

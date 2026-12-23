@@ -23,9 +23,8 @@ namespace Event {
     class CEventBus;
 }
 
-// TODO: do screenshare damage
-
 class CWLPointerResource;
+struct SSurfaceState;
 
 namespace Screenshare {
     class CWorkspaceCaptureSource;
@@ -51,6 +50,7 @@ namespace Screenshare {
         RESULT_COPIED,
         RESULT_NOT_COPIED,
         RESULT_TIMESTAMP,
+        RESULT_BUFFER_CONSTRAINTS,
     };
 
     using FScreenshareCallback = std::function<void(eScreenshareResult result)>;
@@ -132,6 +132,16 @@ namespace Screenshare {
         void              stop();
 
         // constraints
+        struct SCursorConstraints {
+            DRMFormat format     = 0 /* DRM_FORMAT_INVALID */;
+            Vector2D  bufferSize = {};
+            Vector2D  hotspot    = {};
+            bool      valid      = false;
+        };
+
+        static SCursorConstraints resolveConstraints(const SP<Aquamarine::IBuffer>& buffer, const SP<Render::ITexture>& bufferTex, const SSurfaceState* surfaceState,
+                                                     const Vector2D& size, const Vector2D& hotspot);
+
         DRMFormat format() const;
         Vector2D  bufferSize() const;
         Vector2D  hotspot() const;
@@ -172,6 +182,7 @@ namespace Screenshare {
         bool copy();
         void render(Render::CRenderContext& ctx);
         void calculateConstraints();
+        void resetPendingFrame();
 
         friend class CScreenshareFrame;
         friend class CScreenshareManager;

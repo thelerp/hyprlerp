@@ -1252,7 +1252,10 @@ SP<Render::ITexture> CPointerManager::cursorTextureForImage(SCursorImageData& im
         return image.bufferTex;
     }
 
-    return m_currentCursorImage.surface ? m_currentCursorImage.surface->resource()->m_current.texture : nullptr;
+    if (const auto surf = m_currentCursorImage.surface.lock(); surf && surf->resource())
+        return surf->resource()->m_current.texture;
+
+    return nullptr;
 }
 
 static void wakeDpmsOnPointer(bool enabled = true) {
