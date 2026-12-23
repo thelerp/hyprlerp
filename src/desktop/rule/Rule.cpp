@@ -104,7 +104,12 @@ void IRule::registerMatch(eRuleProperty p, const std::string& s) {
         case RULE_MATCH_ENGINE_TAG: m_matchEngines[p] = makeUnique<CTagMatchEngine>(s); break;
     }
 
+    m_matchSpecs[p] = s;
     m_mask |= p;
+}
+
+const std::map<eRuleProperty, std::string>& IRule::matchSpecs() const {
+    return m_matchSpecs;
 }
 
 std::underlying_type_t<eRuleProperty> IRule::getPropertiesMask() {

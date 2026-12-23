@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <filesystem>
 #include <expected>
@@ -72,6 +73,19 @@ namespace Config {
         CONFIG_LUA,
     };
 
+    enum eConfigChangeFlags : uint32_t {
+        CONFIG_CHANGE_NONE       = 0,
+        CONFIG_CHANGE_MONITORS   = 1u << 0,
+        CONFIG_CHANGE_INPUT      = 1u << 1,
+        CONFIG_CHANGE_DECORATION = 1u << 2,
+        CONFIG_CHANGE_BLUR       = 1u << 3,
+        CONFIG_CHANGE_ANIMATIONS = 1u << 4,
+        CONFIG_CHANGE_XWAYLAND   = 1u << 5,
+        CONFIG_CHANGE_LAYOUT     = 1u << 6,
+        CONFIG_CHANGE_MISC       = 1u << 7,
+        CONFIG_CHANGE_ALL        = ~0u,
+    };
+
     const char* typeToString(eConfigManagerType t);
 
     // the history trackers have to listen before lua does, so lua handlers see up-to-date history
@@ -94,6 +108,9 @@ namespace Config {
         virtual void                             init()   = 0;
         virtual void                             reload() = 0;
         virtual std::string                      verify() = 0;
+        virtual uint32_t                         lastChangeMask() const {
+            return CONFIG_CHANGE_ALL;
+        }
 
         virtual int                              getDeviceInt(const std::string&, const std::string&, const std::string& fallback = "")    = 0;
         virtual float                            getDeviceFloat(const std::string&, const std::string&, const std::string& fallback = "")  = 0;

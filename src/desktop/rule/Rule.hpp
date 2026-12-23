@@ -6,8 +6,10 @@
 #include "../../helpers/time/Time.hpp"
 #include <vector>
 #include <unordered_map>
+#include <map>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace Desktop::Rule {
     enum eRuleProperty : uint32_t {
@@ -62,6 +64,7 @@ namespace Desktop::Rule {
         const std::string&                            execToken();
 
         const std::string&                            name();
+        const std::map<eRuleProperty, std::string>&   matchSpecs() const;
 
       protected:
         IRule(const std::string& name = "");
@@ -73,6 +76,7 @@ namespace Desktop::Rule {
 
         //
         std::unordered_map<eRuleProperty, UP<IMatchEngine>> m_matchEngines;
+        std::map<eRuleProperty, std::string>                m_matchSpecs;
 
       private:
         std::underlying_type_t<eRuleProperty> m_mask    = 0;

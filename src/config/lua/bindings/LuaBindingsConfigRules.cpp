@@ -714,7 +714,8 @@ static int hlWorkspaceRule(lua_State* L) {
 
     const auto RULE = Config::workspaceRuleMgr()->replaceOrAdd(std::move(wsRule));
 
-    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES | Config::Supplementary::REFRESH_WINDOW_STATES | Supplementary::REFRESH_LAYOUTS);
+    if (self->isDynamicParse())
+        Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES | Config::Supplementary::REFRESH_WINDOW_STATES | Supplementary::REFRESH_LAYOUTS);
 
     Objects::CLuaWorkspaceRule::push(L, RULE);
     return 1;
@@ -1049,7 +1050,8 @@ static int hlDevice(lua_State* L) {
         lua_pop(L, 1);
     }
 
-    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_INPUT_DEVICES);
+    if (self->isDynamicParse())
+        Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_INPUT_DEVICES);
 
     return 0;
 }
@@ -1113,7 +1115,8 @@ static int hlMonitor(lua_State* L) {
 
     Config::monitorRuleMgr()->add(std::move(parser.rule()));
 
-    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES);
+    if (self->isDynamicParse())
+        Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_MONITOR_STATES);
 
     return 0;
 }
@@ -1207,7 +1210,8 @@ static int hlWindowRule(lua_State* L) {
         lua_pop(L, 1);
     }
 
-    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_WINDOW_STATES);
+    if (self->isDynamicParse())
+        Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_WINDOW_STATES);
 
     Objects::CLuaWindowRule::push(L, rule);
     return 1;
@@ -1310,7 +1314,8 @@ static int hlLayerRule(lua_State* L) {
         lua_pop(L, 1);
     }
 
-    Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_RULES);
+    if (self->isDynamicParse())
+        Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_RULES);
 
     Objects::CLuaLayerRule::push(L, rule);
     return 1;

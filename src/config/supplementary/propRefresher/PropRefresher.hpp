@@ -26,8 +26,11 @@ namespace Config::Supplementary {
 
     class CPropRefresher : public Core::Manager<> {
       public:
-        void scheduleRefresh(PropRefreshBits reason);
-        int  executeScheduledRefreshImmediately();
+        void            scheduleRefresh(PropRefreshBits reason);
+        int             executeScheduledRefreshImmediately();
+        PropRefreshBits pendingRefreshBits() const {
+            return m_propsTripped;
+        }
 
       private:
         void            refreshProp(const bool execdAsScheduled);

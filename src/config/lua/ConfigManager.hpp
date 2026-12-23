@@ -60,6 +60,7 @@ namespace Config::Lua {
         virtual void                             init() override;
         virtual void                             reload() override;
         virtual std::string                      verify() override;
+        virtual uint32_t                         lastChangeMask() const override;
 
         virtual int                              getDeviceInt(const std::string&, const std::string&, const std::string& fallback = "") override;
         virtual float                            getDeviceFloat(const std::string&, const std::string&, const std::string& fallback = "") override;
@@ -137,6 +138,19 @@ namespace Config::Lua {
         std::unordered_map<std::string, SP<Desktop::Rule::CLayerRule>>  m_luaLayerRules;
 
       private:
+        struct SConfigDomainHashes {
+            uint64_t monitors   = 0;
+            uint64_t input      = 0;
+            uint64_t decoration = 0;
+            uint64_t blur       = 0;
+            uint64_t animations = 0;
+            uint64_t xwayland   = 0;
+            uint64_t layout     = 0;
+            uint64_t misc       = 0;
+        };
+
+        SConfigDomainHashes                          computeDomainHashes() const;
+        static uint32_t                              diffDomainHashes(const SConfigDomainHashes& prev, const SConfigDomainHashes& next);
         void                                         reinitLuaState();
         void                                         postConfigReload();
         void                                         registerValue(const char* name, SP<ILuaConfigValue>&& val);
@@ -161,6 +175,7 @@ namespace Config::Lua {
         bool                                         m_isParsingConfig                     = false;
         bool                                         m_isEvaluating                        = false;
         bool                                         m_isREPL                              = false;
+        uint32_t                                     m_lastChangeMask                      = CONFIG_CHANGE_ALL;
 
         std::string                                  m_mainConfigPath;
 

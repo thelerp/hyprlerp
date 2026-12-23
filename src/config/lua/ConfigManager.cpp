@@ -7,7 +7,9 @@
 #include "Emergency.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -37,6 +39,10 @@
 #include "../../layout/space/Space.hpp"
 #include "../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "../../render/Renderer.hpp"
+#include "../../render/decorations/ToolkitDecorationController.hpp"
+#include "../../render/decorations/ToolkitDecorationProvider.hpp"
+#include "../../animation/AnimationManager.hpp"
+#include "./layout/LuaLayoutProvider.hpp"
 #include "../../errorOverlay/Overlay.hpp"
 #include "../../xwayland/XWayland.hpp"
 #include "../../plugins/PluginSystem.hpp"
@@ -51,6 +57,158 @@ using namespace Config::Lua;
 using namespace Hyprutils::String;
 
 static uint64_t nextPluginLuaFnID = 0x10000;
+
+namespace {
+    constexpr uint64_t FNV_OFFSET = 14695981039346656037ULL;
+    constexpr uint64_t FNV_PRIME  = 1099511628211ULL;
+
+    void hashBytes(uint64_t& h, std::string_view sv) {
+        for (const unsigned char c : sv) {
+            h ^= c;
+            h *= FNV_PRIME;
+        }
+        h ^= 0xffULL;
+        h *= FNV_PRIME;
+    }
+
+    template <typename T>
+    void hashPod(uint64_t& h, const T& value) {
+        std::array<char, sizeof(T)> bytes{};
+        std::memcpy(bytes.data(), &value, sizeof(T));
+        hashBytes(h, std::string_view{bytes.data(), bytes.size()});
+    }
+
+    template <typename T>
+    void hashOptPod(uint64_t& h, const std::optional<T>& opt) {
+        hashPod(h, opt.has_value());
+        if (opt.has_value())
+            hashPod(h, *opt);
+    }
+
+    void hashOptString(uint64_t& h, const std::optional<std::string>& opt) {
+        hashPod(h, opt.has_value());
+        if (opt.has_value())
+            hashBytes(h, *opt);
+    }
+
+    void hashOptGap(uint64_t& h, const std::optional<Config::CCssGapData>& opt) {
+        hashPod(h, opt.has_value());
+        if (opt.has_value())
+            hashBytes(h, opt->toString());
+    }
+
+    void hashAlphaValue(uint64_t& h, const Desktop::Types::SAlphaValue& v) {
+        hashPod(h, v.alpha == 0.F ? 0.F : v.alpha);
+        hashPod(h, v.overridden);
+    }
+
+    void hashRuleBase(uint64_t& h, const SP<Desktop::Rule::IRule>& rule) {
+        hashBytes(h, rule->name());
+        hashPod(h, rule->isEnabled());
+        hashPod(h, rule->getPropertiesMask());
+        const auto& specs = rule->matchSpecs();
+        hashPod(h, specs.size());
+        for (const auto& [prop, val] : specs) {
+            hashPod(h, prop);
+            hashBytes(h, val);
+        }
+    }
+
+    void hashWindowRuleEffect(uint64_t& h, const Desktop::Rule::SWindowRuleEffect& eff) {
+        hashPod(h, eff.key);
+        hashBytes(h, eff.raw);
+        hashPod(h, eff.value.index());
+        std::visit(
+            [&h](const auto& val) {
+                using T = std::decay_t<decltype(val)>;
+                if constexpr (std::is_same_v<T, std::monostate>) {
+                    ;
+                } else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, int64_t>) {
+                    hashPod(h, val);
+                } else if constexpr (std::is_same_v<T, float>) {
+                    hashPod(h, val == 0.F ? 0.F : val);
+                } else if constexpr (std::is_same_v<T, std::string>) {
+                    hashBytes(h, val);
+                } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+                    hashPod(h, val.size());
+                    for (const auto& s : val)
+                        hashBytes(h, s);
+                } else if constexpr (std::is_same_v<T, Desktop::Rule::SFullscreenStateRule>) {
+                    hashPod(h, val.internal);
+                    hashOptPod(h, val.client);
+                } else if constexpr (std::is_same_v<T, Desktop::Rule::SOpacityRule>) {
+                    hashAlphaValue(h, val.alpha);
+                    hashAlphaValue(h, val.alphaInactive);
+                    hashAlphaValue(h, val.alphaFullscreen);
+                } else if constexpr (std::is_same_v<T, Desktop::Rule::SBorderColorRule>) {
+                    hashPod(h, val.active.has_value());
+                    if (val.active.has_value())
+                        hashBytes(h, val.active->toString());
+                    hashPod(h, val.inactive.has_value());
+                    if (val.inactive.has_value())
+                        hashBytes(h, val.inactive->toString());
+                } else if constexpr (std::is_same_v<T, Math::SExpressionVec2> || std::is_same_v<T, Config::CCornersData>) {
+                    hashBytes(h, val.toString());
+                } else if constexpr (std::is_same_v<T, Desktop::Rule::STypedRuleValue>) {
+                    hashPod(h, val.parsed != nullptr);
+                    if (val.parsed)
+                        hashBytes(h, val.parsed->toString());
+                }
+            },
+            eff.value);
+    }
+
+    void hashLayerRuleEffect(uint64_t& h, const Desktop::Rule::SLayerRuleEffect& eff) {
+        hashPod(h, eff.key);
+        hashBytes(h, eff.raw);
+        hashPod(h, eff.value.index());
+        std::visit(
+            [&h](const auto& val) {
+                using T = std::decay_t<decltype(val)>;
+                if constexpr (std::is_same_v<T, std::monostate>) {
+                    ;
+                } else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, int64_t>) {
+                    hashPod(h, val);
+                } else if constexpr (std::is_same_v<T, float>) {
+                    hashPod(h, val == 0.F ? 0.F : val);
+                } else if constexpr (std::is_same_v<T, std::string>) {
+                    hashBytes(h, val);
+                } else if constexpr (std::is_same_v<T, Desktop::Rule::STypedRuleValue>) {
+                    hashPod(h, val.parsed != nullptr);
+                    if (val.parsed)
+                        hashBytes(h, val.parsed->toString());
+                }
+            },
+            eff.value);
+    }
+
+    eConfigChangeFlags classifyConfigDomain(std::string_view key) {
+        if (key == "misc.vrr")
+            return CONFIG_CHANGE_MONITORS;
+
+        if (key.starts_with("input.") || key.starts_with("device.") || key.starts_with("gestures.") || key.starts_with("cursor.") || key.starts_with("input_capture."))
+            return CONFIG_CHANGE_INPUT;
+
+        if (key.starts_with("decoration.blur.") || key.starts_with("decoration.lerp_liquid."))
+            return CONFIG_CHANGE_BLUR;
+
+        if (key.starts_with("decoration.") || key.starts_with("general.border") || key.starts_with("general.col.") || key.starts_with("group.col.") ||
+            key.starts_with("group.groupbar."))
+            return CONFIG_CHANGE_DECORATION;
+
+        if (key.starts_with("animations."))
+            return CONFIG_CHANGE_ANIMATIONS;
+
+        if (key.starts_with("xwayland."))
+            return CONFIG_CHANGE_XWAYLAND;
+
+        if (key.starts_with("general.gaps") || key == "general.float_gaps" || key == "general.layout" || key.starts_with("layout.") || key.starts_with("dwindle.") ||
+            key.starts_with("master.") || key.starts_with("scrolling."))
+            return CONFIG_CHANGE_LAYOUT;
+
+        return CONFIG_CHANGE_MISC;
+    }
+}
 
 //
 static bool isValidLuaIdentifier(const std::string& value) {
@@ -618,8 +776,307 @@ void CConfigManager::init() {
     reload();
 }
 
+uint32_t CConfigManager::lastChangeMask() const {
+    return m_lastChangeMask;
+}
+
+CConfigManager::SConfigDomainHashes CConfigManager::computeDomainHashes() const {
+    SConfigDomainHashes hashes{
+        .monitors   = FNV_OFFSET,
+        .input      = FNV_OFFSET,
+        .decoration = FNV_OFFSET,
+        .blur       = FNV_OFFSET,
+        .animations = FNV_OFFSET,
+        .xwayland   = FNV_OFFSET,
+        .layout     = FNV_OFFSET,
+        .misc       = FNV_OFFSET,
+    };
+
+    auto hashSlot = [&](eConfigChangeFlags flag) -> uint64_t& {
+        switch (flag) {
+            case CONFIG_CHANGE_MONITORS: return hashes.monitors;
+            case CONFIG_CHANGE_INPUT: return hashes.input;
+            case CONFIG_CHANGE_DECORATION: return hashes.decoration;
+            case CONFIG_CHANGE_BLUR: return hashes.blur;
+            case CONFIG_CHANGE_ANIMATIONS: return hashes.animations;
+            case CONFIG_CHANGE_XWAYLAND: return hashes.xwayland;
+            case CONFIG_CHANGE_LAYOUT: return hashes.layout;
+            default: return hashes.misc;
+        }
+    };
+
+    std::vector<std::pair<std::string_view, ILuaConfigValue*>> sortedValues;
+    sortedValues.reserve(m_configValues.size());
+    for (const auto& [key, val] : m_configValues) {
+        if (val)
+            sortedValues.emplace_back(key, val.get());
+    }
+    std::ranges::sort(sortedValues, [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    for (const auto& [key, val] : sortedValues) {
+        auto& slot = hashSlot(classifyConfigDomain(key));
+        hashBytes(slot, key);
+        hashBytes(slot, val->toString());
+    }
+
+    if (Config::monitorRuleMgr()) {
+        const auto& rules = Config::monitorRuleMgr()->all();
+        hashPod(hashes.monitors, rules.size());
+        for (const auto& rule : rules) {
+            hashBytes(hashes.monitors, rule.m_name);
+            hashPod(hashes.monitors, rule.m_autoDir);
+            hashPod(hashes.monitors, rule.m_resolution.x);
+            hashPod(hashes.monitors, rule.m_resolution.y);
+            hashPod(hashes.monitors, rule.m_offset.x);
+            hashPod(hashes.monitors, rule.m_offset.y);
+            hashPod(hashes.monitors, rule.m_scale);
+            hashPod(hashes.monitors, rule.m_refreshRate);
+            hashPod(hashes.monitors, rule.m_disabled);
+            hashPod(hashes.monitors, rule.m_transform);
+            hashBytes(hashes.monitors, rule.m_mirrorOf);
+            hashPod(hashes.monitors, rule.m_enable10bit);
+            hashPod(hashes.monitors, rule.m_cmType);
+            hashPod(hashes.monitors, rule.m_sdrEotf);
+            hashPod(hashes.monitors, rule.m_sdrSaturation);
+            hashPod(hashes.monitors, rule.m_sdrBrightness);
+            hashPod(hashes.monitors, rule.m_reservedArea.top());
+            hashPod(hashes.monitors, rule.m_reservedArea.right());
+            hashPod(hashes.monitors, rule.m_reservedArea.bottom());
+            hashPod(hashes.monitors, rule.m_reservedArea.left());
+            hashBytes(hashes.monitors, rule.m_iccFile);
+            hashPod(hashes.monitors, rule.m_supportsWideColor);
+            hashPod(hashes.monitors, rule.m_supportsHDR);
+            hashPod(hashes.monitors, rule.m_sdrMinLuminance);
+            hashPod(hashes.monitors, rule.m_sdrMaxLuminance);
+            hashPod(hashes.monitors, rule.m_minLuminance);
+            hashPod(hashes.monitors, rule.m_maxLuminance);
+            hashPod(hashes.monitors, rule.m_maxAvgLuminance);
+            hashOptPod(hashes.monitors, rule.m_vrr);
+            hashPod(hashes.monitors, rule.m_drmMode.clock);
+            hashPod(hashes.monitors, rule.m_drmMode.hdisplay);
+            hashPod(hashes.monitors, rule.m_drmMode.hsync_start);
+            hashPod(hashes.monitors, rule.m_drmMode.hsync_end);
+            hashPod(hashes.monitors, rule.m_drmMode.htotal);
+            hashPod(hashes.monitors, rule.m_drmMode.hskew);
+            hashPod(hashes.monitors, rule.m_drmMode.vdisplay);
+            hashPod(hashes.monitors, rule.m_drmMode.vsync_start);
+            hashPod(hashes.monitors, rule.m_drmMode.vsync_end);
+            hashPod(hashes.monitors, rule.m_drmMode.vtotal);
+            hashPod(hashes.monitors, rule.m_drmMode.vscan);
+            hashPod(hashes.monitors, rule.m_drmMode.vrefresh);
+            hashPod(hashes.monitors, rule.m_drmMode.flags);
+            hashPod(hashes.monitors, rule.m_drmMode.type);
+            hashBytes(hashes.monitors, std::string_view{rule.m_drmMode.name, strnlen(rule.m_drmMode.name, DRM_DISPLAY_MODE_LEN)});
+        }
+    }
+
+    if (!m_deviceConfigs.empty()) {
+        std::vector<std::string_view> devNames;
+        devNames.reserve(m_deviceConfigs.size());
+        for (const auto& [devName, _] : m_deviceConfigs)
+            devNames.emplace_back(devName);
+        std::ranges::sort(devNames);
+
+        for (const auto devName : devNames) {
+            hashBytes(hashes.input, devName);
+            const auto&                                                devCfg = m_deviceConfigs.at(std::string{devName});
+            std::vector<std::pair<std::string_view, ILuaConfigValue*>> fields;
+            fields.reserve(devCfg.values.size());
+            for (const auto& [fieldName, val] : devCfg.values) {
+                if (val)
+                    fields.emplace_back(fieldName, val.get());
+            }
+            std::ranges::sort(fields, [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [fieldName, val] : fields) {
+                hashBytes(hashes.input, fieldName);
+                hashPod(hashes.input, val->setByUser());
+                hashBytes(hashes.input, val->toString());
+            }
+        }
+    }
+
+    if (Config::animationTree()) {
+        const auto& anims = Config::animationTree()->getAnimationConfig();
+        std::vector<std::pair<std::string_view, const Hyprutils::Animation::SAnimationPropertyConfig*>> sortedAnims;
+        sortedAnims.reserve(anims.size());
+        for (const auto& [name, cfg] : anims) {
+            if (cfg)
+                sortedAnims.emplace_back(name, cfg.get());
+        }
+        std::ranges::sort(sortedAnims, [](const auto& a, const auto& b) { return a.first < b.first; });
+
+        for (const auto& [name, cfg] : sortedAnims) {
+            hashBytes(hashes.animations, name);
+            hashPod(hashes.animations, cfg->overridden);
+            hashPod(hashes.animations, cfg->internalEnabled);
+            hashPod(hashes.animations, cfg->internalSpeed);
+            hashBytes(hashes.animations, cfg->internalBezier);
+            hashBytes(hashes.animations, cfg->internalStyle);
+        }
+    }
+
+    if (Animation::mgr()) {
+        const auto& beziers = Animation::mgr()->getAllBeziers();
+        std::vector<std::pair<std::string_view, const Hyprutils::Animation::CBezierCurve*>> sortedBeziers;
+        sortedBeziers.reserve(beziers.size());
+        for (const auto& [name, curve] : beziers)
+            sortedBeziers.emplace_back(name, curve.get());
+        std::ranges::sort(sortedBeziers, [](const auto& a, const auto& b) { return a.first < b.first; });
+
+        hashPod(hashes.animations, sortedBeziers.size());
+        for (const auto& [name, curve] : sortedBeziers) {
+            hashBytes(hashes.animations, name);
+            if (!curve) {
+                hashPod(hashes.animations, false);
+                continue;
+            }
+            hashPod(hashes.animations, true);
+            const auto& pts = curve->getControlPoints();
+            hashPod(hashes.animations, pts.size());
+            for (const auto& pt : pts) {
+                hashPod(hashes.animations, pt.x == 0.0 ? 0.0 : pt.x);
+                hashPod(hashes.animations, pt.y == 0.0 ? 0.0 : pt.y);
+            }
+        }
+    }
+
+    if (Config::workspaceRuleMgr()) {
+        const auto& wsRules = Config::workspaceRuleMgr()->getAllWorkspaceRules();
+        uint64_t    wsHash  = FNV_OFFSET;
+        hashPod(wsHash, wsRules.size());
+        for (const auto& r : wsRules) {
+            if (!r)
+                continue;
+            hashPod(wsHash, r->isEnabled());
+            hashBytes(wsHash, r->m_monitor);
+            hashBytes(wsHash, r->m_workspaceString);
+            hashOptPod(wsHash, r->m_isDefault);
+            hashOptPod(wsHash, r->m_isPersistent);
+            hashOptGap(wsHash, r->m_gapsIn);
+            hashOptGap(wsHash, r->m_gapsOut);
+            hashOptGap(wsHash, r->m_floatGaps);
+            hashOptPod(wsHash, r->m_borderSize);
+            hashOptPod(wsHash, r->m_decorate);
+            hashOptPod(wsHash, r->m_noRounding);
+            hashOptPod(wsHash, r->m_noBorder);
+            hashOptPod(wsHash, r->m_noShadow);
+            hashOptString(wsHash, r->m_onCreatedEmptyRunCmd);
+            hashOptString(wsHash, r->m_defaultName);
+            hashOptString(wsHash, r->m_layout);
+            hashPod(wsHash, r->m_layoutopts.size());
+            for (const auto& [k, v] : r->m_layoutopts) {
+                hashBytes(wsHash, k);
+                hashBytes(wsHash, v);
+            }
+            hashOptString(wsHash, r->m_animationStyle);
+        }
+        hashPod(hashes.layout, wsHash);
+        hashPod(hashes.monitors, wsHash);
+    }
+
+    if (Desktop::Rule::ruleEngine()) {
+        uint64_t winRulesHash   = FNV_OFFSET;
+        uint64_t layerRulesHash = FNV_OFFSET;
+        size_t   winRuleCount   = 0;
+        size_t   layerRuleCount = 0;
+
+        for (const auto& rule : Desktop::Rule::ruleEngine()->rules()) {
+            if (!rule || rule->isExecRule())
+                continue;
+
+            if (rule->type() == Desktop::Rule::RULE_TYPE_WINDOW) {
+                ++winRuleCount;
+                const auto winRule = reinterpretPointerCast<Desktop::Rule::CWindowRule>(rule);
+                hashRuleBase(winRulesHash, rule);
+                const auto& effects = winRule->effects();
+                hashPod(winRulesHash, effects.size());
+                for (const auto& eff : effects)
+                    hashWindowRuleEffect(winRulesHash, eff);
+            } else if (rule->type() == Desktop::Rule::RULE_TYPE_LAYER) {
+                ++layerRuleCount;
+                const auto layerRule = reinterpretPointerCast<Desktop::Rule::CLayerRule>(rule);
+                hashRuleBase(layerRulesHash, rule);
+                const auto& effects = layerRule->effects();
+                hashPod(layerRulesHash, effects.size());
+                for (const auto& eff : effects)
+                    hashLayerRuleEffect(layerRulesHash, eff);
+            }
+        }
+
+        hashPod(winRulesHash, winRuleCount);
+        hashPod(hashes.decoration, winRulesHash);
+        hashPod(hashes.layout, winRulesHash);
+
+        hashPod(layerRulesHash, layerRuleCount);
+        hashPod(hashes.decoration, layerRulesHash);
+    }
+
+    {
+        std::vector<std::string_view> decoNames;
+        decoNames.reserve(m_luaDecorations.size());
+        for (const auto& name : m_luaDecorations)
+            decoNames.emplace_back(name);
+        std::ranges::sort(decoNames);
+
+        hashPod(hashes.decoration, decoNames.size());
+        for (const auto name : decoNames) {
+            hashBytes(hashes.decoration, name);
+            if (Toolkit::decorations()) {
+                if (const auto* prov = Toolkit::decorations()->provider(std::string{name})) {
+                    const auto& spec = prov->spec();
+                    hashPod(hashes.decoration, spec.edge);
+                    hashPod(hashes.decoration, spec.size);
+                    hashPod(hashes.decoration, spec.priority);
+                    hashPod(hashes.decoration, spec.reserved);
+                    hashPod(hashes.decoration, spec.layer);
+                    hashPod(hashes.decoration, spec.input);
+                }
+            }
+        }
+    }
+
+    {
+        std::vector<std::string_view> layoutNames;
+        layoutNames.reserve(m_luaLayoutProviders.size());
+        for (const auto& prov : m_luaLayoutProviders) {
+            if (prov)
+                layoutNames.emplace_back(prov->name);
+        }
+        std::ranges::sort(layoutNames);
+
+        hashPod(hashes.layout, layoutNames.size());
+        for (const auto name : layoutNames)
+            hashBytes(hashes.layout, name);
+    }
+
+    return hashes;
+}
+
+uint32_t CConfigManager::diffDomainHashes(const SConfigDomainHashes& prev, const SConfigDomainHashes& next) {
+    uint32_t mask = CONFIG_CHANGE_NONE;
+    if (prev.monitors != next.monitors)
+        mask |= CONFIG_CHANGE_MONITORS;
+    if (prev.input != next.input)
+        mask |= CONFIG_CHANGE_INPUT;
+    if (prev.decoration != next.decoration)
+        mask |= CONFIG_CHANGE_DECORATION;
+    if (prev.blur != next.blur)
+        mask |= CONFIG_CHANGE_BLUR;
+    if (prev.animations != next.animations)
+        mask |= CONFIG_CHANGE_ANIMATIONS;
+    if (prev.xwayland != next.xwayland)
+        mask |= CONFIG_CHANGE_XWAYLAND;
+    if (prev.layout != next.layout)
+        mask |= CONFIG_CHANGE_LAYOUT;
+    if (prev.misc != next.misc)
+        mask |= CONFIG_CHANGE_MISC;
+    return mask;
+}
+
 void CConfigManager::reload() {
     Event::bus()->m_events.config.preReload.emit();
+
+    const SConfigDomainHashes preHashes = m_isFirstLaunch ? SConfigDomainHashes{} : computeDomainHashes();
 
     Hyprutils::Utils::CScopeGuard x([this] {
         m_isParsingConfig = false;
@@ -679,11 +1136,13 @@ void CConfigManager::reload() {
 
     if (!phase1Load()) {
         m_lastConfigVerificationWasSuccessful = false;
+        m_lastChangeMask                      = m_isFirstLaunch ? CONFIG_CHANGE_ALL : CONFIG_CHANGE_NONE;
         postConfigReload();
         return;
     }
 
     // phase 2: syntax is valid, reset and load.
+    const bool hadPendingMonitorReload = Config::monitorRuleMgr() && Config::monitorRuleMgr()->reloadScheduled();
     Config::animationTree()->reset();
     Config::workspaceRuleMgr()->clear();
     Config::monitorRuleMgr()->clear();
@@ -709,6 +1168,7 @@ void CConfigManager::reload() {
     // restart phase 1 load, because our state is gone now.
     if (!phase1Load()) {
         m_lastConfigVerificationWasSuccessful = false;
+        m_lastChangeMask                      = m_isFirstLaunch ? CONFIG_CHANGE_ALL : diffDomainHashes(preHashes, computeDomainHashes());
         postConfigReload();
         return;
     }
@@ -740,6 +1200,14 @@ void CConfigManager::reload() {
     // promptly release pause leases from dropped references
     lua_gc(m_lua, LUA_GCCOLLECT, 0);
 
+    if (m_isFirstLaunch)
+        m_lastChangeMask = CONFIG_CHANGE_ALL;
+    else
+        m_lastChangeMask = diffDomainHashes(preHashes, computeDomainHashes());
+
+    if (!m_isFirstLaunch && !hadPendingMonitorReload && (m_lastChangeMask & CONFIG_CHANGE_MONITORS) == 0 && Config::monitorRuleMgr())
+        Config::monitorRuleMgr()->cancelScheduledReload();
+
     postConfigReload();
 }
 
@@ -750,8 +1218,10 @@ void CConfigManager::postConfigReload() {
     static auto PENABLESTDOUT   = CConfigValue<Config::INTEGER>("debug.enable_stdout_logs");
     static auto PAUTOGENERATED  = CConfigValue<Config::INTEGER>("autogenerated");
 
-    for (auto const& w : Desktop::windowState()->windows()) {
-        w->presentation().uncacheDecorations();
+    if ((m_lastChangeMask & (CONFIG_CHANGE_DECORATION | CONFIG_CHANGE_BLUR | CONFIG_CHANGE_LAYOUT | CONFIG_CHANGE_MONITORS)) != 0 && Desktop::windowState()) {
+        for (auto const& w : Desktop::windowState()->windows()) {
+            w->presentation().uncacheDecorations();
+        }
     }
 
     const bool emergencyModeTripped = !m_errors.empty() && Keybinds::mgr()->registry().empty();
@@ -796,31 +1266,36 @@ void CConfigManager::postConfigReload() {
     // not on first launch because monitors might not exist yet
     // and they'll be taken care of in the newMonitor event
     if (!m_isFirstLaunch) {
-        // check
-        Config::monitorRuleMgr()->scheduleReload();
-        Config::monitorRuleMgr()->ensureMonitorStatus();
-        Config::monitorRuleMgr()->ensureVRR();
+        if ((m_lastChangeMask & CONFIG_CHANGE_MONITORS) != 0 && Config::monitorRuleMgr()) {
+            Config::monitorRuleMgr()->scheduleReload();
+            Config::monitorRuleMgr()->ensureMonitorStatus();
+            Config::monitorRuleMgr()->ensureVRR();
+        }
 
         // splash options can change without a monitor rule change, re-render it lazily
-        for (const auto& m : State::monitorState()->allMonitors()) {
-            if (!m)
-                continue;
+        if ((m_lastChangeMask & (CONFIG_CHANGE_MONITORS | CONFIG_CHANGE_MISC)) != 0 && State::monitorState()) {
+            for (const auto& m : State::monitorState()->allMonitors()) {
+                if (!m)
+                    continue;
 
-            m->m_splash.reset();
+                m->m_splash.reset();
+            }
         }
     }
 
 #ifndef NO_XWAYLAND
-    Core::compositor()->m_wantsXwayland = *PXWAYLAND;
-    // enable/disable xwayland usage
-    if (!m_isFirstLaunch &&
-        XWayland::
-            xwayland() /* XWayland has to be initialized by Core::CCompositor::initManagers for this to make sense, and it doesn't have to be (e.g. very early plugin load) */) {
-        bool prevEnabledXwayland = XWayland::xwayland()->enabled();
-        if (Core::compositor()->m_wantsXwayland != prevEnabledXwayland)
-            XWayland::xwayland() = makeUnique<XWayland::CXWayland>(Core::compositor()->m_wantsXwayland);
-    } else
+    if (m_isFirstLaunch || (m_lastChangeMask & CONFIG_CHANGE_XWAYLAND) != 0) {
         Core::compositor()->m_wantsXwayland = *PXWAYLAND;
+        // enable/disable xwayland usage
+        if (!m_isFirstLaunch &&
+            XWayland::
+                xwayland() /* XWayland has to be initialized by Core::CCompositor::initManagers for this to make sense, and it doesn't have to be (e.g. very early plugin load) */) {
+            bool prevEnabledXwayland = XWayland::xwayland()->enabled();
+            if (Core::compositor()->m_wantsXwayland != prevEnabledXwayland)
+                XWayland::xwayland() = makeUnique<XWayland::CXWayland>(Core::compositor()->m_wantsXwayland);
+        } else
+            Core::compositor()->m_wantsXwayland = *PXWAYLAND;
+    }
 #endif
 
     if (*PMANUALCRASH && !m_manualCrashInitiated) {
@@ -841,7 +1316,24 @@ void CConfigManager::postConfigReload() {
 
     handlePluginLoads();
 
-    Config::Supplementary::refresher()->scheduleRefresh(Supplementary::REFRESH_ALL);
+    if (Config::Supplementary::refresher()) {
+        Supplementary::PropRefreshBits refreshBits = Supplementary::REFRESH_CONFIG_WATCHER;
+        if (m_isFirstLaunch) {
+            refreshBits = Supplementary::REFRESH_ALL;
+        } else {
+            if (m_lastChangeMask & CONFIG_CHANGE_MONITORS)
+                refreshBits |= Supplementary::REFRESH_MONITOR_STATES;
+            if (m_lastChangeMask & CONFIG_CHANGE_INPUT)
+                refreshBits |= Supplementary::REFRESH_INPUT_DEVICES | Supplementary::REFRESH_CURSOR_ZOOMS;
+            if (m_lastChangeMask & CONFIG_CHANGE_BLUR)
+                refreshBits |= Supplementary::REFRESH_BLUR_FB;
+            if (m_lastChangeMask & CONFIG_CHANGE_DECORATION)
+                refreshBits |= Supplementary::REFRESH_WINDOW_STATES | Supplementary::REFRESH_SCREEN_SHADER | Supplementary::REFRESH_GRADIENTS_GROUPBAR | Supplementary::REFRESH_BLUR_FB;
+            if (m_lastChangeMask & CONFIG_CHANGE_LAYOUT)
+                refreshBits |= Supplementary::REFRESH_LAYOUTS | Supplementary::REFRESH_WINDOW_STATES;
+        }
+        Config::Supplementary::refresher()->scheduleRefresh(refreshBits);
+    }
 
     Event::bus()->m_events.config.reloaded.emit();
     if (!Core::compositor()->m_onlyConfigVerification && IPC::Socket2::sock())

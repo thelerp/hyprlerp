@@ -5,12 +5,14 @@
 #include "../../desktop/view/window/WindowSwallowController.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../output/MonitorScale.hpp"
+#include "../../output/OutputPreviewManager.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../render/decorations/CHyprBorderDecoration.hpp"
 #include "workspace/AbstractWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -2164,6 +2166,133 @@ static std::string lerpDockRectRequest(eHyprCtlOutputFormat, std::string args) {
     return busy ? "ok:1" : "ok:0";
 }
 
+template <typename T>
+static std::optional<T> parseStrictInt(std::string_view sv) {
+    if (sv.empty())
+        return std::nullopt;
+    T          value{};
+    const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), value);
+    if (ec != std::errc{} || ptr != sv.data() + sv.size())
+        return std::nullopt;
+    return value;
+}
+
+static std::string previewOutputsRequest(eHyprCtlOutputFormat format, std::string request) {
+    auto formatErr = [format](std::string_view msg) -> std::string {
+        if (format == FORMAT_JSON)
+            return std::format(R"({{"ok": false, "error": "{}"}})", escapeJSONStrings(std::string{msg}));
+        return std::string{msg};
+    };
+
+    constexpr std::string_view CMD = "previewoutputs";
+    if (!request.starts_with(CMD) || (request.size() > CMD.size() && request[CMD.size()] != ' ' && request[CMD.size()] != '\t'))
+        return formatErr("invalid request");
+
+    std::string rest = trim(request.substr(CMD.size()));
+    if (rest.empty())
+        return formatErr("not enough args");
+
+    const size_t firstSpace = rest.find_first_of(" \t");
+    if (firstSpace == std::string::npos)
+        return formatErr("not enough args");
+
+    const auto timeoutToken = std::string_view{rest}.substr(0, firstSpace);
+    const auto timeoutMs    = parseStrictInt<int64_t>(timeoutToken);
+    if (!timeoutMs.has_value())
+        return formatErr("invalid timeout");
+
+    const std::string rulesSpec = trim(rest.substr(firstSpace + 1));
+    if (rulesSpec.empty())
+        return formatErr("not enough args");
+
+    const auto parsedRules = Monitor::parseMonitorRuleList(rulesSpec);
+    if (!parsedRules)
+        return formatErr(parsedRules.error());
+
+    const int64_t cappedTimeoutMs = *timeoutMs > Monitor::COutputPreviewManager::MAX_PREVIEW_TIMEOUT.count() ? Monitor::COutputPreviewManager::MAX_PREVIEW_TIMEOUT.count() : *timeoutMs;
+    const auto    res             = Monitor::ensureOutputPreviewMgr()->beginPreview(*parsedRules, std::chrono::milliseconds{cappedTimeoutMs});
+    if (!res.ok)
+        return formatErr(res.error);
+
+    if (format == FORMAT_JSON)
+        return std::format(R"({{"ok": true, "id": {}}})", res.id);
+
+    return std::format("ok {}", res.id);
+}
+
+static std::string confirmOutputsRequest(eHyprCtlOutputFormat format, std::string request) {
+    auto formatErr = [format](std::string_view msg) -> std::string {
+        if (format == FORMAT_JSON)
+            return std::format(R"({{"ok": false, "error": "{}"}})", escapeJSONStrings(std::string{msg}));
+        return std::string{msg};
+    };
+
+    CVarList vars(request, 0, ' ');
+    if (vars[0] != "confirmoutputs")
+        return formatErr("invalid request");
+    if (vars.size() < 2)
+        return formatErr("not enough args");
+
+    const auto id = parseStrictInt<uint64_t>(vars[1]);
+    if (!id.has_value() || *id == 0)
+        return formatErr("invalid preview id");
+
+    auto*      mgr = Monitor::outputPreviewMgr().get();
+    const bool ok  = mgr && mgr->confirmPreview(*id);
+    if (!ok)
+        return formatErr("unknown or expired preview id");
+
+    return format == FORMAT_JSON ? R"({"ok": true})" : "ok";
+}
+
+static std::string cancelOutputsRequest(eHyprCtlOutputFormat format, std::string request) {
+    auto formatErr = [format](std::string_view msg) -> std::string {
+        if (format == FORMAT_JSON)
+            return std::format(R"({{"ok": false, "error": "{}"}})", escapeJSONStrings(std::string{msg}));
+        return std::string{msg};
+    };
+
+    CVarList vars(request, 0, ' ');
+    if (vars[0] != "canceloutputs")
+        return formatErr("invalid request");
+    auto* mgr = Monitor::outputPreviewMgr().get();
+
+    if (vars.size() >= 2 && !vars[1].empty()) {
+        const auto id = parseStrictInt<uint64_t>(vars[1]);
+        if (!id.has_value() || *id == 0)
+            return formatErr("invalid preview id");
+
+        if (!mgr || !mgr->cancelPreview(*id))
+            return formatErr("unknown or expired preview id");
+
+        return format == FORMAT_JSON ? R"({"ok": true})" : "ok";
+    }
+
+    if (!mgr || !mgr->cancelActivePreview())
+        return formatErr("no active output preview");
+
+    return format == FORMAT_JSON ? R"({"ok": true})" : "ok";
+}
+
+static std::string outputPreviewStatusRequest(eHyprCtlOutputFormat format, std::string) {
+    auto*          mgr         = Monitor::outputPreviewMgr().get();
+    const bool     active      = mgr && mgr->active();
+    const uint64_t id          = active ? mgr->activePreviewId() : 0;
+    const int64_t  remainingMs = active ? mgr->remainingMs() : 0;
+
+    if (format == FORMAT_JSON) {
+        return std::format(R"#({{
+    "active": {},
+    "id": {},
+    "remainingMs": {}
+}}
+)#",
+                           active ? "true" : "false", id, remainingMs);
+    }
+
+    return std::format("active: {}\nid: {}\nremaining_ms: {}\n", active ? "yes" : "no", id, remainingMs);
+}
+
 template <typename F>
 static SCommand legacyCommand(std::string name, eCommandMatch match, F handler) {
     return SCommand{
@@ -2202,6 +2331,10 @@ void IPC::Socket1::registerBuiltinCommands(CSocket1& socket) {
     socket.registerCommand(legacyCommand("deprecated-config", COMMAND_MATCH_EXACT, deprecatedConfigRequest));
     socket.registerCommand(legacyCommand("lerp-liquid-stats", COMMAND_MATCH_EXACT, lerpLiquidStatsRequest));
     socket.registerCommand(legacyCommand("lerpdockrect", COMMAND_MATCH_PREFIX, lerpDockRectRequest));
+    socket.registerCommand(legacyCommand("outputpreviewstatus", COMMAND_MATCH_EXACT, outputPreviewStatusRequest));
+    socket.registerCommand(legacyCommand("previewoutputs", COMMAND_MATCH_PREFIX, previewOutputsRequest));
+    socket.registerCommand(legacyCommand("confirmoutputs", COMMAND_MATCH_PREFIX, confirmOutputsRequest));
+    socket.registerCommand(legacyCommand("canceloutputs", COMMAND_MATCH_PREFIX, cancelOutputsRequest));
 
     socket.registerCommand(legacyCommand("reloadshaders", COMMAND_MATCH_PREFIX, reloadShaders));
     socket.registerCommand(legacyCommand("monitors", COMMAND_MATCH_PREFIX, monitorsRequest));
