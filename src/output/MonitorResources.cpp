@@ -5,12 +5,17 @@
 #include "../render/SceneResources.hpp"
 #include "../render/OpenGL.hpp"
 #include "../config/ConfigValue.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <limits>
 
 using namespace Monitor;
 using namespace NColorManagement;
+
+static Vector2D blurFBSize(const Vector2D& size) {
+    return {sc<double>(std::max(1, sc<int>(size.x) / 2)), sc<double>(std::max(1, sc<int>(size.y) / 2))};
+}
 
 static void prepareWorkBufferRelease() {
     // Timer expiry also runs when no frame has made the rendering context current.
@@ -30,7 +35,9 @@ CMonitorResources::CMonitorResources(WP<CMonitor> monitor, DRMFormat format, Vec
         },
         prepareWorkBufferRelease, std::numeric_limits<uint64_t>::max()),
     m_sizedWorkBuffers([this] { return Render::renderer()->createFB(std::format("Monitor {} sized workbuffer", m_monitor->m_name)); }, prepareWorkBufferRelease) {
-    initFB(m_blurFB);
+    const auto blurSize = blurFBSize(m_size);
+    m_blurFB->alloc(blurSize.x, blurSize.y, m_drmFormat);
+    m_blurFB->setImageDescription(m_imageDescription);
     monitor->m_blurFBDirty = true;
     m_sceneResources       = makeShared<Render::CSceneResources>(monitor);
 }
@@ -188,28 +195,21 @@ void CMonitorResources::refreshBlurFB() {
     // TODO: this is super naive. It does free VRAM, but I don't want to make an auto-initializing wrapper
     // for now and this is good enough.
     if (!*PBLURENABLED) {
-        m_blurFB->addStencil(nullptr);
         m_blurFB->alloc(1, 1, m_drmFormat);
     } else {
-        m_blurFB->addStencil(m_stencilTex);
-        m_blurFB->alloc(m_size.x, m_size.y, m_drmFormat);
+        const auto blurSize = blurFBSize(m_size);
+        m_blurFB->alloc(blurSize.x, blurSize.y, m_drmFormat);
     }
 }
 
 void CMonitorResources::trimForDPMSOff() {
     prepareWorkBufferRelease();
 
-    if (m_blurFB)
-        m_blurFB->detachStencil();
-
     m_workBuffers.trimUnused();
     m_sizedWorkBuffers.trimUnused();
 
-    if (m_stencilTex && m_stencilTex->ok()) {
+    if (m_stencilTex && m_stencilTex->ok())
         m_stencilTex = Render::renderer()->createStencilTexture(sc<int>(m_size.x), sc<int>(m_size.y));
-        if (m_blurFB)
-            m_blurFB->addStencil(m_stencilTex);
-    }
 
     if (!shouldKeepMirrorFB() && hasMirrorFB())
         releaseMirrorFB();

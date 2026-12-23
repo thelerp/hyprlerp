@@ -30,8 +30,9 @@ namespace Render::GL {
             return m_invalidated;
         }
 
-        // clear at most once per invalidate()
+        // clear freshly allocated FBO at most once to avoid undefined FP16 values
         void clearAfterInvalidation();
+        void setMipmapped(bool mipmapped);
 
       protected:
         bool internalAlloc(int w, int h, DRMFormat format = DRM_FORMAT_ARGB8888) override;
@@ -40,7 +41,9 @@ namespace Render::GL {
         GLuint m_fb          = -1;
         bool   m_tempBuf     = false;
         bool   m_cleared     = false;
+        bool   m_everCleared = true;
         bool   m_invalidated = false;
+        bool   m_mipmapped   = false;
 
         // hyprlerp: lazy stencil attachment state
         bool m_stencilAttached = false;

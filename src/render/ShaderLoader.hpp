@@ -29,6 +29,9 @@ namespace Render {
         SH_FEAT_EXTERNAL          = (1 << 15), // samplerExternalOES texture sampling; condition: TEXTURE_EXTERNAL
 
         // hyprlerp (high bit range reserved to avoid upstream collisions)
+        SH_FEAT_LIQUID_KEY    = (1u << 21), // condition: liquid key color unblending active
+        SH_FEAT_VIBRANCY      = (1u << 22), // condition: blur1 vibrancy > 0
+        SH_FEAT_BLUR_FINISH   = (1u << 23), // condition: fused blur2 upsample + finish effects
         SH_FEAT_BLUR_MASK     = (1u << 24), // condition: blur_mask rule or mask mode
         SH_FEAT_LIQUID_FINISH = (1u << 25), // condition: single-pass Liquid Glass directly in surface.frag
         SH_FEAT_DOWNSCALE_AA  = (1u << 26), // condition: significant surface downscale (e.g. Mission Control cards)

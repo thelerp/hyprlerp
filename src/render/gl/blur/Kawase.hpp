@@ -64,6 +64,7 @@ namespace Render::GL {
             bool     skipCM                = true;
             bool     skipPrepare           = false;
             bool     fusedPrepareInFinish  = false;
+            bool     fusedFinishInUp       = false;
             bool     identityFinish        = false;
             bool     cachesFinished        = false;
             bool     singlePassHalfUp      = false;
@@ -77,7 +78,7 @@ namespace Render::GL {
         float                            kawaseRadius(const CRenderContext& ctx) const;
         float                            damageRadius() const;
         float                            damageRadius(const CRenderContext& ctx) const;
-        uint64_t                         computeCacheParamsHash(const SBlurParams& params) const;
+        uint64_t                         computeCacheParamsHash(const CRenderContext& ctx, const SBlurParams& params) const;
 
         CHyprOpenGLImpl&                 m_impl;
         UP<IGLBlurMaterial>              m_material;

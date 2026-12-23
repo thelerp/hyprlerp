@@ -822,7 +822,8 @@ TEST_F(CRenderLifecycleTest, BlurRefreshSkipsModelessMonitorsUntilTheyHaveDimens
             EXPECT_EQ(modeless->m_forceFullFrames, 0);
             EXPECT_EQ(m_monitor->m_blurFBDirty, blurEnabled);
             EXPECT_EQ(m_monitor->m_forceFullFrames, blurEnabled ? 2 : 0);
-            EXPECT_EQ(validResources->m_blurFB->m_size, blurEnabled ? m_monitor->m_transformedSize : Vector2D(1, 1));
+            const Vector2D expectedHalf{std::max(1, sc<int>(m_monitor->m_transformedSize.x) / 2), std::max(1, sc<int>(m_monitor->m_transformedSize.y) / 2)};
+            EXPECT_EQ(validResources->m_blurFB->m_size, blurEnabled ? expectedHalf : Vector2D(1, 1));
         }
     }
 
@@ -831,7 +832,7 @@ TEST_F(CRenderLifecycleTest, BlurRefreshSkipsModelessMonitorsUntilTheyHaveDimens
     Config::Supplementary::refresher()->scheduleRefresh(Config::Supplementary::REFRESH_BLUR_FB);
     ASSERT_EQ(Config::Supplementary::refresher()->executeScheduledRefreshImmediately(), 0);
     EXPECT_EQ(renderer().m_framebuffers, framebuffers + 1);
-    EXPECT_EQ(modeless->resources()->m_blurFB->m_size, Vector2D(640, 480));
+    EXPECT_EQ(modeless->resources()->m_blurFB->m_size, Vector2D(320, 240));
     EXPECT_TRUE(modeless->m_blurFBDirty);
     EXPECT_EQ(modeless->m_forceFullFrames, 2);
 }

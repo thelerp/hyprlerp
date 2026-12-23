@@ -5,13 +5,50 @@
 #include "../Framebuffer.hpp"
 #include <hyprgraphics/egl/Egl.hpp>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 using namespace Hyprgraphics::Egl;
 using namespace Render::GL;
 
+namespace {
+    constexpr GLenum sizedStorageFormat(const SPixelFormat* format) {
+        if (!format)
+            return 0;
+        const GLenum fmt = sc<GLenum>(format->glInternalFormat);
+        switch (fmt) {
+            case GL_R8:
+            case GL_RG8:
+            case GL_RGB8:
+            case GL_RGBA8:
+            case GL_SRGB8_ALPHA8:
+            case GL_RGB10_A2:
+            case GL_R16F:
+            case GL_RG16F:
+            case GL_RGB16F:
+            case GL_RGBA16F:
+            case GL_R32F:
+            case GL_RG32F:
+            case GL_RGB32F:
+            case GL_RGBA32F:
+            case GL_R11F_G11F_B10F:
+            case GL_RGB565:
+            case GL_RGBA4:
+            case GL_RGB5_A1: return fmt;
+            default: break;
+        }
+        if (fmt == 0 && format->glFormat == GL_RGBA && format->glType == GL_UNSIGNED_BYTE)
+            return GL_RGBA8;
+        return 0;
+    }
+}
+
 CGLFramebuffer::CGLFramebuffer() : IFramebuffer(), m_tempBuf(true) {}
 CGLFramebuffer::CGLFramebuffer(const std::string& name) : IFramebuffer(name), m_tempBuf(true) {}
+
+void CGLFramebuffer::setMipmapped(bool mipmapped) {
+    m_mipmapped = mipmapped;
+}
 
 bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     Render::GL::gl()->makeEGLCurrent();
@@ -21,15 +58,24 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
 
     const bool createdTex = !m_tex;
     if (createdTex) {
-        m_tex = Render::renderer()->createTexture();
+        m_everCleared = false;
+        m_cleared     = false;
+        m_tex         = Render::renderer()->createTexture();
         m_tex->allocate({w, h}, drmFormat);
         m_tex->bind();
         m_tex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         m_tex->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         m_tex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         m_tex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        const auto format = getPixelFormatFromDRM(drmFormat);
-        glTexImage2D(GL_TEXTURE_2D, 0, format->glInternalFormat ? format->glInternalFormat : format->glFormat, w, h, 0, format->glFormat, format->glType, nullptr);
+        const auto   format     = getPixelFormatFromDRM(drmFormat);
+        const GLenum storageFmt = sizedStorageFormat(format);
+        // Window snapshots may generate mipmaps lazily during Genie animations; keep mutable storage for them.
+        if (storageFmt != 0 && m_name != "window snapshot") {
+            const GLsizei levels = m_mipmapped ? (1 + sc<GLsizei>(std::floor(std::log2(std::max(w, h))))) : 1;
+            glTexStorage2D(GL_TEXTURE_2D, levels, storageFmt, w, h);
+        } else {
+            glTexImage2D(GL_TEXTURE_2D, 0, format->glInternalFormat ? format->glInternalFormat : format->glFormat, w, h, 0, format->glFormat, format->glType, nullptr);
+        }
     }
 
     if (!m_fbAllocated) {
@@ -157,6 +203,17 @@ void CGLFramebuffer::bind() {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fb);
         glViewport(0, 0, m_size.x, m_size.y);
     }
+
+    if (!m_everCleared) {
+        m_everCleared = true;
+        m_cleared     = true;
+        glClearColor(0, 0, 0, 0);
+        if (Render::GL::gl())
+            Render::GL::gl()->disableScissor();
+        else
+            glDisable(GL_SCISSOR_TEST);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
 }
 
 void CGLFramebuffer::unbind() {
@@ -184,7 +241,10 @@ void CGLFramebuffer::release() {
     if (m_tex)
         m_tex.reset();
 
-    m_size = Vector2D();
+    m_everCleared = false;
+    m_cleared     = false;
+    m_invalidated = false;
+    m_size        = Vector2D();
 }
 
 bool CGLFramebuffer::readPixels(CHLBufferReference buffer, uint32_t offsetX, uint32_t offsetY, uint32_t width, uint32_t height) {
@@ -344,11 +404,15 @@ void CGLFramebuffer::invalidate(std::span<const GLenum> attachments) {
 }
 
 void CGLFramebuffer::clearAfterInvalidation() {
-    if (m_cleared)
+    if (m_everCleared)
         return;
 
-    m_cleared = true;
+    m_everCleared = true;
+    m_cleared     = true;
     glClearColor(0, 0, 0, 0);
-    Render::GL::gl()->disableScissor();
+    if (Render::GL::gl())
+        Render::GL::gl()->disableScissor();
+    else
+        glDisable(GL_SCISSOR_TEST);
     glClear(GL_COLOR_BUFFER_BIT);
 }

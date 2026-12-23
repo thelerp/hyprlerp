@@ -64,8 +64,10 @@ SP<ITexture> CHalfResMipCache::get(CHyprOpenGLImpl& gl, CRenderContext& ctx, con
     const bool     needsInit  = !entry.fb || !entry.fb->isAllocated() || entry.fb->m_size != targetSize || entry.srcSize != tex->m_size || entry.generation != tex->m_generation;
 
     if (needsInit) {
-        if (!entry.fb)
+        if (!entry.fb) {
             entry.fb = makeShared<CGLFramebuffer>();
+            entry.fb->setMipmapped(true);
+        }
         if (!entry.fb->isAllocated() || entry.fb->m_size != targetSize) {
             if (!entry.fb->alloc(halfW, halfH, DRM_FORMAT_ABGR8888)) {
                 m_entries.erase(tex->m_texID);
@@ -98,9 +100,9 @@ SP<ITexture> CHalfResMipCache::get(CHyprOpenGLImpl& gl, CRenderContext& ctx, con
             if (auto mipTex = entry.fb->getTexture()) {
                 mipTex->bind();
                 glGenerateMipmap(GL_TEXTURE_2D);
-                mipTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                mipTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
                 mipTex->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                mipTex->minFilter          = GL_LINEAR_MIPMAP_LINEAR;
+                mipTex->minFilter          = GL_LINEAR_MIPMAP_NEAREST;
                 mipTex->magFilter          = GL_LINEAR;
                 mipTex->m_type             = tex->m_type;
                 mipTex->m_opaque           = tex->m_opaque;

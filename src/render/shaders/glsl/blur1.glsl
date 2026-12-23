@@ -1,3 +1,10 @@
+#include "defines.h"
+
+#ifndef USE_VIBRANCY
+#define USE_VIBRANCY 0
+#endif
+
+#if USE_VIBRANCY
 // see http://alienryderflex.com/hsp.html
 const float Pr = 0.299;
 const float Pg = 0.587;
@@ -97,6 +104,7 @@ vec3 hsl2rgb(vec3 col) {
 
     return rgb;
 }
+#endif
 
 vec4 blur1(vec2 v_texcoord, sampler2D tex, float radius, vec2 halfpixel, int passes, float vibrancy, float vibrancy_darkness) {
     vec2 uv = v_texcoord;
@@ -113,6 +121,7 @@ vec4 blur1(vec2 v_texcoord, sampler2D tex, float radius, vec2 halfpixel, int pas
 
     vec4 color = sum / 8.0;
 
+#if USE_VIBRANCY
     if (vibrancy == 0.0 || color.a <= 0.0) {
         return color;
     } else {
@@ -137,4 +146,7 @@ vec4 blur1(vec2 v_texcoord, sampler2D tex, float radius, vec2 halfpixel, int pas
 
         return vec4(newColor * color.a, color.a);
     }
+#else
+    return color;
+#endif
 }

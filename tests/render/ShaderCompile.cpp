@@ -12,7 +12,8 @@
 
 namespace {
     std::map<std::string, std::string> defines(bool cm, bool blur = false, bool blurAlphaMask = false, bool blurMatte = false, bool discard = true, bool mirror = false,
-                                               bool blurMask = false, bool liquidFinish = false, bool external = false, bool downscaleAA = false, bool genieBlur = false) {
+                                               bool blurMask = false, bool liquidFinish = false, bool external = false, bool downscaleAA = false, bool genieBlur = false,
+                                               bool vibrancy = false, bool blurFinish = false) {
         return {
             {"USE_RGBA", "1"},
             {"USE_DISCARD", discard ? "1" : "0"},
@@ -34,6 +35,8 @@ namespace {
             {"USE_LIQUID_FINISH", liquidFinish ? "1" : "0"},
             {"USE_DOWNSCALE_AA", downscaleAA ? "1" : "0"},
             {"USE_GENIE_BLUR", genieBlur ? "1" : "0"},
+            {"USE_VIBRANCY", vibrancy ? "1" : "0"},
+            {"USE_BLUR_FINISH", blurFinish ? "1" : "0"},
             {"SOURCE_TF", "9"},
             {"TARGET_TF", "9"},
         };
@@ -126,6 +129,29 @@ TEST(LiquidGlass, ShadersCompileWithAndWithoutColorManagement) {
         const auto            name   = std::string{Render::FRAG_SHADERS[Render::SH_FRAG_SURFACE]};
         const auto            source = loader.process(name, defines(CM, false, false, false, false, false, false, false, false, false, true));
         parseFragment(source, std::format("{} CM={} GENIE_BLUR=1", name, CM ? 1 : 0));
+    }
+
+    for (const bool VIBRANCY : {false, true}) {
+        Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
+        const auto            name   = std::string{Render::FRAG_SHADERS[Render::SH_FRAG_BLUR1]};
+        const auto            source = loader.process(name, defines(false, false, false, false, false, false, false, false, false, false, false, VIBRANCY, false));
+        parseFragment(source, std::format("{} VIBRANCY={}", name, VIBRANCY ? 1 : 0));
+    }
+
+    for (const bool CM : {false, true}) {
+        for (const bool BLUR_FINISH : {false, true}) {
+            Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
+            const auto            name   = std::string{Render::FRAG_SHADERS[Render::SH_FRAG_BLUR2]};
+            const auto            source = loader.process(name, defines(CM, false, false, false, false, false, false, false, false, false, false, false, BLUR_FINISH));
+            parseFragment(source, std::format("{} CM={} BLUR_FINISH={}", name, CM ? 1 : 0, BLUR_FINISH ? 1 : 0));
+        }
+    }
+
+    for (const bool CM : {false, true}) {
+        Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
+        const auto            name   = std::string{Render::FRAG_SHADERS[Render::SH_FRAG_BLURFINISH]};
+        const auto            source = loader.process(name, defines(CM));
+        parseFragment(source, std::format("{} CM={}", name, CM ? 1 : 0));
     }
 
     glslang_finalize_process();

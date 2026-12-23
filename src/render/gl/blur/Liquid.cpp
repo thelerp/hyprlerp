@@ -479,10 +479,8 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
 
     // Discard transient JFA/smooth scratch attachments after building the mask.
     for (const auto& scratchFB : impl.m_liquidScratchFBs) {
-        if (scratchFB && scratchFB->isAllocated()) {
-            scratchFB->bind();
+        if (scratchFB && scratchFB->isAllocated())
             scratchFB->invalidate({GL_COLOR_ATTACHMENT0});
-        }
     }
 
     cache.renderBox      = box;

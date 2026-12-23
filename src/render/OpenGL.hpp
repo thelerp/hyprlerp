@@ -29,6 +29,7 @@
 #include "gl/GpuFrameTimer.hpp"
 #include "gl/HalfResMipCache.hpp"
 #include "gl/ShaderPrewarm.hpp"
+#include "gl/ShadowNinePatch.hpp"
 #include "../desktop/DesktopTypes.hpp"
 #include "pass/Pass.hpp"
 
@@ -94,6 +95,8 @@ namespace Render::GL {
 
     CBox resolveBlurUV(const CBox& destinationBox, const Vector2D& textureSize);
     CBox resolveBorderGradientUV(const CBox& borderBox, const Vector2D& monitorSize, bool wholeMonitor, const Vector2D& monitorOffset = {});
+    void compressBands(const CRegion& region, std::vector<pixman_box32_t>& out);
+    void compressBands(std::span<const pixman_box32_t> rects, std::vector<pixman_box32_t>& out);
 
     struct SVertex {
         float x, y; // position
@@ -373,11 +376,13 @@ namespace Render::GL {
             bool EXT_window_rectangles              = false;
         } m_exts;
 
-        int                m_maxWindowRectangles = 0;
-        std::vector<GLint> m_windowRects;
-        CHalfResMipCache   m_halfMipCache;
-        CGpuFrameTimer     m_gpuTimer;
-        CShaderPrewarmer   m_shaderPrewarmer;
+        int                         m_maxWindowRectangles = 0;
+        std::vector<GLint>          m_windowRects;
+        std::vector<pixman_box32_t> m_compressedRects;
+        CHalfResMipCache            m_halfMipCache;
+        CShadowNinePatchCache       m_shadowNinePatchCache;
+        CGpuFrameTimer              m_gpuTimer;
+        CShaderPrewarmer            m_shaderPrewarmer;
 
         enum eEGLContextVersion : uint8_t {
             EGL_CONTEXT_GLES_2_0 = 0,
@@ -445,10 +450,18 @@ namespace Render::GL {
         void                           addLastPressToHistory(const Vector2D& pos, bool killing, bool touch);
 
         // hyprlerp: shadowed texture unit bindings & idle VRAM trim timer
-        static constexpr size_t                    MAX_SHADOWED_TEX_UNITS = 8;
-        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTex2D           = {};
-        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTexExt          = {};
+        static constexpr size_t                    MAX_SHADOWED_TEX_UNITS     = 8;
+        static constexpr size_t                    MAX_PRIMARIES_CACHE_ENTRIES = 64;
+        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTex2D               = {};
+        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTexExt              = {};
         SP<EventLoop::CEventLoopTimer>             m_idleVramTrimTimer;
+
+        struct SPrimariesCacheEntry {
+            uint32_t               srcId  = 0;
+            uint32_t               dstId  = 0;
+            std::array<GLfloat, 9> matrix = {};
+        };
+        std::vector<SPrimariesCacheEntry> m_primariesConversionCache;
 
         // for the final shader
         std::array<CTimer, POINTER_PRESSED_HISTORY_LENGTH>   m_pressedHistoryTimers    = {};

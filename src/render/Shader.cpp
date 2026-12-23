@@ -5,6 +5,8 @@
 #include "gl/ShaderBinaryCache.hpp"
 #include <bit>
 #include <cmath>
+#include <string_view>
+#include <unordered_map>
 
 #ifndef GL_COMPLETION_STATUS_KHR
 #define GL_COMPLETION_STATUS_KHR 0x91B1
@@ -244,223 +246,262 @@ bool CShader::loadedFromBinaryCache() const {
     return m_loadedFromCache;
 }
 
-// its fine to call glGet on shaders that dont have the uniform
-// this however hardcodes the name now. #TODO maybe dont
 void CShader::getUniformLocations() {
-    auto getUniform = [this](const GLchar* name) { return glGetUniformLocation(m_program, name); };
-    auto getAttrib  = [this](const GLchar* name) { return glGetAttribLocation(m_program, name); };
+    static const std::unordered_map<std::string_view, eShaderUniform> UNIFORM_MAP = {
+        {"proj", SHADER_PROJ},
+        {"color", SHADER_COLOR},
+        {"colorSRGB", SHADER_COLOR_SRGB},
+        {"texMatte", SHADER_ALPHA_MATTE},
+        {"texType", SHADER_TEX_TYPE},
+        {"srcTFRange", SHADER_SRC_TF_RANGE},
+        {"dstTFRange", SHADER_DST_TF_RANGE},
+        {"bt1886Black", SHADER_BT1886_BLACK},
+        {"targetPrimariesXYZ", SHADER_TARGET_PRIMARIES_XYZ},
+        {"maxLuminance", SHADER_MAX_LUMINANCE},
+        {"dstMaxLuminance", SHADER_DST_MAX_LUMINANCE},
+        {"dstRefLuminance", SHADER_DST_REF_LUMINANCE},
+        {"mirrorSdrWhite", SHADER_MIRROR_SDR_WHITE},
+        {"mirrorSdrBlack", SHADER_MIRROR_SDR_BLACK},
+        {"mirrorTF", SHADER_MIRROR_TF},
+        {"sdrSaturation", SHADER_SDR_SATURATION},
+        {"sdrBrightnessMultiplier", SHADER_SDR_BRIGHTNESS},
+        {"convertMatrix", SHADER_CONVERT_MATRIX},
+        {"iccLut3D", SHADER_LUT_3D},
+        {"iccLutSize", SHADER_LUT_SIZE},
+        {"tonemapMode", SHADER_TONEMAP_MODE},
+        {"tex", SHADER_TEX},
+        {"blurredBG", SHADER_BLURRED_BG},
+        {"uvSize", SHADER_UV_SIZE},
+        {"uvOffset", SHADER_UV_OFFSET},
+        {"texUVRect", SHADER_TEX_UV_RECT},
+        {"motionPrevBox", SHADER_MOTION_PREV_BOX},
+        {"motionCurrBox", SHADER_MOTION_CURR_BOX},
+        {"motionSourceBox", SHADER_MOTION_SOURCE_BOX},
+        {"motionSourceTexOrigin", SHADER_MOTION_SOURCE_TEX_ORIGIN},
+        {"motionSourceTexSize", SHADER_MOTION_SOURCE_TEX_SIZE},
+        {"motionSamples", SHADER_MOTION_SAMPLES},
+        {"genieUVRect", SHADER_GENIE_UV_RECT},
+        {"genieVel", SHADER_GENIE_VEL},
+        {"genieWarpFunnel", SHADER_GENIE_WARP_FUNNEL},
+        {"genieWarpEdges", SHADER_GENIE_WARP_EDGES},
+        {"genieWarpBounds", SHADER_GENIE_WARP_BOUNDS},
+        {"blurAlphaMatte", SHADER_BLUR_ALPHA_MATTE},
+        {"blurAlpha", SHADER_BLUR_ALPHA},
+        {"alpha", SHADER_ALPHA},
+        {"discardOpaque", SHADER_DISCARD_OPAQUE},
+        {"discardAlpha", SHADER_DISCARD_ALPHA},
+        {"discardAlphaValue", SHADER_DISCARD_ALPHA_VALUE},
+        {"topLeft", SHADER_TOP_LEFT},
+        {"bottomRight", SHADER_BOTTOM_RIGHT},
+        {"windowTopLeft", SHADER_WINDOW_TOP_LEFT},
+        {"windowBottomRight", SHADER_WINDOW_BOTTOM_RIGHT},
+        {"fullSizeUntransformed", SHADER_FULL_SIZE_UNTRANSFORMED},
+        {"radius", SHADER_RADIUS},
+        {"radiusOuter", SHADER_RADIUS_OUTER},
+        {"roundingPower", SHADER_ROUNDING_POWER},
+        {"thick", SHADER_THICK},
+        {"halfpixel", SHADER_HALFPIXEL},
+        {"range", SHADER_RANGE},
+        {"shadowPower", SHADER_SHADOW_POWER},
+        {"useAlphaMatte", SHADER_USE_ALPHA_MATTE},
+        {"tint", SHADER_TINT},
+        {"gradient", SHADER_GRADIENT},
+        {"gradientLength", SHADER_GRADIENT_LENGTH},
+        {"gradient2", SHADER_GRADIENT2},
+        {"gradient2Length", SHADER_GRADIENT2_LENGTH},
+        {"angle", SHADER_ANGLE},
+        {"angle2", SHADER_ANGLE2},
+        {"gradientLerp", SHADER_GRADIENT_LERP},
+        {"gradientUV", SHADER_GRADIENT_UV},
+        {"gradient2UV", SHADER_GRADIENT2_UV},
+        {"time", SHADER_TIME},
+        {"distort", SHADER_DISTORT},
+        {"wl_output", SHADER_WL_OUTPUT},
+        {"contrast", SHADER_CONTRAST},
+        {"passes", SHADER_PASSES},
+        {"vibrancy", SHADER_VIBRANCY},
+        {"vibrancy_darkness", SHADER_VIBRANCY_DARKNESS},
+        {"brightness", SHADER_BRIGHTNESS},
+        {"noise", SHADER_NOISE},
+        {"glassRefraction", SHADER_GLASS_REFRACTION},
+        {"glassSize", SHADER_GLASS_SIZE},
+        {"glassRoughness", SHADER_GLASS_ROUGHNESS},
+        {"glassPosition", SHADER_GLASS_POSITION},
+        {"dropsPosition", SHADER_DROPS_POSITION},
+        {"sharpTex", SHADER_SHARP_TEX},
+        {"rippleCount", SHADER_RIPPLE_COUNT},
+        {"rippleImpulses", SHADER_RIPPLE_IMPULSES},
+        {"rippleParams", SHADER_RIPPLE_PARAMS},
+        {"waterEnabled", SHADER_WATER_ENABLED},
+        {"waterStateTex", SHADER_WATER_STATE_TEX},
+        {"waterTexelSize", SHADER_WATER_TEXEL_SIZE},
+        {"waterExtent", SHADER_WATER_EXTENT},
+        {"waterRefraction", SHADER_WATER_REFRACTION},
+        {"waterParams", SHADER_WATER_PARAMS},
+        {"waterImpulseCount", SHADER_WATER_IMPULSE_COUNT},
+        {"waterImpulses", SHADER_WATER_IMPULSES},
+        {"fluidJarParticleTex", SHADER_FLUIDJAR_PARTICLE_TEX},
+        {"fluidJarGraphTex", SHADER_FLUIDJAR_GRAPH_TEX},
+        {"fluidJarTrackingTex", SHADER_FLUIDJAR_TRACKING_TEX},
+        {"fluidJarVisualTex", SHADER_FLUIDJAR_VISUAL_TEX},
+        {"fluidJarResolution", SHADER_FLUIDJAR_RESOLUTION},
+        {"fluidJarGridSize", SHADER_FLUIDJAR_GRID_SIZE},
+        {"fluidJarParticleCount", SHADER_FLUIDJAR_PARTICLE_COUNT},
+        {"fluidJarFrame", SHADER_FLUIDJAR_FRAME},
+        {"fluidJarDt", SHADER_FLUIDJAR_DT},
+        {"fluidJarMass", SHADER_FLUIDJAR_MASS},
+        {"fluidJarOldResolution", SHADER_FLUIDJAR_OLD_RESOLUTION},
+        {"fluidJarOldGridSize", SHADER_FLUIDJAR_OLD_GRID_SIZE},
+        {"fluidJarOldParticleCount", SHADER_FLUIDJAR_OLD_PARTICLE_COUNT},
+        {"fluidJarTransform", SHADER_FLUIDJAR_TRANSFORM},
+        {"fluidJarVelocityScale", SHADER_FLUIDJAR_VELOCITY_SCALE},
+        {"fluidJarWallVelocities", SHADER_FLUIDJAR_WALL_VELOCITIES},
+        {"fluidJarHistoryTex", SHADER_FLUIDJAR_HISTORY_TEX},
+        {"fluidJarHistoryTransform", SHADER_FLUIDJAR_HISTORY_TRANSFORM},
+        {"fluidJarHistoryFallback", SHADER_FLUIDJAR_HISTORY_FALLBACK},
+        {"fluidJarExtent", SHADER_FLUIDJAR_EXTENT},
+        {"fluidJarOutputTransform", SHADER_FLUIDJAR_OUTPUT_TRANSFORM},
+        {"fluidJarOutputOffset", SHADER_FLUIDJAR_OUTPUT_OFFSET},
+        {"fluidJarLogicalSize", SHADER_FLUIDJAR_LOGICAL_SIZE},
+        {"fluidJarColor", SHADER_FLUIDJAR_COLOR},
+        {"fluidJarRefraction", SHADER_FLUIDJAR_REFRACTION},
+        {"fluidJarTransferFunction", SHADER_FLUIDJAR_TRANSFER_FUNCTION},
+        {"fluidJarVisualResponse", SHADER_FLUIDJAR_VISUAL_RESPONSE},
+        {"fluidJarStrength", SHADER_FLUIDJAR_STRENGTH},
+        {"fluidJarTurbulence", SHADER_FLUIDJAR_TURBULENCE},
+        {"fluidJarDistortion", SHADER_FLUIDJAR_DISTORTION},
+        {"fluidJarEnabled", SHADER_FLUIDJAR_ENABLED},
+        {"acrylicEnabled", SHADER_ACRYLIC_ENABLED},
+        {"acrylicExtent", SHADER_ACRYLIC_EXTENT},
+        {"acrylicRadius", SHADER_ACRYLIC_RADIUS},
+        {"acrylicRoundingPower", SHADER_ACRYLIC_ROUNDING_POWER},
+        {"acrylicRefraction", SHADER_ACRYLIC_REFRACTION},
+        {"acrylicBulb", SHADER_ACRYLIC_BULB},
+        {"acrylicClarity", SHADER_ACRYLIC_CLARITY},
+        {"acrylicAberration", SHADER_ACRYLIC_ABERRATION},
+        {"acrylicTint", SHADER_ACRYLIC_TINT},
+        {"acrylicStrength", SHADER_ACRYLIC_STRENGTH},
+        {"acrylicTransferFunction", SHADER_ACRYLIC_TRANSFER_FUNCTION},
+        {"acrylicLuminanceScale", SHADER_ACRYLIC_LUMINANCE_SCALE},
+        {"auroraIntensity", SHADER_AURORA_INTENSITY},
+        {"auroraColor1", SHADER_AURORA_COLOR1},
+        {"auroraColor2", SHADER_AURORA_COLOR2},
+        {"auroraTransferFunction", SHADER_AURORA_TRANSFER_FUNCTION},
+        {"hazeIntensity", SHADER_HAZE_INTENSITY},
+        {"hazeIridescence", SHADER_HAZE_IRIDESCENCE},
+        {"hazeTransferFunction", SHADER_HAZE_TRANSFER_FUNCTION},
+        {"liquidKey", SHADER_LIQUID_KEY},
+        {"liquidSdf", SHADER_LIQUID_SDF},
+        {"liquidSdfRect", SHADER_LIQUID_SDF_RECT},
+        {"liquidShapeExtent", SHADER_LIQUID_SHAPE_EXTENT},
+        {"liquidShapeRadius", SHADER_LIQUID_SHAPE_RADIUS},
+        {"blurShapeCount", SHADER_BLUR_SHAPE_COUNT},
+        {"blurShapeExtents", SHADER_BLUR_SHAPE_EXTENTS},
+        {"blurShapeParams", SHADER_BLUR_SHAPE_PARAMS},
+        {"liquidBezel", SHADER_LIQUID_BEZEL},
+        {"liquidThickness", SHADER_LIQUID_THICKNESS},
+        {"liquidDispersion", SHADER_LIQUID_DISPERSION},
+        {"liquidTint", SHADER_LIQUID_TINT},
+        {"liquidTintColor", SHADER_LIQUID_TINT_COLOR},
+        {"liquidSaturation", SHADER_LIQUID_SATURATION},
+        {"liquidDark", SHADER_LIQUID_DARK},
+        {"liquidRim", SHADER_LIQUID_RIM},
+        {"liquidSplay", SHADER_LIQUID_SPLAY},
+        {"liquidUvScale", SHADER_LIQUID_UV_SCALE},
+        {"liquidPxScale", SHADER_LIQUID_PX_SCALE},
+        {"liquidGrain", SHADER_LIQUID_GRAIN},
+        {"liquidStrength", SHADER_LIQUID_STRENGTH},
+        {"liquidLightDir", SHADER_LIQUID_LIGHT_DIR},
+        {"liquidPointer", SHADER_LIQUID_POINTER},
+        {"uvOrigin", SHADER_LIQUID_UV_ORIGIN},
+        {"uvPerTexel", SHADER_LIQUID_UV_PER_TEXEL},
+        {"maskPadding", SHADER_LIQUID_MASK_PADDING},
+        {"alphaThreshold", SHADER_LIQUID_ALPHA_THRESHOLD},
+        {"coverageAlpha", SHADER_LIQUID_COVERAGE_ALPHA},
+        {"seedTex", SHADER_LIQUID_SEED_TEX},
+        {"maskSize", SHADER_LIQUID_MASK_SIZE},
+        {"jumpStep", SHADER_LIQUID_JUMP_STEP},
+        {"texelScale", SHADER_LIQUID_TEXEL_SCALE},
+        {"maxDistance", SHADER_LIQUID_MAX_DISTANCE},
+        {"distTex", SHADER_LIQUID_DIST_TEX},
+        {"direction", SHADER_LIQUID_DIRECTION},
+        {"pointer_position", SHADER_POINTER},
+        {"pointer_shape", SHADER_POINTER_SHAPE},
+        {"pointer_switch_time", SHADER_POINTER_SWITCH_TIME},
+        {"pointer_shape_previous", SHADER_POINTER_SHAPE_PREVIOUS},
+        {"pointer_pressed_positions", SHADER_POINTER_PRESSED_POSITIONS},
+        {"pointer_hidden", SHADER_POINTER_HIDDEN},
+        {"pointer_killing", SHADER_POINTER_KILLING},
+        {"pointer_pressed_times", SHADER_POINTER_PRESSED_TIMES},
+        {"pointer_pressed_killed", SHADER_POINTER_PRESSED_KILLED},
+        {"pointer_pressed_touched", SHADER_POINTER_PRESSED_TOUCHED},
+        {"pointer_inactive_timeout", SHADER_POINTER_INACTIVE_TIMEOUT},
+        {"pointer_last_active", SHADER_POINTER_LAST_ACTIVE},
+        {"pointer_size", SHADER_POINTER_SIZE},
+    };
 
-    m_uniformLocations[SHADER_PROJ]        = getUniform("proj");
-    m_uniformLocations[SHADER_COLOR]       = getUniform("color");
-    m_uniformLocations[SHADER_COLOR_SRGB]  = getUniform("colorSRGB");
-    m_uniformLocations[SHADER_ALPHA_MATTE] = getUniform("texMatte");
-    m_uniformLocations[SHADER_TEX_TYPE]    = getUniform("texType");
+    m_uniformLocations.fill(-1);
 
-    // shader has #include "CM.glsl"
-    m_uniformLocations[SHADER_SRC_TF_RANGE]         = getUniform("srcTFRange");
-    m_uniformLocations[SHADER_DST_TF_RANGE]         = getUniform("dstTFRange");
-    m_uniformLocations[SHADER_BT1886_BLACK]         = getUniform("bt1886Black");
-    m_uniformLocations[SHADER_TARGET_PRIMARIES_XYZ] = getUniform("targetPrimariesXYZ");
-    m_uniformLocations[SHADER_MAX_LUMINANCE]        = getUniform("maxLuminance");
-    m_uniformLocations[SHADER_DST_MAX_LUMINANCE]    = getUniform("dstMaxLuminance");
-    m_uniformLocations[SHADER_DST_REF_LUMINANCE]    = getUniform("dstRefLuminance");
-    m_uniformLocations[SHADER_MIRROR_SDR_WHITE]     = getUniform("mirrorSdrWhite");
-    m_uniformLocations[SHADER_MIRROR_SDR_BLACK]     = getUniform("mirrorSdrBlack");
-    m_uniformLocations[SHADER_MIRROR_TF]            = getUniform("mirrorTF");
-    m_uniformLocations[SHADER_SDR_SATURATION]       = getUniform("sdrSaturation");
-    m_uniformLocations[SHADER_SDR_BRIGHTNESS]       = getUniform("sdrBrightnessMultiplier");
-    m_uniformLocations[SHADER_CONVERT_MATRIX]       = getUniform("convertMatrix");
-    m_uniformLocations[SHADER_LUT_3D]               = getUniform("iccLut3D");
-    m_uniformLocations[SHADER_LUT_SIZE]             = getUniform("iccLutSize");
-    m_uniformLocations[SHADER_TONEMAP_MODE]         = getUniform("tonemapMode");
-    //
-    m_uniformLocations[SHADER_TEX]                      = getUniform("tex");
-    m_uniformLocations[SHADER_BLURRED_BG]               = getUniform("blurredBG");
-    m_uniformLocations[SHADER_UV_SIZE]                  = getUniform("uvSize");
-    m_uniformLocations[SHADER_UV_OFFSET]                = getUniform("uvOffset");
-    m_uniformLocations[SHADER_TEX_UV_RECT]              = getUniform("texUVRect");
-    m_uniformLocations[SHADER_MOTION_PREV_BOX]          = getUniform("motionPrevBox");
-    m_uniformLocations[SHADER_MOTION_CURR_BOX]          = getUniform("motionCurrBox");
-    m_uniformLocations[SHADER_MOTION_SOURCE_BOX]        = getUniform("motionSourceBox");
-    m_uniformLocations[SHADER_MOTION_SOURCE_TEX_ORIGIN] = getUniform("motionSourceTexOrigin");
-    m_uniformLocations[SHADER_MOTION_SOURCE_TEX_SIZE]   = getUniform("motionSourceTexSize");
-    m_uniformLocations[SHADER_MOTION_SAMPLES]           = getUniform("motionSamples");
-    m_uniformLocations[SHADER_GENIE_UV_RECT]            = getUniform("genieUVRect");
-    m_uniformLocations[SHADER_GENIE_VEL]                = getUniform("genieVel");
-    m_uniformLocations[SHADER_GENIE_WARP_FUNNEL]        = getUniform("genieWarpFunnel");
-    m_uniformLocations[SHADER_GENIE_WARP_EDGES]         = getUniform("genieWarpEdges");
-    m_uniformLocations[SHADER_GENIE_WARP_BOUNDS]        = getUniform("genieWarpBounds");
-    m_uniformLocations[SHADER_BLUR_ALPHA_MATTE]         = getUniform("blurAlphaMatte");
-    m_uniformLocations[SHADER_BLUR_ALPHA]               = getUniform("blurAlpha");
-    m_uniformLocations[SHADER_ALPHA]                    = getUniform("alpha");
-    m_uniformLocations[SHADER_POS_ATTRIB]               = getAttrib("pos");
-    m_uniformLocations[SHADER_TEX_ATTRIB]               = getAttrib("texcoord");
-    m_uniformLocations[SHADER_MATTE_TEX_ATTRIB]         = getAttrib("texcoordMatte");
-    m_uniformLocations[SHADER_DISCARD_OPAQUE]           = getUniform("discardOpaque");
-    m_uniformLocations[SHADER_DISCARD_ALPHA]            = getUniform("discardAlpha");
-    m_uniformLocations[SHADER_DISCARD_ALPHA_VALUE]      = getUniform("discardAlphaValue");
-    /* set in createVao
-        m_uniformLocations[SHADER_SHADER_VAO]
-        m_uniformLocations[SHADER_SHADER_VBO]
-        m_uniformLocations[SHADER_SHADER_UV_VAO]
-        m_uniformLocations[SHADER_SHADER_UV_VBO]
-        */
-    m_uniformLocations[SHADER_TOP_LEFT]            = getUniform("topLeft");
-    m_uniformLocations[SHADER_BOTTOM_RIGHT]        = getUniform("bottomRight");
-    m_uniformLocations[SHADER_WINDOW_TOP_LEFT]     = getUniform("windowTopLeft");
-    m_uniformLocations[SHADER_WINDOW_BOTTOM_RIGHT] = getUniform("windowBottomRight");
+    m_uniformLocations[SHADER_POS_ATTRIB]       = glGetAttribLocation(m_program, "pos");
+    m_uniformLocations[SHADER_TEX_ATTRIB]       = glGetAttribLocation(m_program, "texcoord");
+    m_uniformLocations[SHADER_MATTE_TEX_ATTRIB] = glGetAttribLocation(m_program, "texcoordMatte");
 
-    // compat for screenshaders
-    auto fullSize = getUniform("fullSize");
-    if (fullSize == -1)
-        fullSize = getUniform("screen_size");
-    if (fullSize == -1)
-        fullSize = getUniform("screenSize");
-    m_uniformLocations[SHADER_FULL_SIZE] = fullSize;
+    GLint activeCount = 0;
+    glGetProgramiv(m_program, GL_ACTIVE_UNIFORMS, &activeCount);
+    if (activeCount <= 0)
+        return;
 
-    m_uniformLocations[SHADER_FULL_SIZE_UNTRANSFORMED]     = getUniform("fullSizeUntransformed");
-    m_uniformLocations[SHADER_RADIUS]                      = getUniform("radius");
-    m_uniformLocations[SHADER_RADIUS_OUTER]                = getUniform("radiusOuter");
-    m_uniformLocations[SHADER_ROUNDING_POWER]              = getUniform("roundingPower");
-    m_uniformLocations[SHADER_THICK]                       = getUniform("thick");
-    m_uniformLocations[SHADER_HALFPIXEL]                   = getUniform("halfpixel");
-    m_uniformLocations[SHADER_RANGE]                       = getUniform("range");
-    m_uniformLocations[SHADER_SHADOW_POWER]                = getUniform("shadowPower");
-    m_uniformLocations[SHADER_USE_ALPHA_MATTE]             = getUniform("useAlphaMatte");
-    m_uniformLocations[SHADER_TINT]                        = getUniform("tint");
-    m_uniformLocations[SHADER_GRADIENT]                    = getUniform("gradient");
-    m_uniformLocations[SHADER_GRADIENT_LENGTH]             = getUniform("gradientLength");
-    m_uniformLocations[SHADER_GRADIENT2]                   = getUniform("gradient2");
-    m_uniformLocations[SHADER_GRADIENT2_LENGTH]            = getUniform("gradient2Length");
-    m_uniformLocations[SHADER_ANGLE]                       = getUniform("angle");
-    m_uniformLocations[SHADER_ANGLE2]                      = getUniform("angle2");
-    m_uniformLocations[SHADER_GRADIENT_LERP]               = getUniform("gradientLerp");
-    m_uniformLocations[SHADER_GRADIENT_UV]                 = getUniform("gradientUV");
-    m_uniformLocations[SHADER_GRADIENT2_UV]                = getUniform("gradient2UV");
-    m_uniformLocations[SHADER_TIME]                        = getUniform("time");
-    m_uniformLocations[SHADER_DISTORT]                     = getUniform("distort");
-    m_uniformLocations[SHADER_WL_OUTPUT]                   = getUniform("wl_output");
-    m_uniformLocations[SHADER_CONTRAST]                    = getUniform("contrast");
-    m_uniformLocations[SHADER_PASSES]                      = getUniform("passes");
-    m_uniformLocations[SHADER_VIBRANCY]                    = getUniform("vibrancy");
-    m_uniformLocations[SHADER_VIBRANCY_DARKNESS]           = getUniform("vibrancy_darkness");
-    m_uniformLocations[SHADER_BRIGHTNESS]                  = getUniform("brightness");
-    m_uniformLocations[SHADER_NOISE]                       = getUniform("noise");
-    m_uniformLocations[SHADER_GLASS_REFRACTION]            = getUniform("glassRefraction");
-    m_uniformLocations[SHADER_GLASS_SIZE]                  = getUniform("glassSize");
-    m_uniformLocations[SHADER_GLASS_ROUGHNESS]             = getUniform("glassRoughness");
-    m_uniformLocations[SHADER_GLASS_POSITION]              = getUniform("glassPosition");
-    m_uniformLocations[SHADER_DROPS_POSITION]              = getUniform("dropsPosition");
-    m_uniformLocations[SHADER_SHARP_TEX]                   = getUniform("sharpTex");
-    m_uniformLocations[SHADER_RIPPLE_COUNT]                = getUniform("rippleCount");
-    m_uniformLocations[SHADER_RIPPLE_IMPULSES]             = getUniform("rippleImpulses[0]");
-    m_uniformLocations[SHADER_RIPPLE_PARAMS]               = getUniform("rippleParams");
-    m_uniformLocations[SHADER_WATER_ENABLED]               = getUniform("waterEnabled");
-    m_uniformLocations[SHADER_WATER_STATE_TEX]             = getUniform("waterStateTex");
-    m_uniformLocations[SHADER_WATER_TEXEL_SIZE]            = getUniform("waterTexelSize");
-    m_uniformLocations[SHADER_WATER_EXTENT]                = getUniform("waterExtent");
-    m_uniformLocations[SHADER_WATER_REFRACTION]            = getUniform("waterRefraction");
-    m_uniformLocations[SHADER_WATER_PARAMS]                = getUniform("waterParams");
-    m_uniformLocations[SHADER_WATER_IMPULSE_COUNT]         = getUniform("waterImpulseCount");
-    m_uniformLocations[SHADER_WATER_IMPULSES]              = getUniform("waterImpulses[0]");
-    m_uniformLocations[SHADER_FLUIDJAR_PARTICLE_TEX]       = getUniform("fluidJarParticleTex");
-    m_uniformLocations[SHADER_FLUIDJAR_GRAPH_TEX]          = getUniform("fluidJarGraphTex");
-    m_uniformLocations[SHADER_FLUIDJAR_TRACKING_TEX]       = getUniform("fluidJarTrackingTex");
-    m_uniformLocations[SHADER_FLUIDJAR_VISUAL_TEX]         = getUniform("fluidJarVisualTex");
-    m_uniformLocations[SHADER_FLUIDJAR_RESOLUTION]         = getUniform("fluidJarResolution");
-    m_uniformLocations[SHADER_FLUIDJAR_GRID_SIZE]          = getUniform("fluidJarGridSize");
-    m_uniformLocations[SHADER_FLUIDJAR_PARTICLE_COUNT]     = getUniform("fluidJarParticleCount");
-    m_uniformLocations[SHADER_FLUIDJAR_FRAME]              = getUniform("fluidJarFrame");
-    m_uniformLocations[SHADER_FLUIDJAR_DT]                 = getUniform("fluidJarDt");
-    m_uniformLocations[SHADER_FLUIDJAR_MASS]               = getUniform("fluidJarMass");
-    m_uniformLocations[SHADER_FLUIDJAR_OLD_RESOLUTION]     = getUniform("fluidJarOldResolution");
-    m_uniformLocations[SHADER_FLUIDJAR_OLD_GRID_SIZE]      = getUniform("fluidJarOldGridSize");
-    m_uniformLocations[SHADER_FLUIDJAR_OLD_PARTICLE_COUNT] = getUniform("fluidJarOldParticleCount");
-    m_uniformLocations[SHADER_FLUIDJAR_TRANSFORM]          = getUniform("fluidJarTransform");
-    m_uniformLocations[SHADER_FLUIDJAR_VELOCITY_SCALE]     = getUniform("fluidJarVelocityScale");
-    m_uniformLocations[SHADER_FLUIDJAR_WALL_VELOCITIES]    = getUniform("fluidJarWallVelocities");
-    m_uniformLocations[SHADER_FLUIDJAR_HISTORY_TEX]        = getUniform("fluidJarHistoryTex");
-    m_uniformLocations[SHADER_FLUIDJAR_HISTORY_TRANSFORM]  = getUniform("fluidJarHistoryTransform");
-    m_uniformLocations[SHADER_FLUIDJAR_HISTORY_FALLBACK]   = getUniform("fluidJarHistoryFallback");
-    m_uniformLocations[SHADER_FLUIDJAR_EXTENT]             = getUniform("fluidJarExtent");
-    m_uniformLocations[SHADER_FLUIDJAR_OUTPUT_TRANSFORM]   = getUniform("fluidJarOutputTransform");
-    m_uniformLocations[SHADER_FLUIDJAR_OUTPUT_OFFSET]      = getUniform("fluidJarOutputOffset");
-    m_uniformLocations[SHADER_FLUIDJAR_LOGICAL_SIZE]       = getUniform("fluidJarLogicalSize");
-    m_uniformLocations[SHADER_FLUIDJAR_COLOR]              = getUniform("fluidJarColor");
-    m_uniformLocations[SHADER_FLUIDJAR_REFRACTION]         = getUniform("fluidJarRefraction");
-    m_uniformLocations[SHADER_FLUIDJAR_TRANSFER_FUNCTION]  = getUniform("fluidJarTransferFunction");
-    m_uniformLocations[SHADER_FLUIDJAR_VISUAL_RESPONSE]    = getUniform("fluidJarVisualResponse");
-    m_uniformLocations[SHADER_FLUIDJAR_STRENGTH]           = getUniform("fluidJarStrength");
-    m_uniformLocations[SHADER_FLUIDJAR_TURBULENCE]         = getUniform("fluidJarTurbulence");
-    m_uniformLocations[SHADER_FLUIDJAR_DISTORTION]         = getUniform("fluidJarDistortion");
-    m_uniformLocations[SHADER_FLUIDJAR_ENABLED]            = getUniform("fluidJarEnabled");
-    m_uniformLocations[SHADER_ACRYLIC_ENABLED]             = getUniform("acrylicEnabled");
-    m_uniformLocations[SHADER_ACRYLIC_EXTENT]              = getUniform("acrylicExtent");
-    m_uniformLocations[SHADER_ACRYLIC_RADIUS]              = getUniform("acrylicRadius");
-    m_uniformLocations[SHADER_ACRYLIC_ROUNDING_POWER]      = getUniform("acrylicRoundingPower");
-    m_uniformLocations[SHADER_ACRYLIC_REFRACTION]          = getUniform("acrylicRefraction");
-    m_uniformLocations[SHADER_ACRYLIC_BULB]                = getUniform("acrylicBulb");
-    m_uniformLocations[SHADER_ACRYLIC_CLARITY]             = getUniform("acrylicClarity");
-    m_uniformLocations[SHADER_ACRYLIC_ABERRATION]          = getUniform("acrylicAberration");
-    m_uniformLocations[SHADER_ACRYLIC_TINT]                = getUniform("acrylicTint");
-    m_uniformLocations[SHADER_ACRYLIC_STRENGTH]            = getUniform("acrylicStrength");
-    m_uniformLocations[SHADER_ACRYLIC_TRANSFER_FUNCTION]   = getUniform("acrylicTransferFunction");
-    m_uniformLocations[SHADER_ACRYLIC_LUMINANCE_SCALE]     = getUniform("acrylicLuminanceScale");
-    m_uniformLocations[SHADER_AURORA_INTENSITY]            = getUniform("auroraIntensity");
-    m_uniformLocations[SHADER_AURORA_COLOR1]               = getUniform("auroraColor1");
-    m_uniformLocations[SHADER_AURORA_COLOR2]               = getUniform("auroraColor2");
-    m_uniformLocations[SHADER_AURORA_TRANSFER_FUNCTION]    = getUniform("auroraTransferFunction");
-    m_uniformLocations[SHADER_HAZE_INTENSITY]              = getUniform("hazeIntensity");
-    m_uniformLocations[SHADER_HAZE_IRIDESCENCE]            = getUniform("hazeIridescence");
-    m_uniformLocations[SHADER_HAZE_TRANSFER_FUNCTION]      = getUniform("hazeTransferFunction");
-    m_uniformLocations[SHADER_LIQUID_KEY]                  = getUniform("liquidKey");
-    m_uniformLocations[SHADER_LIQUID_SDF]                  = getUniform("liquidSdf");
-    m_uniformLocations[SHADER_LIQUID_SDF_RECT]             = getUniform("liquidSdfRect");
-    m_uniformLocations[SHADER_LIQUID_SHAPE_EXTENT]         = getUniform("liquidShapeExtent");
-    m_uniformLocations[SHADER_LIQUID_SHAPE_RADIUS]         = getUniform("liquidShapeRadius");
-    m_uniformLocations[SHADER_BLUR_SHAPE_COUNT]            = getUniform("blurShapeCount");
-    m_uniformLocations[SHADER_BLUR_SHAPE_EXTENTS]          = getUniform("blurShapeExtents");
-    m_uniformLocations[SHADER_BLUR_SHAPE_PARAMS]           = getUniform("blurShapeParams");
-    m_uniformLocations[SHADER_LIQUID_BEZEL]                = getUniform("liquidBezel");
-    m_uniformLocations[SHADER_LIQUID_THICKNESS]            = getUniform("liquidThickness");
-    m_uniformLocations[SHADER_LIQUID_DISPERSION]           = getUniform("liquidDispersion");
-    m_uniformLocations[SHADER_LIQUID_TINT]                 = getUniform("liquidTint");
-    m_uniformLocations[SHADER_LIQUID_TINT_COLOR]           = getUniform("liquidTintColor");
-    m_uniformLocations[SHADER_LIQUID_SATURATION]           = getUniform("liquidSaturation");
-    m_uniformLocations[SHADER_LIQUID_DARK]                 = getUniform("liquidDark");
-    m_uniformLocations[SHADER_LIQUID_RIM]                  = getUniform("liquidRim");
-    m_uniformLocations[SHADER_LIQUID_SPLAY]                = getUniform("liquidSplay");
-    m_uniformLocations[SHADER_LIQUID_UV_SCALE]             = getUniform("liquidUvScale");
-    m_uniformLocations[SHADER_LIQUID_PX_SCALE]             = getUniform("liquidPxScale");
-    m_uniformLocations[SHADER_LIQUID_GRAIN]                = getUniform("liquidGrain");
-    m_uniformLocations[SHADER_LIQUID_STRENGTH]             = getUniform("liquidStrength");
-    m_uniformLocations[SHADER_LIQUID_LIGHT_DIR]            = getUniform("liquidLightDir");
-    m_uniformLocations[SHADER_LIQUID_POINTER]              = getUniform("liquidPointer");
-    m_uniformLocations[SHADER_LIQUID_UV_ORIGIN]            = getUniform("uvOrigin");
-    m_uniformLocations[SHADER_LIQUID_UV_PER_TEXEL]         = getUniform("uvPerTexel");
-    m_uniformLocations[SHADER_LIQUID_MASK_PADDING]         = getUniform("maskPadding");
-    m_uniformLocations[SHADER_LIQUID_ALPHA_THRESHOLD]      = getUniform("alphaThreshold");
-    m_uniformLocations[SHADER_LIQUID_COVERAGE_ALPHA]       = getUniform("coverageAlpha");
-    m_uniformLocations[SHADER_LIQUID_SEED_TEX]             = getUniform("seedTex");
-    m_uniformLocations[SHADER_LIQUID_MASK_SIZE]            = getUniform("maskSize");
-    m_uniformLocations[SHADER_LIQUID_JUMP_STEP]            = getUniform("jumpStep");
-    m_uniformLocations[SHADER_LIQUID_TEXEL_SCALE]          = getUniform("texelScale");
-    m_uniformLocations[SHADER_LIQUID_MAX_DISTANCE]         = getUniform("maxDistance");
-    m_uniformLocations[SHADER_LIQUID_DIST_TEX]             = getUniform("distTex");
-    m_uniformLocations[SHADER_LIQUID_DIRECTION]            = getUniform("direction");
-    m_uniformLocations[SHADER_POINTER]                     = getUniform("pointer_position");
-    m_uniformLocations[SHADER_POINTER_SHAPE]               = getUniform("pointer_shape");
-    m_uniformLocations[SHADER_POINTER_SWITCH_TIME]         = getUniform("pointer_switch_time");
-    m_uniformLocations[SHADER_POINTER_SHAPE_PREVIOUS]      = getUniform("pointer_shape_previous");
-    m_uniformLocations[SHADER_POINTER_PRESSED_POSITIONS]   = getUniform("pointer_pressed_positions");
-    m_uniformLocations[SHADER_POINTER_HIDDEN]              = getUniform("pointer_hidden");
-    m_uniformLocations[SHADER_POINTER_KILLING]             = getUniform("pointer_killing");
-    m_uniformLocations[SHADER_POINTER_PRESSED_TIMES]       = getUniform("pointer_pressed_times");
-    m_uniformLocations[SHADER_POINTER_PRESSED_KILLED]      = getUniform("pointer_pressed_killed");
-    m_uniformLocations[SHADER_POINTER_PRESSED_TOUCHED]     = getUniform("pointer_pressed_touched");
-    m_uniformLocations[SHADER_POINTER_INACTIVE_TIMEOUT]    = getUniform("pointer_inactive_timeout");
-    m_uniformLocations[SHADER_POINTER_LAST_ACTIVE]         = getUniform("pointer_last_active");
-    m_uniformLocations[SHADER_POINTER_SIZE]                = getUniform("pointer_size");
+    GLint maxNameLen = 0;
+    glGetProgramiv(m_program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maxNameLen);
+    if (maxNameLen <= 0)
+        return;
+
+    std::array<GLchar, 128> stackBuf{};
+    std::vector<GLchar>     heapBuf;
+    GLchar*                 nameBuf = stackBuf.data();
+    GLsizei                 bufSize = sc<GLsizei>(stackBuf.size());
+    if (maxNameLen > bufSize) {
+        heapBuf.resize(sc<size_t>(maxNameLen));
+        nameBuf = heapBuf.data();
+        bufSize = maxNameLen;
+    }
+
+    int fullSizePriority = 0;
+    for (GLint i = 0; i < activeCount; ++i) {
+        GLsizei length = 0;
+        GLint   size   = 0;
+        GLenum  type   = 0;
+        glGetActiveUniform(m_program, sc<GLuint>(i), bufSize, &length, &size, &type, nameBuf);
+        if (length <= 0)
+            continue;
+
+        std::string_view key{nameBuf, sc<size_t>(length)};
+        if (key.ends_with("[0]"))
+            key.remove_suffix(3);
+
+        // compat for screenshaders: fullSize > screen_size > screenSize
+        int compatPrio = 0;
+        if (key == "fullSize")
+            compatPrio = 3;
+        else if (key == "screen_size")
+            compatPrio = 2;
+        else if (key == "screenSize")
+            compatPrio = 1;
+
+        if (compatPrio > 0) {
+            if (compatPrio > fullSizePriority) {
+                const GLint loc = glGetUniformLocation(m_program, nameBuf);
+                if (loc != -1) {
+                    m_uniformLocations[SHADER_FULL_SIZE] = loc;
+                    fullSizePriority                     = compatPrio;
+                }
+            }
+            continue;
+        }
+
+        if (const auto it = UNIFORM_MAP.find(key); it != UNIFORM_MAP.end())
+            m_uniformLocations[it->second] = glGetUniformLocation(m_program, nameBuf);
+    }
 }
 
 void CShader::createVao() {

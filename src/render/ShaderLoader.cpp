@@ -70,6 +70,9 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_BLUR_PROPORTIONAL", SH_FEAT_BLUR_PROPORTIONAL},
         {"USE_EXTERNAL", SH_FEAT_EXTERNAL},
         // hyprlerp
+        {"USE_LIQUID_KEY", SH_FEAT_LIQUID_KEY},
+        {"USE_VIBRANCY", SH_FEAT_VIBRANCY},
+        {"USE_BLUR_FINISH", SH_FEAT_BLUR_FINISH},
         {"USE_BLUR_MASK", SH_FEAT_BLUR_MASK},
         {"USE_LIQUID_FINISH", SH_FEAT_LIQUID_FINISH},
         {"USE_DOWNSCALE_AA", SH_FEAT_DOWNSCALE_AA},

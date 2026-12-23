@@ -2707,21 +2707,48 @@ void IHyprRenderer::preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion&
     if (!blurredTex || !destination || !destination->isAllocated())
         return;
 
-    // render onto blurFB
-    {
-        auto              guard      = bindTempFB(ctx, destination);
-        const auto        backend    = glBackend();
-        const bool        savedBlend = backend && backend->blendEnabled();
-        const CScopeGuard restoreBlend([this, savedBlend] { blend(savedBlend); });
-        blend(false);
+    const Vector2D monSize = ctx.m_data.pMonitor->m_transformedSize;
+    const Vector2D dstSize = destination->m_size;
+    CRegion        dstDamage{fakeDamage};
+    if (monSize.x > 0.0 && monSize.y > 0.0 && dstSize != monSize) {
+        dstDamage.scale({dstSize.x / monSize.x, dstSize.y / monSize.y});
+        dstDamage.expand(1.0);
+        dstDamage.intersect(CBox{0.0, 0.0, dstSize.x, dstSize.y});
+    }
 
-        draw(ctx,
-             CTexPassElement::SRenderData{
-                 .tex    = blurredTex,
-                 .box    = CBox{0, 0, ctx.m_data.pMonitor->m_transformedSize.x, ctx.m_data.pMonitor->m_transformedSize.y},
-                 .damage = fakeDamage,
-             },
-             fakeDamage); // .noAA = true
+    // render onto blurFB at destination resolution (half-res for monitor m_blurFB)
+    if (!dstDamage.empty()) {
+        const auto backend = glBackend();
+        const auto srcGL   = dynamicPointerCast<GL::CGLFramebuffer>(blurredFB);
+        const auto dstGL   = dynamicPointerCast<GL::CGLFramebuffer>(destination);
+
+        if (backend && srcGL && dstGL && srcGL->getFBID() != 0 && dstGL->getFBID() != 0 && srcGL->m_size == dstGL->m_size && srcGL->m_drmFormat == dstGL->m_drmFormat) {
+            GL::CFramebufferBindingGuard bindings{backend};
+            backend->disableScissor();
+            backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
+            backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
+            dstGL->clearAfterInvalidation();
+            dstDamage.forEachRect(
+                [](const auto& rect) { glBlitFramebuffer(rect.x1, rect.y1, rect.x2, rect.y2, rect.x1, rect.y1, rect.x2, rect.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST); });
+        } else {
+            auto              guard      = bindTempFB(ctx, destination);
+            auto              state      = ctx.saveDrawState();
+            const bool        savedBlend = backend && backend->blendEnabled();
+            const CScopeGuard restoreBlend([this, savedBlend] { blend(savedBlend); });
+            blend(false);
+
+            ctx.m_data.fbSize          = dstSize;
+            setProjectionType(ctx, RPT_EXPORT);
+            ctx.m_data.transformDamage = false;
+
+            draw(ctx,
+                 CTexPassElement::SRenderData{
+                     .tex    = blurredTex,
+                     .box    = CBox{0, 0, dstSize.x, dstSize.y},
+                     .damage = dstDamage,
+                 },
+                 dstDamage);
+        }
     }
 
     if (resources)

@@ -94,6 +94,106 @@ CBox Render::GL::resolveBorderGradientUV(const CBox& borderBox, const Vector2D& 
     return {(borderBox.x + monitorOffset.x) / monitorSize.x, (borderBox.y + monitorOffset.y) / monitorSize.y, borderBox.w / monitorSize.x, borderBox.h / monitorSize.y};
 }
 
+void Render::GL::compressBands(std::span<const pixman_box32_t> rects, std::vector<pixman_box32_t>& out) {
+    out.clear();
+    if (rects.empty())
+        return;
+
+    out.reserve(rects.size());
+    if (rects.size() == 1) {
+        const auto& r = rects[0];
+        if (r.x2 > r.x1 && r.y2 > r.y1)
+            out.push_back(r);
+        return;
+    }
+
+    static constexpr size_t STACK_CAP = 64;
+    std::array<size_t, STACK_CAP> activeStack{};
+    std::array<size_t, STACK_CAP> nextStack{};
+    std::vector<size_t>           activeHeap;
+    std::vector<size_t>           nextHeap;
+    size_t                        activeCount = 0;
+    bool                          activeOnHeap = false;
+    int32_t                       prevY2       = std::numeric_limits<int32_t>::min();
+
+    size_t                        i = 0;
+    const size_t                  n = rects.size();
+    while (i < n) {
+        const int32_t bandY1  = rects[i].y1;
+        const int32_t bandY2  = rects[i].y2;
+        size_t        bandEnd = i + 1;
+        while (bandEnd < n && rects[bandEnd].y1 == bandY1 && rects[bandEnd].y2 == bandY2)
+            ++bandEnd;
+
+        if (bandY2 <= bandY1) {
+            i = bandEnd;
+            continue;
+        }
+
+        if (bandY1 != prevY2) {
+            activeCount  = 0;
+            activeOnHeap = false;
+        }
+
+        const size_t* activePtr  = activeOnHeap ? activeHeap.data() : activeStack.data();
+        const size_t  bandLen    = bandEnd - i;
+        const bool    nextOnHeap = bandLen > STACK_CAP;
+        if (nextOnHeap) {
+            nextHeap.clear();
+            nextHeap.reserve(bandLen);
+        }
+        size_t nextCount = 0;
+        size_t a         = 0;
+
+        for (size_t j = i; j < bandEnd; ++j) {
+            const auto& cur = rects[j];
+            if (cur.x2 <= cur.x1)
+                continue;
+
+            while (a < activeCount && out[activePtr[a]].x1 < cur.x1)
+                ++a;
+
+            size_t outIdx = 0;
+            if (a < activeCount && out[activePtr[a]].x1 == cur.x1 && out[activePtr[a]].x2 == cur.x2) {
+                outIdx        = activePtr[a];
+                out[outIdx].y2 = cur.y2;
+                ++a;
+            } else {
+                outIdx = out.size();
+                out.push_back(cur);
+            }
+
+            if (nextOnHeap)
+                nextHeap.push_back(outIdx);
+            else
+                nextStack[nextCount++] = outIdx;
+        }
+
+        if (nextOnHeap) {
+            activeHeap.swap(nextHeap);
+            activeCount  = activeHeap.size();
+            activeOnHeap = true;
+        } else {
+            activeStack  = nextStack;
+            activeCount  = nextCount;
+            activeOnHeap = false;
+        }
+
+        prevY2 = bandY2;
+        i      = bandEnd;
+    }
+}
+
+void Render::GL::compressBands(const CRegion& region, std::vector<pixman_box32_t>& out) {
+    int                   rectsNum = 0;
+    const pixman_box32_t* rects    = pixman_region32_rectangles(region.pixman(), &rectsNum);
+    if (rectsNum <= 0) {
+        out.clear();
+        return;
+    }
+    compressBands(std::span<const pixman_box32_t>{rects, sc<size_t>(rectsNum)}, out);
+}
+
 static inline void loadGLProc(void* pProc, const char* name) {
     void* proc = rc<void*>(eglGetProcAddress(name));
     if (proc == nullptr) {
@@ -531,6 +631,7 @@ CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     WindowOpaqueProbe::cleanup();
     if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT) {
         makeEGLCurrent();
+        m_shadowNinePatchCache.clear(this);
         if (m_liquidLinearSampler) {
             glDeleteSamplers(1, &m_liquidLinearSampler);
             m_liquidLinearSampler = 0;
@@ -1084,7 +1185,6 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
             auto* glfb = GLFB(fb);
             if (glfb->isInvalidated())
                 return;
-            fb->bind();
             glfb->invalidate(UNUSED_FB_ATTACHMENTS);
         },
         false);
@@ -1289,6 +1389,14 @@ void CHyprOpenGLImpl::drawArraysWithDamage(CRenderContext& ctx, const CRegion& d
     if (rectsNum <= 0)
         return;
 
+    if (rectsNum > 1) {
+        compressBands(std::span<const pixman_box32_t>{rects, sc<size_t>(rectsNum)}, m_compressedRects);
+        rects    = m_compressedRects.data();
+        rectsNum = sc<int>(m_compressedRects.size());
+        if (rectsNum <= 0)
+            return;
+    }
+
     if (rectsNum == 1 || !m_exts.EXT_window_rectangles || m_maxWindowRectangles < 2) {
         for (int i = 0; i < rectsNum; ++i) {
             scissor(ctx, &rects[i], transformDamage);
@@ -1430,10 +1538,12 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     auto       drawQuadPass = [&](bool rounded, const CRegion& passDamage) {
         if (passDamage.empty())
             return;
-        auto shader = useShader(getShaderVariant(SH_FRAG_QUAD, (rounded ? SH_FEAT_ROUNDING : SH_FEAT_UNKNOWN) | globalFeatures(ctx)));
+        const auto globalFeat = globalFeatures(ctx);
+        auto       shader     = useShader(getShaderVariant(SH_FRAG_QUAD, (rounded ? SH_FEAT_ROUNDING : SH_FEAT_UNKNOWN) | globalFeat));
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
         shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, converted.a);
-        shader->setUniformFloat4(SHADER_COLOR_SRGB, premultiplied.r, premultiplied.g, premultiplied.b, premultiplied.a);
+        if (globalFeat & SH_FEAT_MIRROR)
+            shader->setUniformFloat4(SHADER_COLOR_SRGB, premultiplied.r, premultiplied.g, premultiplied.b, premultiplied.a);
         if (rounded) {
             shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
             shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
@@ -1489,8 +1599,6 @@ void CHyprOpenGLImpl::renderTexture(CRenderContext& ctx, SP<ITexture> tex, const
     disableScissor();
 }
 
-static std::map<std::pair<uint32_t, uint32_t>, std::array<GLfloat, 9>> primariesConversionCache;
-
 void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement::PImageDescription imageDescription,
                                      const NColorManagement::PImageDescription targetImageDescription, bool modifySDR, float sdrMinLuminance, int sdrMaxLuminance,
                                      const SCMSettings& settings) {
@@ -1508,9 +1616,10 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
     shader->setUniformFloat(SHADER_SDR_BRIGHTNESS, settings.sdrBrightnessMultiplier);
 
     if (!targetImageDescription->value().icc.present) {
-        const auto cacheKey = std::pair{imageDescription->getPrimaries()->id(), targetImageDescription->getPrimaries()->id()};
-        auto       cached   = primariesConversionCache.find(cacheKey);
-        if (cached == primariesConversionCache.end()) {
+        const uint32_t srcId = imageDescription->getPrimaries()->id();
+        const uint32_t dstId = targetImageDescription->getPrimaries()->id();
+        auto           it    = std::ranges::find_if(m_primariesConversionCache, [&](const auto& e) { return e.srcId == srcId && e.dstId == dstId; });
+        if (it == m_primariesConversionCache.end()) {
             const auto& mat = settings.convertMatrix;
             // clang-format off
             const std::array<GLfloat, 9> glConvertMatrix = {
@@ -1519,9 +1628,13 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
                 mat[0][2], mat[1][2], mat[2][2], //
             };
             // clang-format on
-            cached = primariesConversionCache.emplace(cacheKey, glConvertMatrix).first;
+            if (m_primariesConversionCache.size() >= MAX_PRIMARIES_CACHE_ENTRIES)
+                m_primariesConversionCache.pop_back();
+            m_primariesConversionCache.insert(m_primariesConversionCache.begin(), SPrimariesCacheEntry{.srcId = srcId, .dstId = dstId, .matrix = glConvertMatrix});
+        } else if (it != m_primariesConversionCache.begin()) {
+            std::rotate(m_primariesConversionCache.begin(), it, std::next(it));
         }
-        shader->setUniformMatrix3fv(SHADER_CONVERT_MATRIX, 1, false, cached->second);
+        shader->setUniformMatrix3fv(SHADER_CONVERT_MATRIX, 1, false, m_primariesConversionCache.front().matrix);
 
         const auto mat = settings.dstPrimaries2XYZ;
         // clang-format off
@@ -1768,6 +1881,15 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         }
     }
 
+    static auto PLIQUIDENABLED    = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
+    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
+    CHyprColor  liquidKeyColor;
+    if (data.liquidUnblend && *PLIQUIDENABLED) {
+        liquidKeyColor = CHyprColor(*PLIQUIDSHAPECOLOR);
+        if (liquidKeyColor.a > 0.F)
+            shaderFeatures |= SH_FEAT_LIQUID_KEY;
+    }
+
     if (!skipCM) {
         shaderFeatures |= SH_FEAT_CM;
 
@@ -1801,13 +1923,9 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
     shader->setUniformFloat(SHADER_ALPHA, alpha);
 
-    static auto PLIQUIDENABLED    = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:enabled");
-    static auto PLIQUIDSHAPECOLOR = CConfigValue<Config::INTEGER>("decoration:lerp_liquid:shape_color");
-    if (data.liquidUnblend && *PLIQUIDENABLED) {
-        const auto keyCol = CHyprColor(*PLIQUIDSHAPECOLOR);
-        shader->setUniformFloat4(SHADER_LIQUID_KEY, sc<float>(keyCol.r * keyCol.a), sc<float>(keyCol.g * keyCol.a), sc<float>(keyCol.b * keyCol.a), sc<float>(keyCol.a));
-    } else
-        shader->setUniformFloat4(SHADER_LIQUID_KEY, 0.F, 0.F, 0.F, 0.F);
+    if (shaderFeatures & SH_FEAT_LIQUID_KEY)
+        shader->setUniformFloat4(SHADER_LIQUID_KEY, sc<float>(liquidKeyColor.r * liquidKeyColor.a), sc<float>(liquidKeyColor.g * liquidKeyColor.a),
+                                 sc<float>(liquidKeyColor.b * liquidKeyColor.a), sc<float>(liquidKeyColor.a));
 
     if (shaderFeatures & SH_FEAT_BLUR) {
         const auto BLUR_UV_REF = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_transformedSize : data.blurredBG->m_size;
@@ -1852,29 +1970,28 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         data.blurAlphaMatte->bind();
     }
 
-    if (data.discardActive) {
+    if (shaderFeatures & SH_FEAT_DISCARD) {
         shader->setUniformInt(SHADER_DISCARD_OPAQUE, !!(data.discardMode & DISCARD_OPAQUE));
         shader->setUniformInt(SHADER_DISCARD_ALPHA, !!(data.discardMode & DISCARD_ALPHA));
         shader->setUniformFloat(SHADER_DISCARD_ALPHA_VALUE, data.discardOpacity);
-    } else {
-        shader->setUniformInt(SHADER_DISCARD_OPAQUE, 0);
-        shader->setUniformInt(SHADER_DISCARD_ALPHA, 0);
     }
 
-    CBox roundingBounds = newBox;
-    if (data.roundingBox.has_value()) {
-        roundingBounds = *data.roundingBox;
-        ctx.m_data.renderModif.applyToBox(roundingBounds);
+    if (shaderFeatures & SH_FEAT_ROUNDING) {
+        CBox roundingBounds = newBox;
+        if (data.roundingBox.has_value()) {
+            roundingBounds = *data.roundingBox;
+            ctx.m_data.renderModif.applyToBox(roundingBounds);
+        }
+        const auto TOPLEFT  = roundingBounds.pos();
+        const auto FULLSIZE = roundingBounds.size();
+        // Rounded corners (scale radius proportionally with renderModif so downscaled windows keep crisp proportions)
+        const float modifScale = ctx.m_data.renderModif.combinedScale();
+        shader->setUniformFloat2(SHADER_TOP_LEFT, TOPLEFT.x, TOPLEFT.y);
+        shader->setUniformFloat2(SHADER_FULL_SIZE, FULLSIZE.x, FULLSIZE.y);
+        const auto ROUND = (data.round * modifScale).clamped(FULLSIZE);
+        shader->setUniformFloat4(SHADER_RADIUS, ROUND.topLeft, ROUND.topRight, ROUND.bottomRight, ROUND.bottomLeft);
+        shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     }
-    const auto TOPLEFT  = roundingBounds.pos();
-    const auto FULLSIZE = roundingBounds.size();
-    // Rounded corners (scale radius proportionally with renderModif so downscaled windows keep crisp proportions)
-    const float modifScale = ctx.m_data.renderModif.combinedScale();
-    shader->setUniformFloat2(SHADER_TOP_LEFT, TOPLEFT.x, TOPLEFT.y);
-    shader->setUniformFloat2(SHADER_FULL_SIZE, FULLSIZE.x, FULLSIZE.y);
-    const auto ROUND = (data.round * modifScale).clamped(FULLSIZE);
-    shader->setUniformFloat4(SHADER_RADIUS, ROUND.topLeft, ROUND.topRight, ROUND.bottomRight, ROUND.bottomLeft);
-    shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
 
     if (data.motionBlur.enabled) {
         CBox motionPrev   = data.motionBlur.previous;
@@ -2594,15 +2711,58 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     const bool isSolidShadow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
     const bool isPureBlack   = isSolidShadow && converted.r == 0.F && converted.g == 0.F && converted.b == 0.F;
 
-    const auto TF       = m_renderData.currentFB->imageDescription()->value().transferFunction;
-    const bool needsCM  = m_cmSupported && TF != CM_TRANSFER_FUNCTION_EXT_LINEAR && !isPureBlack;
-    const auto features = (needsCM ? SH_FEAT_CM : SH_FEAT_UNKNOWN) | (isSolidShadow ? SH_FEAT_UNKNOWN : SH_FEAT_GRADIENT) | globalFeatures(ctx);
+    const auto  TF          = m_renderData.currentFB->imageDescription()->value().transferFunction;
+    const bool  needsCM     = m_cmSupported && TF != CM_TRANSFER_FUNCTION_EXT_LINEAR && !isPureBlack;
+    const auto  globalFeat  = globalFeatures(ctx);
+    const float modifScale  = ctx.m_data.renderModif.combinedScale();
+    const float scaledRange = range * modifScale;
+
+    const auto  TOPLEFT     = Vector2D(scaledRange, scaledRange);
+    const auto  BOTTOMRIGHT = Vector2D(newBox.width - scaledRange, newBox.height - scaledRange);
+    const auto  FULLSIZE    = Vector2D(newBox.width, newBox.height);
+    const auto  scaledRound = (round * modifScale).clamped(BOTTOMRIGHT - TOPLEFT);
+
+    auto        isUniformRadii = [](const Math::SCornerRadii& r) {
+        return std::abs(r.topRight - r.topLeft) < 1e-3F && std::abs(r.bottomRight - r.topLeft) < 1e-3F && std::abs(r.bottomLeft - r.topLeft) < 1e-3F;
+    };
+
+    const bool canUseNinePatch = isSolidShadow && !(globalFeat & SH_FEAT_MIRROR) && std::abs(newBox.rot) < 1e-5 && scaledRange >= 1.0F && isUniformRadii(scaledRound) &&
+        (!needsCM || TF == CM_TRANSFER_FUNCTION_SRGB || TF == CM_TRANSFER_FUNCTION_EXT_SRGB) &&
+        (!hasCutout ||
+         (cutoutTopLeft.x >= 0.0 && cutoutTopLeft.y >= 0.0 && std::abs(cutoutTopLeft.x - cutoutTopLeft.y) < 0.5 &&
+          std::abs((newBox.width - cutoutBottomRight.x) - cutoutTopLeft.x) < 0.5 && std::abs((newBox.height - cutoutBottomRight.y) - cutoutTopLeft.y) < 0.5 &&
+          isUniformRadii(cutoutRadius)));
+
+    if (canUseNinePatch) {
+        const float cutoutInset = hasCutout ? sc<float>(cutoutTopLeft.x) : 0.0F;
+        const float cutoutR     = hasCutout ? cutoutRadius.topLeft : 0.0F;
+        const int   tileSize    = computeShadowNinePatchTileSize(scaledRange, scaledRound.topLeft, hasCutout, cutoutInset, cutoutR);
+        if (tileSize <= CShadowNinePatchCache::MAX_TILE_SIZE && newBox.width >= sc<double>(2 * tileSize) && newBox.height >= sc<double>(2 * tileSize)) {
+            const SShadowNinePatchKey npKey{
+                .rangeQ         = sc<int32_t>(std::lround(scaledRange * 16.0F)),
+                .radiusQ        = sc<int32_t>(std::lround(scaledRound.topLeft * 16.0F)),
+                .roundingPowerQ = sc<int32_t>(std::lround(roundingPower * 100.0F)),
+                .shadowPower    = SHADOWPOWER,
+                .hasCutout      = hasCutout,
+                .cutoutInsetQ   = hasCutout ? sc<int32_t>(std::lround(cutoutInset * 16.0F)) : 0,
+                .cutoutRadiusQ  = hasCutout ? sc<int32_t>(std::lround(cutoutR * 16.0F)) : 0,
+            };
+            if (m_shadowNinePatchCache.draw(*this, ctx, newBox, glMatrix.getMatrix(), drawRegion, npKey, converted, sc<float>(color.a) * a, needsCM)) {
+                disableScissor();
+                blend(BLEND_BEFORE);
+                return;
+            }
+        }
+    }
+
+    const auto features = (needsCM ? SH_FEAT_CM : SH_FEAT_UNKNOWN) | (isSolidShadow ? SH_FEAT_UNKNOWN : SH_FEAT_GRADIENT) | globalFeat;
     auto       shader   = useShader(getShaderVariant(SH_FRAG_SHADOW, features, TF));
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
 
     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a);
-    shader->setUniformFloat4(SHADER_COLOR_SRGB, color.r, color.g, color.b, color.a);
+    if (features & SH_FEAT_MIRROR)
+        shader->setUniformFloat4(SHADER_COLOR_SRGB, color.r, color.g, color.b, color.a);
 
     if (!isSolidShadow) {
         shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
@@ -2615,14 +2775,6 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
         shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
     }
     shader->setUniformFloat(SHADER_ALPHA, a);
-
-    const float modifScale  = ctx.m_data.renderModif.combinedScale();
-    const float scaledRange = range * modifScale;
-
-    const auto  TOPLEFT     = Vector2D(scaledRange, scaledRange);
-    const auto  BOTTOMRIGHT = Vector2D(newBox.width - scaledRange, newBox.height - scaledRange);
-    const auto  FULLSIZE    = Vector2D(newBox.width, newBox.height);
-    const auto  scaledRound = (round * modifScale).clamped(BOTTOMRIGHT - TOPLEFT);
 
     // Rounded corners
     shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
@@ -2680,27 +2832,27 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     const auto  BLEND_BEFORE = m_blend;
     blend(true);
 
-    WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
-    if (!skipCM) {
-        shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, getDecoVariant(ctx)));
-        passCMUniforms(ctx, shader, getDefaultImageDescription());
-    } else
-        shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, globalFeatures(ctx)));
-
-    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-
     CHyprColor color;
     if (!grad1.m_colors.empty())
         color = grad1.m_colors[0];
 
-    const bool isSolidGlow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
+    const bool  isSolidGlow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
+    const auto  gradFeat    = isSolidGlow ? SH_FEAT_UNKNOWN : SH_FEAT_GRADIENT;
+
+    WP<CShader> shader;
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
+    if (!skipCM) {
+        auto v = getDecoVariant(ctx);
+        v.features |= gradFeat;
+        shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, v));
+        passCMUniforms(ctx, shader, getDefaultImageDescription());
+    } else
+        shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, gradFeat | globalFeatures(ctx)));
+
+    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformFloat4(SHADER_COLOR, color.r, color.g, color.b, color.a);
 
-    if (isSolidGlow) {
-        shader->setUniformInt(SHADER_GRADIENT_LENGTH, 0);
-        shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
-    } else {
+    if (!isSolidGlow) {
         shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
         shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
         shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
@@ -2708,9 +2860,9 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
             shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
         shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
         shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+        shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
     }
     shader->setUniformFloat(SHADER_ALPHA, a);
-    shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
     const auto TOPLEFT     = Vector2D(0, 0);
     const auto BOTTOMRIGHT = Vector2D(newBox.width, newBox.height);
@@ -3057,6 +3209,9 @@ void CHyprOpenGLImpl::trimIdleCaches(const PHLMONITOR& /*monitor*/, bool aggress
     makeEGLCurrent();
 
     bool       anyRemaining = m_halfMipCache.trimIdle(now, IDLE_VRAM_TRIM_DELAY, aggressive);
+
+    if (aggressive)
+        m_shadowNinePatchCache.clear(this);
 
     const bool hasLiquidScratch = std::ranges::any_of(m_liquidScratchFBs, [](const auto& fb) { return fb && fb->isAllocated(); }) || !m_liquidFinalFBPool.empty();
     if (hasLiquidScratch) {
