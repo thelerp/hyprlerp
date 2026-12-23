@@ -1,5 +1,5 @@
 #include <protocols/LinuxDMABUF.hpp>
-#include <protocols/MesaDRM.hpp>
+#include <protocols/types/DMABuffer.hpp>
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
 #include <config/ConfigValue.hpp>
@@ -420,7 +420,6 @@ class CDMABUFBufferTest : public CDMABUFParamsTest {
     UP<Render::IHyprRenderer>        m_previousRenderer;
     UP<Event::CEventBus>             m_previousEventBus;
     UP<CLinuxDMABufV1Protocol>       m_previousLinuxDma;
-    UP<CMesaDRMProtocol>             m_previousMesa;
 };
 
 void CDMABUFBufferTest::SetUp() {
@@ -433,7 +432,6 @@ void CDMABUFBufferTest::SetUp() {
     m_previousRenderer   = std::move(Render::renderer());
     m_previousEventBus   = std::move(Event::bus());
     m_previousLinuxDma   = std::move(PROTO::linuxDma);
-    m_previousMesa       = std::move(PROTO::mesaDRM);
     m_installedGlobals   = true;
 
     Event::bus() = makeUnique<Event::CEventBus>();
@@ -453,7 +451,6 @@ void CDMABUFBufferTest::SetUp() {
 
     // Do not emit ready: it would initialize real DRM format tables/devices.
     PROTO::linuxDma = makeUnique<CLinuxDMABufV1Protocol>(&zwp_linux_dmabuf_v1_interface, 5, "dmabuf-test");
-    PROTO::mesaDRM  = makeUnique<CMesaDRMProtocol>(&wl_drm_interface, 2, "mesa-test");
 }
 
 void CDMABUFBufferTest::TearDown() {
@@ -462,7 +459,6 @@ void CDMABUFBufferTest::TearDown() {
         return;
 
     PROTO::linuxDma    = std::move(m_previousLinuxDma);
-    PROTO::mesaDRM     = std::move(m_previousMesa);
     Render::renderer() = std::move(m_previousRenderer);
     EventLoop::mgr()   = std::move(m_previousEventLoop);
     Core::compositor() = std::move(m_previousCompositor);
@@ -1656,22 +1652,3 @@ TEST_F(CDMABUFBufferTest, ConstructorUnwindClosesAllMovedFDs) {
     EXPECT_EQ(errno, EBADF);
     EXPECT_EQ(renderer().m_imports.size(), 1U);
 }
-
-class CMesaDMABUFRejectedTest : public CDMABUFBufferTest, public ::testing::WithParamInterface<std::array<int32_t, 3>> {};
-
-TEST_P(CMesaDMABUFRejectedTest, ClosesIncomingPrimeFD) {
-    auto wire = makeShared<CWlDrm>(m_client, 2, 3);
-    auto mesa = makeUnique<CMesaDRMResource>(wire);
-    ASSERT_TRUE(mesa->good());
-    const auto [width, height, offset] = GetParam();
-    std::array<uint32_t, 12> request   = {
-        3, (12U * sizeof(uint32_t) << 16) | 3U, 4, sc<uint32_t>(width), sc<uint32_t>(height), DRM_FORMAT_XRGB8888, sc<uint32_t>(offset), 4, 0, 0, 0, 0,
-    };
-    CFileDescriptor reader;
-    sendFDRequest(request, reader);
-    expectClosed(reader);
-    EXPECT_TRUE(renderer().m_imports.empty());
-}
-
-INSTANTIATE_TEST_SUITE_P(InvalidDimensionsAndOffset, CMesaDMABUFRejectedTest,
-                         ::testing::Values(std::array<int32_t, 3>{0, 1, 0}, std::array<int32_t, 3>{1, 0, 0}, std::array<int32_t, 3>{1, 1, -1}));
