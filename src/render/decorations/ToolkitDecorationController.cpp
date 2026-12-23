@@ -57,6 +57,11 @@ CDecorationController::CDecorationController() {
 
 CDecorationController::~CDecorationController() = default;
 
+const IToolkitDecorationProvider* CDecorationController::provider(const std::string& name) const {
+    const auto it = m_providers.find(name);
+    return it == m_providers.end() ? nullptr : it->second.get();
+}
+
 bool CDecorationController::registerProvider(SP<IToolkitDecorationProvider> provider) {
     return m_providers.try_emplace(provider->name(), std::move(provider)).second;
 }

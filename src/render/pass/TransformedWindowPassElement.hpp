@@ -32,6 +32,9 @@ class CTransformedWindowPassElement : public IPassElement {
     virtual CRegion             opaqueRegion(Render::CRenderContext& ctx);
     virtual bool                disableSimplification(Render::CRenderContext& ctx);
 
+    const void*                 cacheOwnerKey() const;
+    bool                        canCacheSubtree(Render::CRenderContext& ctx) const;
+
     virtual const char*         passName() {
         return "CTransformedWindowPassElement";
     }

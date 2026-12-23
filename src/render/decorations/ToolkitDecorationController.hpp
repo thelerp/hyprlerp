@@ -29,9 +29,10 @@ namespace Toolkit {
         CDecorationController& operator=(const CDecorationController&) = delete;
 
         // false if the name is taken
-        bool registerProvider(SP<IToolkitDecorationProvider> provider);
+        bool                              registerProvider(SP<IToolkitDecorationProvider> provider);
         // removes all of the provider's decorations
-        void unregisterProvider(const std::string& name);
+        void                              unregisterProvider(const std::string& name);
+        const IToolkitDecorationProvider* provider(const std::string& name) const;
 
       private:
         void                                                            syncWindow(PHLWINDOW window);

@@ -1197,6 +1197,8 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
         m_gpuTimer.endFrame(PMONITOR.lock());
         tickLiquidScratchIdle(*this);
         m_halfMipCache.tickFrame();
+        if (PMONITOR)
+            PMONITOR->resources()->tickBlurScratchFrame();
     }
 
     static const auto GLDEBUG = CConfigValue<Config::BOOL>("debug:gl_debugging");

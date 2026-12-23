@@ -46,6 +46,7 @@ namespace Render {
         void drawTex(CRenderContext& ctx, WP<CTexPassElement> element, const CRegion& damage);
         void drawTexMatte(CRenderContext& ctx, WP<CTextureMatteElement> element, const CRegion& damage);
         void drawTransformedWindow(CRenderContext& ctx, WP<CTransformedWindowPassElement> element, const CRegion& damage);
+        void deliverCachedSubtreeFeedback(CRenderContext& ctx, PHLWINDOW window, PHLMONITOR monitor);
         void drawCustom(CRenderContext& ctx, WP<IPassElement> element, const CRegion& damage);
     };
 }

@@ -1,14 +1,23 @@
 #include "ElementRenderer.hpp"
+#include "BackdropHash.hpp"
 #include "OcclusionCull.hpp"
 #include "../desktop/rule/BlurRuleEffects.hpp"
 #include "SceneResources.hpp"
 #include "Renderer.hpp"
 #include "../layout/LayoutManager.hpp"
+#include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/LayerSurface.hpp"
 #include "../desktop/rule/layerRule/LayerRuleApplicator.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
+#include "../desktop/view/window/WindowMetadata.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
+#include "../fullscreen/FullscreenController.hpp"
+#include "../overview/MissionControl.hpp"
+#include "decorations/CHyprBorderDecoration.hpp"
+#include "decorations/CHyprDropShadowDecoration.hpp"
+#include "decorations/CHyprInnerGlowDecoration.hpp"
+#include "decorations/CHyprToolkitDecoration.hpp"
 #include "render/pass/ClearPassElement.hpp"
 #include "render/transformer/TransformerList.hpp"
 #include "gl/SelfFramedProbe.hpp"
@@ -21,6 +30,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 using namespace Render;
 
@@ -1100,6 +1110,179 @@ static bool transformPlanFits(const SWindowTransformPlan& plan, double scale, bo
     return !hasMatte || totalPixels <= MAX_TRANSFORMER_PIXELS / 2;
 }
 
+static std::optional<SSubtreeCacheKey> buildSubtreeCacheKey(const PHLWINDOW& window, const PHLMONITOR& monitor, const CTransformedWindowPassElement::SData& data,
+                                                            const CBox& sourceCanvas, DRMFormat format, const NColorManagement::PImageDescription& imageDesc) {
+    namespace BH = Render::BackdropHash;
+
+    SSubtreeContentInput input;
+    const auto&          pres    = data.workspacePresentation;
+    const Vector2D       winPos  = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    const Vector2D       winSize = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+
+    if (const auto wlSurf = window->wlSurface(); wlSurf && wlSurf->resource()) {
+        wlSurf->resource()->breadthfirst(
+            [&input](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) {
+                if (!surface || !surface->m_current.texture || surface->m_current.size.x < 1 || surface->m_current.size.y < 1)
+                    return;
+                input.surfaces.emplace_back(fingerprintSubtreeSurface(surface, offset));
+            },
+            nullptr);
+    }
+
+    const bool isActive     = Desktop::focusState() && Desktop::focusState()->window() == window;
+    const bool isFullscreen = Fullscreen::controller() && Fullscreen::controller()->isPresentedFullscreen(window, Fullscreen::FSMODE_FULLSCREEN);
+    const bool ruleDecorate = !window->m_ruleApplicator || window->m_ruleApplicator->decorate().valueOrDefault();
+
+    input.windowSize            = winSize;
+    input.reportedSize          = window->backend().reportedSize();
+    input.canvasLocalOrigin     = ((winPos + pres.workspaceOffset + pres.floatingOffset - monitor->m_position) * monitor->m_scale).round() - sourceCanvas.pos();
+    input.currentBoxLocalOrigin = (data.currentBox.pos() * monitor->m_scale).round() - sourceCanvas.pos();
+
+    if (const auto crop = window->clientGeometryCrop(); crop.has_value()) {
+        input.hasClientCrop = true;
+        input.clientCrop    = *crop;
+    }
+    input.effectiveClientGeom = window->effectiveClientGeometry();
+
+    input.alpha              = pres.alpha;
+    input.fadeAlpha          = pres.fadeAlpha;
+    input.dimPercent         = window->presentation().dimPercent();
+    input.notRespondingTint  = window->presentation().notRespondingTint();
+    input.rounding           = window->presentation().rounding();
+    input.surfaceRounding    = window->presentation().surfaceRounding();
+    input.roundingPower      = window->presentation().roundingPower();
+    input.active             = isActive;
+    input.decorated          = ruleDecorate && !window->backend().traits().suggestsNoBorder && !isFullscreen;
+    input.fullscreen         = isFullscreen;
+    input.opaqueRule         = window->m_ruleApplicator && window->m_ruleApplicator->opaque().valueOrDefault();
+    input.rgbxRule           = window->m_ruleApplicator && window->m_ruleApplicator->RGBX().valueOrDefault();
+    input.nearestNeighbor    = window->m_ruleApplicator && window->m_ruleApplicator->nearestNeighbor().valueOrDefault();
+    input.animatingIn        = window->presentation().animatingIn();
+    input.stretchForSizeAnim = window->shouldStretchSurfaceForSizeChange();
+    input.sizeAnimating      = window->sizeAnimation() && window->sizeAnimation()->isBeingAnimated();
+    input.hasBlur            = data.blur;
+    input.needsMatte         = data.blur;
+    if (data.blur) {
+        input.matteLocalBox      = CBox{data.blurBox.pos() - sourceCanvas.pos(), data.blurBox.size()};
+        input.matteRound         = data.blurRound;
+        input.matteRoundingPower = data.blurRoundingPower;
+    }
+    if (imageDesc)
+        input.targetImageDescId = imageDesc->id();
+
+    const float               effectiveAlpha = (input.opaqueRule ? 1.F : input.alpha) * input.fadeAlpha;
+    SWindowRenderPresentation normPres       = pres;
+    normPres.workspaceOffset                 = monitor->m_position - winPos;
+    normPres.floatingOffset                  = {};
+
+    const auto fullExtents = window->getFullWindowExtents();
+    const auto decos       = window->presentation().decorations();
+    input.decorations.reserve(decos.size() + 1);
+
+    {
+        uint64_t extHash = BH::SEED;
+        BH::mixDouble(extHash, fullExtents.topLeft.x);
+        BH::mixDouble(extHash, fullExtents.topLeft.y);
+        BH::mixDouble(extHash, fullExtents.bottomRight.x);
+        BH::mixDouble(extHash, fullExtents.bottomRight.y);
+        input.decorations.push_back(SSubtreeDecorationFingerprint{.type = -1, .stateHash = extHash});
+    }
+
+    for (const auto& wd : decos) {
+        if (!wd)
+            continue;
+
+        const auto type = wd->getDecorationType();
+        uint64_t   h    = BH::SEED;
+        BH::mix(h, wd->getDecorationFlags());
+        const auto posInfo = wd->getPositioningInfo();
+        BH::mix(h, sc<uint64_t>(posInfo.policy));
+        BH::mix(h, posInfo.edges);
+        BH::mix(h, posInfo.priority);
+        BH::mix(h, posInfo.reserved ? 1ULL : 0ULL);
+        BH::mixDouble(h, posInfo.desiredExtents.topLeft.x);
+        BH::mixDouble(h, posInfo.desiredExtents.topLeft.y);
+        BH::mixDouble(h, posInfo.desiredExtents.bottomRight.x);
+        BH::mixDouble(h, posInfo.desiredExtents.bottomRight.y);
+
+        switch (type) {
+            case DECORATION_BORDER: {
+                BH::mix(h, sc<uint64_t>(window->presentation().renderBorderSize()));
+                BH::mixDouble(h, window->presentation().borderExtent());
+                BH::mixGradient(h, CHyprBorderDecoration::colorFor(window, isActive));
+                if (g_pMissionControl && g_pMissionControl->shouldRender(monitor))
+                    BH::mixDouble(h, g_pMissionControl->currentProgress());
+                break;
+            }
+            case DECORATION_SHADOW: {
+                if (const auto shadow = dynamicPointerCast<CHyprDropShadowDecoration>(wd)) {
+                    CBox     shadowPhysBox;
+                    uint64_t shadowHash = 0;
+                    const bool visible  = shadow->peekBackdropFingerprint(monitor, effectiveAlpha, normPres, shadowPhysBox, shadowHash);
+                    BH::mix(h, visible ? 1ULL : 0ULL);
+                    BH::mix(h, shadowHash);
+                }
+                break;
+            }
+            case DECORATION_INNER_GLOW: {
+                if (const auto glow = dynamicPointerCast<CHyprInnerGlowDecoration>(wd)) {
+                    glow->updateWindow(window);
+                    CBox     glowPhysBox;
+                    uint64_t glowHash = 0;
+                    const bool visible = glow->peekBackdropFingerprint(monitor, effectiveAlpha, normPres, glowPhysBox, glowHash);
+                    BH::mix(h, visible ? 1ULL : 0ULL);
+                    BH::mix(h, glowHash);
+                }
+                break;
+            }
+            case DECORATION_GROUPBAR:
+            case DECORATION_CUSTOM:
+            default: {
+                // Groupbars, toolkit decorations, and custom decorations can redraw on hover or
+                // tab/state updates without a main-surface commit; bypass the subtree cache.
+                return std::nullopt;
+            }
+        }
+
+        input.decorations.push_back(SSubtreeDecorationFingerprint{
+            .type      = sc<int8_t>(type),
+            .stateHash = h,
+        });
+    }
+
+    return SSubtreeCacheKey{
+        .contentHash     = computeSubtreeContentHash(input),
+        .targetPixelSize = {std::round(sourceCanvas.w), std::round(sourceCanvas.h)},
+        .drmFormat       = format,
+        .monitorScale    = monitor->m_scale,
+    };
+}
+
+void IElementRenderer::deliverCachedSubtreeFeedback(CRenderContext& ctx, PHLWINDOW window, PHLMONITOR monitor) {
+    if (ctx.m_blockSurfaceFeedback || !window || !monitor || !window->wlSurface() || !window->wlSurface()->resource())
+        return;
+
+    const auto primaryMon          = window->m_monitor.lock();
+    const bool isPrimaryOrFallback = !primaryMon || primaryMon == monitor || !primaryMon->m_enabled || !primaryMon->m_dpmsStatus;
+    if (!isPrimaryOrFallback)
+        return;
+
+    const auto now = Time::steadyNow();
+    window->wlSurface()->resource()->breadthfirst(
+        [&ctx, &monitor, &now](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
+            if (!surface || !surface->m_current.texture || surface->m_current.size.x < 1 || surface->m_current.size.y < 1)
+                return;
+
+            if (monitor->m_deferFrameCallbacks && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects()) {
+                surface->presentFeedback(now, monitor, false, false);
+                surface->takeFrameCallbacks(monitor->m_deferredFrameCallbacks);
+            } else {
+                surface->presentFeedback(now, monitor);
+            }
+        },
+        nullptr);
+}
+
 void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransformedWindowPassElement> element, const CRegion& damage) {
     if (!element || !element->m_data.pass)
         return;
@@ -1156,25 +1339,95 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
         }
     }
 
-    const double CANVASPADDING = 1.0 / pMonitor->m_scale;
-    CBox         SOURCECANVAS  = pixelBoxForLogical(plan.sourceBox.copy().expand(CANVASPADDING), pMonitor->m_scale);
-    auto         fb            = Render::renderer()->getWorkBuffer(ctx, SOURCECANVAS.size());
-    auto         matteFB       = element->m_data.blur ? Render::renderer()->getWorkBuffer(ctx, SOURCECANVAS.size()) : nullptr;
-    if (!fb || (element->m_data.blur && !matteFB)) {
-        fb.reset();
-        matteFB.reset();
+    const double                        CANVASPADDING   = 1.0 / pMonitor->m_scale;
+    CBox                                SOURCECANVAS    = pixelBoxForLogical(plan.sourceBox.copy().expand(CANVASPADDING), pMonitor->m_scale);
+    const auto                          mon             = pMonitor.lock();
+    const auto                          sceneResources  = ctx.sceneResources();
+    const bool                          canCacheSubtree = mon && sceneResources && element->canCacheSubtree(ctx) && SOURCECANVAS.w >= 1.0 && SOURCECANVAS.h >= 1.0;
+    const void*                         cacheOwnerKey   = canCacheSubtree ? element->cacheOwnerKey() : nullptr;
 
-        applyTransformers = false;
-        motionBlur        = {};
-        plan              = {};
-        plan.sourceBox    = MONITORBOX;
-        plan.outputBox    = MONITORBOX;
-        SOURCECANVAS      = {0, 0, pMonitor->m_transformedSize.x, pMonitor->m_transformedSize.y};
-        fb                = Render::renderer()->getWorkBuffer(ctx);
-        matteFB           = element->m_data.blur ? Render::renderer()->getWorkBuffer(ctx) : nullptr;
+    DRMFormat                           cacheFormat = DRM_FORMAT_ARGB8888;
+    NColorManagement::PImageDescription cacheDesc   = pMonitor->m_imageDescription;
+    if (canCacheSubtree) {
+        if (const auto blurFB = sceneResources->blurFramebuffer(); blurFB && blurFB->m_drmFormat != DRM_FORMAT_INVALID) {
+            cacheFormat = blurFB->m_drmFormat;
+            if (const auto desc = blurFB->imageDescription())
+                cacheDesc = desc;
+        } else if (pMonitor->m_drmFormat != DRM_FORMAT_INVALID) {
+            cacheFormat = pMonitor->m_drmFormat;
+        }
+    }
+
+    SSubtreeCacheKey cacheKey;
+    SP<IFramebuffer> fb;
+    SP<IFramebuffer> matteFB;
+    bool             cacheHit     = false;
+    bool             storeInCache = false;
+
+    if (canCacheSubtree && cacheOwnerKey) {
+        if (const auto cacheKeyOpt = buildSubtreeCacheKey(PWINDOW, mon, element->m_data, SOURCECANVAS, cacheFormat, cacheDesc); cacheKeyOpt.has_value()) {
+            cacheKey                  = *cacheKeyOpt;
+            const uint64_t frameIndex = sceneResources->subtreeFrameIndex();
+            if (auto* cached = sceneResources->subtreeCache().find(cacheOwnerKey, cacheKey, frameIndex)) {
+                if (cached->fb && cached->fb->isAllocated() && (!element->m_data.blur || (cached->matteFB && cached->matteFB->isAllocated()))) {
+                    fb       = cached->fb;
+                    matteFB  = cached->matteFB;
+                    cacheHit = true;
+                }
+            }
+
+            if (!cacheHit) {
+                const Vector2D pixelSize = {std::round(SOURCECANVAS.w), std::round(SOURCECANVAS.h)};
+                if (sceneResources->subtreeCache().takeReusable(cacheOwnerKey, pixelSize, cacheFormat, element->m_data.blur, fb, matteFB)) {
+                    fb->setImageDescription(cacheDesc);
+                    if (matteFB)
+                        matteFB->setImageDescription(cacheDesc);
+                    storeInCache = true;
+                } else if (CSubtreeCache::estimateEntryBytes(pixelSize, cacheFormat, element->m_data.blur) <= CSubtreeCache::MAX_BYTES) {
+                    const auto allocCachedFB = [&](const char* name) -> SP<IFramebuffer> {
+                        auto out = Render::renderer()->createFB(name);
+                        if (!out || !out->alloc(sc<int>(pixelSize.x), sc<int>(pixelSize.y), cacheFormat))
+                            return nullptr;
+                        out->setImageDescription(cacheDesc);
+                        return out;
+                    };
+                    fb      = allocCachedFB("subtree cache");
+                    matteFB = element->m_data.blur ? allocCachedFB("subtree cache matte") : nullptr;
+                    if (fb && (!element->m_data.blur || matteFB))
+                        storeInCache = true;
+                    else {
+                        fb.reset();
+                        matteFB.reset();
+                        sceneResources->subtreeCache().invalidate(cacheOwnerKey);
+                    }
+                } else {
+                    sceneResources->subtreeCache().invalidate(cacheOwnerKey);
+                }
+            }
+        } else {
+            sceneResources->subtreeCache().invalidate(cacheOwnerKey);
+        }
+    }
+
+    if (!cacheHit && !storeInCache) {
+        fb      = Render::renderer()->getWorkBuffer(ctx, SOURCECANVAS.size());
+        matteFB = element->m_data.blur ? Render::renderer()->getWorkBuffer(ctx, SOURCECANVAS.size()) : nullptr;
         if (!fb || (element->m_data.blur && !matteFB)) {
-            renderNestedDirect();
-            return;
+            fb.reset();
+            matteFB.reset();
+
+            applyTransformers = false;
+            motionBlur        = {};
+            plan              = {};
+            plan.sourceBox    = MONITORBOX;
+            plan.outputBox    = MONITORBOX;
+            SOURCECANVAS      = {0, 0, pMonitor->m_transformedSize.x, pMonitor->m_transformedSize.y};
+            fb                = Render::renderer()->getWorkBuffer(ctx);
+            matteFB           = element->m_data.blur ? Render::renderer()->getWorkBuffer(ctx) : nullptr;
+            if (!fb || (element->m_data.blur && !matteFB)) {
+                renderNestedDirect();
+                return;
+            }
         }
     }
 
@@ -1196,9 +1449,15 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
     };
 
     SWindowTransformBuffer last;
-    {
-        GL::CFramebufferBindingGuard bindings{Render::renderer()->glBackend()};
-        auto                         state = ctx.saveDrawState();
+    if (cacheHit) {
+        deliverCachedSubtreeFeedback(ctx, PWINDOW, mon);
+        GL::CFramebufferBindingGuard transformBindings{Render::renderer()->glBackend()};
+        auto                         transformState = ctx.saveDrawState();
+        renderData.renderModif                      = {};
+        last                                        = transformWindowFB({.framebuffer = fb, .box = SOURCECANVAS});
+    } else {
+        GL::CFramebufferBindingGuard passBindings{Render::renderer()->glBackend()};
+        auto                         passState = ctx.saveDrawState();
         Render::renderer()->bindFB(ctx, fb);
 
         renderData.currentWindow = element->m_data.window;
@@ -1225,9 +1484,14 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
     SP<Render::ITexture> blurAlphaMatte;
     if (matteFB) {
         SWindowTransformBuffer matteLast;
-        {
-            GL::CFramebufferBindingGuard bindings{Render::renderer()->glBackend()};
-            auto                         state = ctx.saveDrawState();
+        if (cacheHit) {
+            GL::CFramebufferBindingGuard matteBindings{Render::renderer()->glBackend()};
+            auto                         matteState = ctx.saveDrawState();
+            renderData.renderModif                  = {};
+            matteLast                               = transformWindowFB({.framebuffer = matteFB, .box = SOURCECANVAS});
+        } else {
+            GL::CFramebufferBindingGuard matteBindings{Render::renderer()->glBackend()};
+            auto                         matteState = ctx.saveDrawState();
             Render::renderer()->bindFB(ctx, matteFB);
 
             renderData.currentWindow = element->m_data.window;
@@ -1265,6 +1529,9 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
             blurAlphaMatte   = matteLast.framebuffer->getTexture();
         }
     }
+
+    if (storeInCache && cacheOwnerKey)
+        sceneResources->subtreeCache().store(cacheOwnerKey, cacheKey, fb, matteFB, sceneResources->subtreeFrameIndex());
 
     if (!last.framebuffer || !last.framebuffer->getTexture())
         return;

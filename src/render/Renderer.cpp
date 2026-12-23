@@ -3145,6 +3145,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     std::optional<Monitor::CDamageRing::CTransaction> damageTransaction;
     if (!beginRender(pMonitor, damage, RENDER_MODE_NORMAL, {}, nullptr, false, renderOptions, &damageTransaction)) {
         LOG(Log::ERR, "renderer: couldn't beginRender()!");
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+        pMonitor->clearActiveOverlay(false);
+#endif
         if (pMonitor->m_deferInitialCommit) {
             pMonitor->m_deferInitialCommit = false;
             pMonitor->m_state.commit();
@@ -3153,8 +3156,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     }
     bool              finishing = false;
     const CScopeGuard cleanup([&] {
-        if (!finishing)
+        if (!finishing) {
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+            pMonitor->clearActiveOverlay(false);
+#endif
             abortRender();
+        }
     });
 
     // if we have no tracking or full tracking, invalidate the entire monitor
@@ -3623,6 +3630,9 @@ bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::opt
         .kind              = Monitor::COutputCommitCoordinator::FRAME_COMPOSED,
         .damage            = std::move(damage),
         .renderedDamage    = staged ? staged->damage : renderedDamage,
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+        .overlayBuffer     = pMonitor->takePendingOverlayBuffer(),
+#endif
         .rollbackSwapchain = true,
         .tearing           = pMonitor->m_output->state->state().presentationMode == Aquamarine::AQ_OUTPUT_PRESENTATION_IMMEDIATE,
         .vrr               = pMonitor->m_vrrActive,
