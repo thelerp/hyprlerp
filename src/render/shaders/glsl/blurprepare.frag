@@ -27,7 +27,7 @@ uniform mat3  convertMatrix;
 
 layout(location = 0) out vec4 fragColor;
 void main() {
-    fragColor = fragColor = blurPrepare(texture(tex, v_texcoord), contrast, brightness
+    fragColor = blurPrepare(texture(tex, v_texcoord), contrast, brightness
 #if USE_CM
                                         ,
                                         sourceTF, targetTF, convertMatrix, srcTFRange, dstTFRange

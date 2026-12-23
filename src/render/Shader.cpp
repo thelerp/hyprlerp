@@ -3,21 +3,25 @@
 #include "../config/ConfigValue.hpp"
 #include "OpenGL.hpp"
 #include "gl/ShaderBinaryCache.hpp"
+#include <bit>
+#include <cmath>
 
 #ifndef GL_COMPLETION_STATUS_KHR
 #define GL_COMPLETION_STATUS_KHR 0x91B1
 #endif
 
-#define EPSILON(x, y) (std::abs((x) - (y)) < 1e-5f)
-
 using namespace Render::GL;
+
+static bool floatEqual(GLfloat a, GLfloat b) {
+    return !std::isnan(a) && !std::isnan(b) && std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
+}
 
 static bool compareFloat(const auto& a, const auto& b) {
     if (a.size() != b.size())
         return false;
 
     for (size_t i = 0; i < a.size(); ++i)
-        if (std::fabs(a[i] - b[i]) > 1e-5f)
+        if (!floatEqual(a[i], b[i]))
             return false;
 
     return true;
@@ -323,7 +327,6 @@ void CShader::getUniformLocations() {
     m_uniformLocations[SHADER_RANGE]                       = getUniform("range");
     m_uniformLocations[SHADER_SHADOW_POWER]                = getUniform("shadowPower");
     m_uniformLocations[SHADER_USE_ALPHA_MATTE]             = getUniform("useAlphaMatte");
-    m_uniformLocations[SHADER_APPLY_TINT]                  = getUniform("applyTint");
     m_uniformLocations[SHADER_TINT]                        = getUniform("tint");
     m_uniformLocations[SHADER_GRADIENT]                    = getUniform("gradient");
     m_uniformLocations[SHADER_GRADIENT_LENGTH]             = getUniform("gradientLength");
@@ -474,12 +477,25 @@ void CShader::createVao() {
     m_usesSharedVao  = false;
     GLuint shaderVao = 0, shaderVbo = 0, shaderUvVao = 0, shaderUvVbo = 0;
 
+    auto   bindVao = [gl](GLuint vao) {
+        if (gl)
+            gl->bindVertexArray(vao);
+        else
+            glBindVertexArray(vao);
+    };
+    auto bindVbo = [gl](GLuint vbo) {
+        if (gl)
+            gl->bindArrayBuffer(vbo);
+        else
+            glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    };
+
     glGenVertexArrays(1, &shaderVao);
-    gl->bindVertexArray(shaderVao);
+    bindVao(shaderVao);
 
     if (m_uniformLocations[SHADER_POS_ATTRIB] != -1) {
         glGenBuffers(1, &shaderVbo);
-        gl->bindArrayBuffer(shaderVbo);
+        bindVbo(shaderVbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), fullVerts.data(), GL_STATIC_DRAW);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_POS_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_POS_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, x));
@@ -487,7 +503,7 @@ void CShader::createVao() {
 
     // UV VBO (static, default UVs never change)
     if (m_uniformLocations[SHADER_TEX_ATTRIB] != -1 && shaderVbo != 0) {
-        gl->bindArrayBuffer(shaderVbo);
+        bindVbo(shaderVbo);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_TEX_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_TEX_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, u));
     }
@@ -495,10 +511,10 @@ void CShader::createVao() {
     // second, streamed pair, only bound by draws that override the UVs
     if (m_uniformLocations[SHADER_TEX_ATTRIB] != -1 && shaderVbo != 0) {
         glGenVertexArrays(1, &shaderUvVao);
-        gl->bindVertexArray(shaderUvVao);
+        bindVao(shaderUvVao);
 
         glGenBuffers(1, &shaderUvVbo);
-        gl->bindArrayBuffer(shaderUvVbo);
+        bindVbo(shaderUvVbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), fullVerts.data(), GL_DYNAMIC_DRAW);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_POS_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_POS_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, x));
@@ -506,8 +522,8 @@ void CShader::createVao() {
         glVertexAttribPointer(m_uniformLocations[SHADER_TEX_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, u));
     }
 
-    gl->bindVertexArray(0);
-    gl->bindArrayBuffer(0);
+    bindVao(0);
+    bindVbo(0);
 
     m_uniformLocations[SHADER_SHADER_VAO]    = shaderVao;
     m_uniformLocations[SHADER_SHADER_VBO]    = shaderVbo;
@@ -559,7 +575,7 @@ void CShader::setUniformFloat(eShaderUniform location, GLfloat v0) {
 
     if (cached.index() != 0) {
         auto val = std::get<GLfloat>(cached);
-        if (EPSILON(val, v0))
+        if (floatEqual(val, v0))
             return;
     }
 
@@ -575,7 +591,7 @@ void CShader::setUniformFloat2(eShaderUniform location, GLfloat v0, GLfloat v1) 
 
     if (cached.index() != 0) {
         const auto& val = std::get<std::array<GLfloat, 2>>(cached);
-        if (EPSILON(val[0], v0) && EPSILON(val[1], v1))
+        if (floatEqual(val[0], v0) && floatEqual(val[1], v1))
             return;
     }
 
@@ -591,7 +607,7 @@ void CShader::setUniformFloat3(eShaderUniform location, GLfloat v0, GLfloat v1, 
 
     if (cached.index() != 0) {
         const auto& val = std::get<std::array<GLfloat, 3>>(cached);
-        if (EPSILON(val[0], v0) && EPSILON(val[1], v1) && EPSILON(val[2], v2))
+        if (floatEqual(val[0], v0) && floatEqual(val[1], v1) && floatEqual(val[2], v2))
             return;
     }
 
@@ -607,7 +623,7 @@ void CShader::setUniformFloat4(eShaderUniform location, GLfloat v0, GLfloat v1, 
 
     if (cached.index() != 0) {
         const auto& val = std::get<std::array<GLfloat, 4>>(cached);
-        if (EPSILON(val[0], v0) && EPSILON(val[1], v1) && EPSILON(val[2], v2) && EPSILON(val[3], v3))
+        if (floatEqual(val[0], v0) && floatEqual(val[1], v1) && floatEqual(val[2], v2) && floatEqual(val[3], v3))
             return;
     }
 

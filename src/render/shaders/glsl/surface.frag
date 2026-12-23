@@ -4,6 +4,10 @@
 
 #include "defines.h"
 
+#ifndef USE_GENIE_WARP
+#define USE_GENIE_WARP 0
+#endif
+
 #if USE_EXTERNAL
 #extension GL_OES_EGL_image_external_essl3 : require
 #endif

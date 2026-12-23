@@ -41,9 +41,10 @@ class CHyprInnerGlowDecoration : public IHyprWindowDecoration {
 
   private:
     bool visible();
-    void drawGlowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad, float a);
+    void drawGlowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad,
+                          int glowPower, float a);
     void drawGlowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                          const Config::CGradientValueData& grad2, float lerp, float a);
+                          const Config::CGradientValueData& grad2, float lerp, int glowPower, float a);
 
     PHLWINDOWREF                m_window;
 

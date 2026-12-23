@@ -114,8 +114,9 @@ void CHyprInnerGlowDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMon
 
 bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, float a, const Render::SWindowRenderPresentation& presentation, CBox& outPhysBox,
                                                        uint64_t& outHash) const {
-    static auto PGLOW     = CConfigValue<Config::INTEGER>("decoration:glow:enabled");
-    static auto PGLOWSIZE = CConfigValue<Config::INTEGER>("decoration:glow:range");
+    static auto PGLOW      = CConfigValue<Config::INTEGER>("decoration:glow:enabled");
+    static auto PGLOWSIZE  = CConfigValue<Config::INTEGER>("decoration:glow:range");
+    static auto PGLOWPOWER = CConfigValue<Config::INTEGER>("decoration:glow:render_power");
     if (!*PGLOW || !pMonitor)
         return false;
 
@@ -132,8 +133,9 @@ bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, floa
 
     outPhysBox = windowBox;
 
-    const auto ROUNDING      = PWINDOW->presentation().surfaceRounding().inset(1.F);
+    const auto ROUNDING      = PWINDOW->presentation().surfaceRounding();
     const auto ROUNDINGPOWER = PWINDOW->presentation().roundingPower();
+    const auto GLOWPOWER     = std::clamp(sc<int>(*PGLOWPOWER), 1, 4);
 
     namespace BH = Render::BackdropHash;
     uint64_t h   = 0x474c4f57ULL;
@@ -141,6 +143,7 @@ bool CHyprInnerGlowDecoration::peekBackdropFingerprint(PHLMONITOR pMonitor, floa
     BH::mixRadii(h, ROUNDING);
     BH::mixFloat(h, ROUNDINGPOWER);
     BH::mix(h, sc<uint64_t>(*PGLOWSIZE));
+    BH::mix(h, sc<uint64_t>(GLOWPOWER));
     BH::mixFloat(h, a);
     BH::mixAnimatedGradient(h, m_gradient.renderState());
     outHash = h;
@@ -185,8 +188,10 @@ void CHyprInnerGlowDecoration::render(Render::CRenderContext& ctx, PHLMONITOR pM
     if (windowBox.width < 1 || windowBox.height < 1)
         return;
 
-    static auto PGLOWSIZE = CConfigValue<Config::INTEGER>("decoration:glow:range");
-    const auto  GLOWSIZE  = sc<int>(*PGLOWSIZE);
+    static auto PGLOWSIZE  = CConfigValue<Config::INTEGER>("decoration:glow:range");
+    static auto PGLOWPOWER = CConfigValue<Config::INTEGER>("decoration:glow:render_power");
+    const auto  GLOWSIZE   = sc<int>(*PGLOWSIZE);
+    const auto  GLOWPOWER  = std::clamp(sc<int>(*PGLOWPOWER), 1, 4);
 
     const auto  GRADIENT = m_gradient.renderState();
 
@@ -195,30 +200,31 @@ void CHyprInnerGlowDecoration::render(Render::CRenderContext& ctx, PHLMONITOR pM
     Render::renderer()->blend(true);
 
     if (GRADIENT.transitioning)
-        drawGlowInternal(ctx, windowBox, ROUNDING * pMonitor->m_scale, ROUNDINGPOWER, GLOWSIZE * pMonitor->m_scale, GRADIENT.previous, GRADIENT.current, GRADIENT.progress, a);
+        drawGlowInternal(ctx, windowBox, ROUNDING * pMonitor->m_scale, ROUNDINGPOWER, GLOWSIZE * pMonitor->m_scale, GRADIENT.previous, GRADIENT.current, GRADIENT.progress,
+                         GLOWPOWER, a);
     else
-        drawGlowInternal(ctx, windowBox, ROUNDING * pMonitor->m_scale, ROUNDINGPOWER, GLOWSIZE * pMonitor->m_scale, GRADIENT.current, a);
+        drawGlowInternal(ctx, windowBox, ROUNDING * pMonitor->m_scale, ROUNDINGPOWER, GLOWSIZE * pMonitor->m_scale, GRADIENT.current, GLOWPOWER, a);
 
     ctx.m_data.currentWindow.reset();
 }
 
 void CHyprInnerGlowDecoration::drawGlowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range,
-                                                const Config::CGradientValueData& grad, float a) {
+                                                const Config::CGradientValueData& grad, int glowPower, float a) {
     if (box.w < 1 || box.h < 1)
         return;
     Render::renderer()->blend(true);
     ctx.m_data.currentWindow = m_window;
-    Render::renderer()->drawGlow(ctx, box, round, roundingPower, range, grad, a);
+    Render::renderer()->drawGlow(ctx, box, round, roundingPower, range, grad, glowPower, a);
     ctx.m_data.currentWindow.reset();
 }
 
 void CHyprInnerGlowDecoration::drawGlowInternal(Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range,
-                                                const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp, float a) {
+                                                const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp, int glowPower, float a) {
     if (box.w < 1 || box.h < 1)
         return;
     Render::renderer()->blend(true);
     ctx.m_data.currentWindow = m_window;
-    Render::renderer()->drawGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, a);
+    Render::renderer()->drawGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, glowPower, a);
     ctx.m_data.currentWindow.reset();
 }
 

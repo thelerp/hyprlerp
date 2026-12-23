@@ -404,7 +404,7 @@ TEST_F(SurfaceStretchUVUnit, ViewportSourceSuppressesExpandAndCropDuringComposit
     auto calcUV = [&](const Vector2D& projSize) {
         CRenderContext ctx;
         ctx.m_data.pMonitor = m_monitor;
-        m_renderer->m_elements->calculateUVForSurface(ctx, m_window, m_wlSurface, m_monitor, true, projSize, projSize, false);
+        m_renderer->m_elements->calculateUVForSurface(ctx, m_window, m_wlSurface, m_monitor, true, projSize, false);
         return std::pair{ctx.m_data.primarySurfaceUVTopLeft, ctx.m_data.primarySurfaceUVBottomRight};
     };
 
@@ -475,7 +475,7 @@ TEST_F(SurfaceStretchUVUnit, PlainRelayoutSizeAnimationKeepsExpandAndCrop) {
     auto calcUV = [&](const Vector2D& projSize) {
         CRenderContext ctx;
         ctx.m_data.pMonitor = m_monitor;
-        m_renderer->m_elements->calculateUVForSurface(ctx, m_window, m_wlSurface, m_monitor, true, projSize, projSize, false);
+        m_renderer->m_elements->calculateUVForSurface(ctx, m_window, m_wlSurface, m_monitor, true, projSize, false);
         return std::pair{ctx.m_data.primarySurfaceUVTopLeft, ctx.m_data.primarySurfaceUVBottomRight};
     };
 
@@ -507,7 +507,7 @@ TEST_F(SurfaceStretchUVUnit, GeometryCropPixelExactSnapPreservedAtSteadyStateAnd
     auto calcCropUV = [&](const Vector2D& projSize) {
         CRenderContext ctx;
         ctx.m_data.pMonitor = m_monitor;
-        m_renderer->m_elements->calculateUVForSurface(ctx, m_window, m_wlSurface, m_monitor, true, projSize, projSize / 1.5, false);
+        m_renderer->m_elements->calculateUVForSurface(ctx, m_window, m_wlSurface, m_monitor, true, projSize, false);
         return std::pair{ctx.m_data.primarySurfaceUVTopLeft, ctx.m_data.primarySurfaceUVBottomRight};
     };
 

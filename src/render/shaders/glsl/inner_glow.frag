@@ -30,7 +30,9 @@ uniform float alpha;
 const int     sourceTF = SOURCE_TF;
 const int     targetTF = TARGET_TF;
 
+#if USE_CM
 #include "CM.glsl"
+#endif
 #include "inner_glow.glsl"
 
 layout(location = 0) out vec4 fragColor;
