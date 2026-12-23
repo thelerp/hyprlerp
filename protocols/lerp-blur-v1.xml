@@ -147,5 +147,33 @@
       <arg name="radius" type="fixed"/>
       <arg name="alpha" type="fixed"/>
     </request>
+
+    <request name="set_corner_radii">
+      <description summary="set explicit per-corner logical radii">
+        Declares per-corner logical radii in pixels for this surface
+        (top-left, top-right, bottom-right, bottom-left). Each corner value is
+        clamped to [0, 1024]. Setting (0, 0, 0, 0) explicitly declares square
+        corners, distinct from leaving corner radii unspecified.
+        Double-buffered; takes effect on the next wl_surface.commit.
+      </description>
+      <arg name="tl" type="uint"/>
+      <arg name="tr" type="uint"/>
+      <arg name="br" type="uint"/>
+      <arg name="bl" type="uint"/>
+    </request>
+
+    <request name="set_csd_padding">
+      <description summary="set explicit logical CSD shadow/margin padding">
+        Declares logical client-side decoration shadow or margin padding around
+        window content in pixels (top, right, bottom, left). Each edge value is
+        clamped to [0, 512]. When provided, the compositor uses these insets
+        directly instead of running GPU alpha-probing heuristics.
+        Double-buffered; takes effect on the next wl_surface.commit.
+      </description>
+      <arg name="top" type="uint"/>
+      <arg name="right" type="uint"/>
+      <arg name="bottom" type="uint"/>
+      <arg name="left" type="uint"/>
+    </request>
   </interface>
 </protocol>

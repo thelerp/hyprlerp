@@ -5,6 +5,7 @@
 #include "../../desktop/view/window/Window.hpp"
 #include "../../fullscreen/FullscreenController.hpp"
 #include "../../layout/LayoutManager.hpp"
+#include "../../protocols/LerpBlur.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../OpenGL.hpp"
 #include "../Renderer.hpp"
@@ -518,7 +519,43 @@ namespace Render::GL::SelfFramedProbe {
     }
 
     void update(const PHLWINDOW& window) {
-        if (!window || !Render::GL::gl())
+        if (!window)
+            return;
+
+        // Honor client-declared CSD padding directly and bypass GPU PBO probing.
+        if (!window->backend().isX11() && window->backend().clientDecorated()) {
+            const auto                             wlSurf = window->wlSurface();
+            const auto                             root   = wlSurf ? wlSurf->resource() : nullptr;
+
+            std::optional<std::array<uint32_t, 4>> declaredPadding;
+            if (wlSurf && wlSurf->m_backdrop.hasCsdPadding)
+                declaredPadding = wlSurf->m_backdrop.csdPadding;
+            else if (root && PROTO::lerpBlur)
+                declaredPadding = PROTO::lerpBlur->csdPaddingFor(root);
+
+            if (declaredPadding.has_value()) {
+                if (auto it = g_entries.find(window.get()); it != g_entries.end()) {
+                    if (Render::GL::gl())
+                        releaseJobGL(it->second);
+                    g_entries.erase(it);
+                }
+
+                const Desktop::View::CWindow::SCsdContentInset inset{
+                    .left   = sc<double>((*declaredPadding)[3]),
+                    .top    = sc<double>((*declaredPadding)[0]),
+                    .right  = sc<double>((*declaredPadding)[1]),
+                    .bottom = sc<double>((*declaredPadding)[2]),
+                };
+                window->setSelfFramedCSD(false);
+                if (Fullscreen::controller())
+                    window->setCsdContentInset(inset);
+                else
+                    window->m_csdContentInset = inset;
+                return;
+            }
+        }
+
+        if (!Render::GL::gl())
             return;
 
         pruneExpired();
