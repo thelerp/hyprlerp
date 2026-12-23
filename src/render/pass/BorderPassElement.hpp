@@ -23,6 +23,7 @@ class CBorderPassElement : public IPassElement {
     virtual bool                needsLiveBlur(Render::CRenderContext& ctx);
     virtual bool                needsPrecomputeBlur(Render::CRenderContext& ctx);
     virtual std::optional<CBox> boundingBox(Render::CRenderContext& ctx);
+    virtual std::optional<CBox> hollowInterior(Render::CRenderContext& ctx);
 
     virtual const char*         passName() {
         return "CBorderPassElement";

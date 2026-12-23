@@ -2,6 +2,7 @@
 #include "../../desktop/view/window/WindowPresentation.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include "../BackdropHash.hpp"
 
 #include "../../config/ConfigValue.hpp"
@@ -76,6 +77,12 @@ void CHyprInnerGlowDecoration::onWindowFocus() {
 }
 
 void CHyprInnerGlowDecoration::damageEntire() {
+    static auto PGLOW     = CConfigValue<Config::BOOL>("decoration:glow:enabled");
+    static auto PGLOWSIZE = CConfigValue<Config::INTEGER>("decoration:glow:range");
+
+    if (!*PGLOW)
+        return;
+
     const auto PWINDOW = m_window.lock();
     if (!validMapped(PWINDOW))
         return;
@@ -87,7 +94,14 @@ void CHyprInnerGlowDecoration::damageEntire() {
         windowBox.translate(PWORKSPACE->m_renderOffset->value());
     windowBox.translate(PWINDOW->presentation().floatingOffset());
 
-    Render::renderer()->damageRegion(CRegion(windowBox));
+    CRegion      glowRegion(windowBox);
+    const double glowSize  = std::max(0.0, sc<double>(*PGLOWSIZE));
+    const double maxRadius = sc<double>(PWINDOW->presentation().surfaceRounding().max());
+    const double inset     = std::ceil(glowSize + std::max(maxRadius, glowSize / 6.0) + 2.0);
+    if (windowBox.width > 2.0 * inset && windowBox.height > 2.0 * inset)
+        glowRegion.subtract(windowBox.copy().expand(-inset));
+
+    Render::renderer()->damageRegion(glowRegion);
 }
 
 void CHyprInnerGlowDecoration::updateWindow(PHLWINDOW pWindow) {
@@ -107,6 +121,7 @@ void CHyprInnerGlowDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMon
 
     CInnerGlowPassElement::SInnerGlowData data;
     data.deco         = SELF;
+    data.window       = m_window;
     data.a            = a;
     data.presentation = presentation;
     Render::IHyprRenderer::addPassElement(ctx, makeUnique<CInnerGlowPassElement>(data));

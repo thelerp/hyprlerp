@@ -37,7 +37,10 @@ class IPassElement {
     virtual ePassElementType    type()                                           = 0;
     virtual void                discard(Render::CRenderContext& ctx);
     virtual bool                undiscardable(Render::CRenderContext& ctx);
-    virtual std::optional<CBox> boundingBox(Render::CRenderContext& ctx);  // in monitor-local logical coordinates
+    virtual std::optional<CBox> boundingBox(Render::CRenderContext& ctx); // in monitor-local logical coordinates
+    virtual std::optional<CBox> hollowInterior(Render::CRenderContext& ctx) {
+        return std::nullopt;
+    } // in monitor-local logical coordinates; pixels strictly inside are never drawn
     virtual CRegion             opaqueRegion(Render::CRenderContext& ctx); // in monitor-local logical coordinates
     virtual bool                disableSimplification(Render::CRenderContext& ctx);
     virtual bool                requiresFullDamage(Render::CRenderContext& ctx);

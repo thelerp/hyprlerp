@@ -542,6 +542,33 @@ void CRenderPass::simplify(CRenderContext& ctx, bool willBlur, const std::vector
             continue;
         }
 
+        // drop hollowed elements when active damage lies strictly inside the hollow interior
+        if (!el.element->undiscardable(ctx) && canBounds) {
+            if (const auto hollowLogical = el.element->hollowInterior(ctx); hollowLogical && !hollowLogical->empty()) {
+                const double scale = pMonitor->m_scale;
+                const double hx1   = std::ceil(hollowLogical->x * scale);
+                const double hy1   = std::ceil(hollowLogical->y * scale);
+                const double hx2   = std::floor((hollowLogical->x + hollowLogical->width) * scale);
+                const double hy2   = std::floor((hollowLogical->y + hollowLogical->height) * scale);
+                if (hx2 > hx1 && hy2 > hy1) {
+                    CBox hollowPhys{hx1, hy1, hx2 - hx1, hy2 - hy1};
+                    if (modif) {
+                        modif->applyToBox(hollowPhys);
+                        hollowPhys.expand(-4.0);
+                    }
+                    if (hollowPhys.width > 0.0 && hollowPhys.height > 0.0) {
+                        CRegion effective = newDamage.copy().intersect(*bb);
+                        effective.subtract(hollowPhys);
+                        if (effective.empty()) {
+                            el.discard = true;
+                            addOpaque(false);
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
         el.elementDamage = newDamage;
 
         if (willBlur)
