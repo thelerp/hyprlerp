@@ -1191,7 +1191,9 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                                .blur                  = windowBlur,
                                .blurUsesLive          = windowBlurUsesLive,
                                .blurA                 = renderdata.fadeAlpha,
-                               .blurRound             = renderdata.dontRound ? Math::SCornerRadii{} : renderdata.rounding.inset(1.F),
+                               .blurRound = renderdata.dontRound
+                                   ? Math::SCornerRadii{}
+                                   : (pWindow->presentation().borderSize() > 0 ? renderdata.rounding.inset(1.F) : renderdata.rounding),
                                .blurRoundingPower     = renderdata.roundingPower,
                                .transformedBox        = transformedBox,
                                .motionBlur            = windowMotionBlur,
@@ -2254,7 +2256,7 @@ bool IHyprRenderer::shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLa
     static auto PBLURNEWOPTIMIZE = CConfigValue<Config::BOOL>("decoration:blur:new_optimizations");
     static auto PBLURXRAY        = CConfigValue<Config::BOOL>("decoration:blur:xray");
 
-    if (ctx.readOnlyEffects() ? !ctx.sceneResources()->canPrecomputeBlur() : !getBlurTexture(ctx))
+    if (ctx.readOnlyEffects() ? !ctx.sceneResources()->canPrecomputeBlur() : (!getBlurTexture(ctx) && !preBlurQueued(ctx)))
         return false;
 
     if (blurProviderRequiresLiveBlur())
@@ -2659,11 +2661,40 @@ SP<IFramebuffer> IHyprRenderer::blurMainFramebuffer(CRenderContext& ctx, float s
         LOG(Log::ERR, "BUG THIS: null fb texture while attempting to blur main fb?! (introspection off?!)");
         if (ctx.sceneResources())
             return ctx.sceneResources()->blurTexture() ? ctx.sceneResources()->blurFramebuffer() : nullptr;
-        return ctx.m_data.pMonitor->resources()->m_blurFB;
+        const auto blurFB = ctx.m_data.pMonitor->resources()->m_blurFB;
+        return (blurFB && blurFB->isAllocated()) ? blurFB : nullptr;
     }
 
     auto guard = bindTempFB(ctx, renderTarget); // blurFramebuffer messes with FB bindings
     return blurFramebuffer(ctx, blurSource, strength, originalDamage, context);
+}
+
+void IHyprRenderer::copyFramebufferRegion(CRenderContext& ctx, const SP<IFramebuffer>& src, const SP<IFramebuffer>& dst, const CRegion& region) {
+    if (!src || !dst || !src->getTexture() || region.empty())
+        return;
+
+    const auto                   backend    = glBackend();
+    const auto                   savedBlend = backend && backend->blendEnabled();
+    GL::CFramebufferBindingGuard bindings{backend};
+    auto                         state = ctx.saveDrawState();
+    CScopeGuard                  restoreBlend{[this, savedBlend] { blend(savedBlend); }};
+
+    const auto                   srcGL = dynamicPointerCast<GL::CGLFramebuffer>(src);
+    const auto                   dstGL = dynamicPointerCast<GL::CGLFramebuffer>(dst);
+    if (backend && srcGL && dstGL && srcGL->getFBID() != 0 && dstGL->getFBID() != 0 && srcGL->m_size == dstGL->m_size && srcGL->m_drmFormat == dstGL->m_drmFormat) {
+        backend->disableScissor();
+        backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
+        backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
+        region.forEachRect(
+            [](const auto& RECT) { glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST); });
+    } else {
+        bindFB(ctx, dst);
+        ctx.m_data.damage             = region;
+        ctx.m_data.renderModif        = {};
+        ctx.m_data.useNearestNeighbor = true;
+        blend(false);
+        renderOffToMain(ctx, src);
+    }
 }
 
 void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> scope) {
@@ -2676,40 +2707,37 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
 
     SP<IFramebuffer> backdrop;
     if (scope->required && !scope->damage.empty() && ctx.m_data.currentFB && ctx.m_data.currentFB->getTexture()) {
-        backdrop = getWorkBuffer(ctx);
-        if (backdrop) {
-            const auto                   renderTarget = ctx.m_data.currentFB;
-            const auto                   backend      = glBackend();
-            const auto                   savedBlend   = backend && backend->blendEnabled();
-
-            GL::CFramebufferBindingGuard bindings{backend};
-            auto                         state = ctx.saveDrawState();
-            CScopeGuard                  restoreBlend{[this, savedBlend] { blend(savedBlend); }};
-            CRegion                      copyDamage = scope->damage.copy();
-            expandBlurDamage(ctx, copyDamage);
-            copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
-
-            const auto srcGL = dynamicPointerCast<GL::CGLFramebuffer>(renderTarget);
-            const auto dstGL = dynamicPointerCast<GL::CGLFramebuffer>(backdrop);
-            if (backend && srcGL && dstGL && srcGL->getFBID() != 0 && dstGL->getFBID() != 0 && srcGL->m_size == dstGL->m_size && srcGL->m_drmFormat == dstGL->m_drmFormat) {
-                backend->disableScissor();
-                backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
-                backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
-                copyDamage.forEachRect(
-                    [](const auto& RECT) { glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST); });
-            } else {
-                bindFB(ctx, backdrop);
-                ctx.m_data.damage             = copyDamage;
-                ctx.m_data.renderModif        = {};
-                ctx.m_data.useNearestNeighbor = true;
-                blend(false);
-                renderOffToMain(ctx, renderTarget);
+        CRegion copyDamage;
+        if (scope->usesDefaultBlurVariant || scope->blurVariantMask != 0) {
+            if (scope->usesDefaultBlurVariant) {
+                CRegion exp = scope->damage.copy();
+                expandBlurDamage(ctx, std::nullopt, exp);
+                copyDamage.add(exp);
+            }
+            for (uint32_t i = 0; i < sc<uint32_t>(eBlurType::BLUR_TYPE_COUNT); ++i) {
+                if (scope->blurVariantMask & (1U << i)) {
+                    CRegion exp = scope->damage.copy();
+                    expandBlurDamage(ctx, sc<eBlurType>(i), exp);
+                    copyDamage.add(exp);
+                }
             }
         } else {
-            static bool warned = false;
-            if (!warned) {
-                warned = true;
-                LOG(Log::WARN, "Failed to allocate a clean backdrop buffer; live blur will include the current window's rendered content");
+            copyDamage = scope->damage.copy();
+            expandBlurDamage(ctx, copyDamage);
+        }
+        copyDamage.expand(8.F);
+        copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
+
+        if (!copyDamage.empty()) {
+            backdrop = getWorkBuffer(ctx);
+            if (backdrop) {
+                copyFramebufferRegion(ctx, ctx.m_data.currentFB, backdrop, copyDamage);
+            } else {
+                static bool warned = false;
+                if (!warned) {
+                    warned = true;
+                    LOG(Log::WARN, "Failed to allocate a clean backdrop buffer; live blur will include the current window's rendered content");
+                }
             }
         }
     }
@@ -2737,7 +2765,8 @@ void IHyprRenderer::preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion&
     const auto blurredFB   = blurMainFramebuffer(ctx, 1, fakeDamage);
     const auto blurredTex  = blurredFB ? blurredFB->getTexture() : nullptr;
     const auto resources   = ctx.sceneResources();
-    const auto destination = resources ? resources->blurFramebuffer() : ctx.m_data.pMonitor->resources()->m_blurFB;
+    const auto destination = (resources && resources->isolated()) ? resources->blurFramebuffer() :
+        (ctx.m_data.pMonitor ? ctx.m_data.pMonitor->resources()->ensureBlurFB() : nullptr);
     if (!blurredTex || !destination || !destination->isAllocated())
         return;
 
@@ -4517,6 +4546,56 @@ static DRMFormat snapshotFormat(PHLMONITOR monitor) {
     return monitor->useFP16() ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
 }
 
+SWindowSnapshotGeometry Render::computeWindowSnapshotGeometry(const CBox& windowBoxMonitorLocal, const Vector2D& monitorLogicalSize, const Vector2D& monitorPixelSize,
+                                                              double monitorScale, bool allowDownscale) {
+    const double scale = monitorScale > 0.0 ? monitorScale : 1.0;
+    const int    monW  = std::max(1, sc<int>(std::round(monitorPixelSize.x)));
+    const int    monH  = std::max(1, sc<int>(std::round(monitorPixelSize.y)));
+
+    auto         fullMonitor = [&]() -> SWindowSnapshotGeometry {
+        const bool     downscale = allowDownscale && std::max(monW, monH) > 2560;
+        const float    snapScale = downscale ? 0.5F : 1.F;
+        const Vector2D fbSize    = downscale ? Vector2D{std::max(1.0, std::round(monW * 0.5)), std::max(1.0, std::round(monH * 0.5))} : Vector2D{sc<double>(monW), sc<double>(monH)};
+        return {
+            .pixelBox   = {0.0, 0.0, sc<double>(monW), sc<double>(monH)},
+            .logicalBox = {0.0, 0.0, monitorLogicalSize.x > 0.0 ? monitorLogicalSize.x : (monW / scale), monitorLogicalSize.y > 0.0 ? monitorLogicalSize.y : (monH / scale)},
+            .fbSize     = fbSize,
+            .snapScale  = snapScale,
+            .tight      = false,
+        };
+    };
+
+    if (windowBoxMonitorLocal.w <= 0.0 || windowBoxMonitorLocal.h <= 0.0)
+        return fullMonitor();
+
+    const CBox expanded = windowBoxMonitorLocal.copy().expand(4.0);
+    const int  px0      = std::clamp(sc<int>(std::floor(expanded.x * scale)), 0, monW);
+    const int  py0      = std::clamp(sc<int>(std::floor(expanded.y * scale)), 0, monH);
+    const int  px1      = std::clamp(sc<int>(std::ceil((expanded.x + expanded.w) * scale)), 0, monW);
+    const int  py1      = std::clamp(sc<int>(std::ceil((expanded.y + expanded.h) * scale)), 0, monH);
+
+    if (px1 <= px0 || py1 <= py0)
+        return fullMonitor();
+
+    const int  pw    = px1 - px0;
+    const int  ph    = py1 - py0;
+    const bool tight = !(px0 == 0 && py0 == 0 && pw == monW && ph == monH);
+    if (!tight)
+        return fullMonitor();
+
+    const bool     downscale = allowDownscale && std::max(pw, ph) > 2560;
+    const float    snapScale = downscale ? 0.5F : 1.F;
+    const Vector2D fbSize    = downscale ? Vector2D{std::max(1.0, std::round(pw * 0.5)), std::max(1.0, std::round(ph * 0.5))} : Vector2D{sc<double>(pw), sc<double>(ph)};
+
+    return {
+        .pixelBox   = {sc<double>(px0), sc<double>(py0), sc<double>(pw), sc<double>(ph)},
+        .logicalBox = {sc<double>(px0) / scale, sc<double>(py0) / scale, sc<double>(pw) / scale, sc<double>(ph) / scale},
+        .fbSize     = fbSize,
+        .snapScale  = snapScale,
+        .tight      = true,
+    };
+}
+
 SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, const Vector2D& size, DRMFormat fmt, const char* name, bool usePool) {
     if (usePool) {
         for (auto& pooled : m_snapshotFBPool) {
@@ -4526,6 +4605,7 @@ SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, const Vec
                     tex->setTexParameter(GL_TEXTURE_MAX_LEVEL, 1000);
                     tex->minFilter = GL_LINEAR;
                 }
+                pooled->m_snapshotLogicalBox.reset();
                 return pooled;
             }
         }
@@ -4533,6 +4613,7 @@ SP<IFramebuffer> IHyprRenderer::acquireSnapshotFB(PHLMONITOR pMonitor, const Vec
     auto fb = createFB(name);
     if (!fb->alloc(size.x, size.y, fmt))
         return nullptr;
+    fb->m_snapshotLogicalBox.reset();
     if (usePool) {
         std::erase_if(m_snapshotFBPool, [](const auto& e) { return !e; });
         while (m_snapshotFBPool.size() >= 6) {
@@ -4600,41 +4681,43 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     const auto NOW          = Time::steadyNow();
     const bool WANT_BLUR    = withDecorations && !WORKSPACE && windowNeedsSnapshotBlur(pWindow, PRESENTATION);
 
-    // Cap opaque animation snapshots on 4K+/HiDPI outputs to half-res (e.g. 1920x1080 on 4K).
-    // Blurred snapshots stay at monitor resolution so blurUV and blurShapes align 1:1 with backdropFB.
-    const bool     DOWNSCALE_SNAP = !WORKSPACE && !WANT_BLUR && std::max(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y) > 2560.0;
-    const float    SNAP_SCALE     = DOWNSCALE_SNAP ? 0.5F : 1.F;
-    const Vector2D SNAP_SIZE      = DOWNSCALE_SNAP ?
-        Vector2D{std::max(1.0, std::round(PMONITOR->m_transformedSize.x * 0.5)), std::max(1.0, std::round(PMONITOR->m_transformedSize.y * 0.5))} :
-        PMONITOR->m_transformedSize;
+    const CBox RAW_WIN_LOCAL =
+        pWindow->effects().transformBoxForDamage(pWindow->getFullWindowBoundingBox().translate(PRESENTATION.floatingOffset + PRESENTATION.workspaceOffset)).translate(-PMONITOR->m_position);
+    const auto SNAP_GEOM = computeWindowSnapshotGeometry(RAW_WIN_LOCAL, PMONITOR->m_size, PMONITOR->m_transformedSize, PMONITOR->m_scale, !WORKSPACE && !WANT_BLUR);
 
-    // Damage spans full monitor pixel space so pass elements (which intersect damage
-    // with pre-renderModif monitor-space boxes before applying SNAP_SCALE) never clip
-    // windows outside SNAP_SIZE, while still clearing the entire pooled FBO.
-    // For decorationless size-change snapshots at 1:1 scale, restrict damage & clear to the window box.
-    CRegion fakeDamage = (!WORKSPACE && !WANT_BLUR && !withDecorations && !DOWNSCALE_SNAP) ?
-        CRegion{pWindow->getFullWindowBoundingBox()
-                    .translate(-PMONITOR->m_position + PRESENTATION.floatingOffset + PRESENTATION.workspaceOffset)
-                    .scale(PMONITOR->m_scale)
-                    .expand(4.0)
-                    .round()
-                    .intersection(CBox{{}, PMONITOR->m_transformedSize})} :
-        CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
-    if (fakeDamage.empty())
-        fakeDamage = CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)};
+    const DRMFormat fmt      = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
+    const auto      imgDesc  = WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription();
 
-    const DRMFormat  fmt          = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
-    SP<IFramebuffer> PFRAMEBUFFER = acquireSnapshotFB(PMONITOR, SNAP_SIZE, fmt, WORKSPACE ? "workspace window snapshot" : "window snapshot", !WORKSPACE);
-    if (!PFRAMEBUFFER)
-        return nullptr;
-    PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
+    // Blurred snapshots render at 1:1 monitor coordinates so blurUV/blurShapes align with backdropFB,
+    // then blit only the tight window rectangle into a compact framebuffer.
+    const bool       BLUR_TIGHT_BLIT = WANT_BLUR && SNAP_GEOM.tight && glBackend() != nullptr;
+    SP<IFramebuffer> renderTarget;
+    SP<IFramebuffer> PFRAMEBUFFER;
+    if (BLUR_TIGHT_BLIT) {
+        renderTarget = PMONITOR->resources()->getUnusedWorkBuffer(fmt, imgDesc);
+    }
+    const bool USE_BLUR_BLIT = BLUR_TIGHT_BLIT && renderTarget != nullptr;
+
+    if (!USE_BLUR_BLIT) {
+        const Vector2D allocSize = WANT_BLUR ? PMONITOR->m_transformedSize : SNAP_GEOM.fbSize;
+        PFRAMEBUFFER             = acquireSnapshotFB(PMONITOR, allocSize, fmt, WORKSPACE ? "workspace window snapshot" : "window snapshot", !WORKSPACE);
+        if (!PFRAMEBUFFER)
+            return nullptr;
+        PFRAMEBUFFER->setImageDescription(imgDesc);
+        renderTarget = PFRAMEBUFFER;
+    }
+
+    const bool USE_DIRECT_TIGHT = !WANT_BLUR && (SNAP_GEOM.tight || SNAP_GEOM.snapScale != 1.F);
+    CRegion    fakeDamage       = USE_BLUR_BLIT ?
+        CRegion{SNAP_GEOM.pixelBox} :
+        (WANT_BLUR ? CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)} :
+                     CRegion{0, 0, sc<int>(SNAP_GEOM.fbSize.x), sc<int>(SNAP_GEOM.fbSize.y)});
 
     // Bake the backdrop behind blurred windows into a scratch buffer so translucent/frosted
     // regions stay blurred instead of turning clear during minimize/restore snapshots.
     SP<IFramebuffer> backdropFB;
     if (WANT_BLUR) {
-        CBox    winBox = pWindow->getFullWindowBoundingBox().translate(-PMONITOR->m_position).scale(PMONITOR->m_scale).round();
-        CRegion backdropDamage{winBox};
+        CRegion backdropDamage{SNAP_GEOM.pixelBox};
         expandBlurDamage(backdropDamage, 1.5F);
         backdropDamage.expand(16.F);
         backdropDamage.intersect(CBox{{}, PMONITOR->m_transformedSize});
@@ -4715,7 +4798,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
         options.sceneResources = makeShared<CSceneResources>(createFB("workspace snapshot blur"),
                                                              SSceneBufferDescription{.format = DRM_FORMAT_ARGB8888, .imageDescription = DEFAULT_SRGB_IMAGE_DESCRIPTION});
 
-    if (!beginRender(PMONITOR, fakeDamage, RENDER_MODE_FULL_FAKE, nullptr, PFRAMEBUFFER, true, options))
+    if (!beginRender(PMONITOR, fakeDamage, RENDER_MODE_FULL_FAKE, nullptr, renderTarget, true, options))
         return nullptr;
     bool              finishing = false;
     const CScopeGuard cleanup([&] {
@@ -4728,15 +4811,18 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     m_context.m_blockSurfaceFeedback = WORKSPACE;
     if (backdropFB)
         m_context.m_backdropCaptures.emplace_back(CRenderContext::SBackdropCapture{.scope = nullptr, .framebuffer = backdropFB});
-    if (DOWNSCALE_SNAP)
+    if (USE_DIRECT_TIGHT)
         m_context.m_data.noSimplify = true;
 
     draw(m_context, CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)});
     startRenderPass(m_context);
 
-    if (DOWNSCALE_SNAP) {
+    if (USE_DIRECT_TIGHT) {
         SRenderModifData snapModif;
-        snapModif.modifs.emplace_back(SRenderModifData::RMOD_TYPE_SCALE, SNAP_SCALE);
+        if (SNAP_GEOM.pixelBox.x != 0.0 || SNAP_GEOM.pixelBox.y != 0.0)
+            snapModif.modifs.emplace_back(SRenderModifData::RMOD_TYPE_TRANSLATE, Vector2D{-SNAP_GEOM.pixelBox.x, -SNAP_GEOM.pixelBox.y});
+        if (SNAP_GEOM.snapScale != 1.F)
+            snapModif.modifs.emplace_back(SRenderModifData::RMOD_TYPE_SCALE, SNAP_GEOM.snapScale);
         currentPass(m_context).add(makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{snapModif}));
     }
 
@@ -4745,13 +4831,49 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     renderWindow(m_context, pWindow, PMONITOR, PRESENTATION, NOW, withDecorations && !pWindow->backend().traits().suggestsNoBorder,
                  withDecorations ? RENDER_PASS_ALL : RENDER_PASS_MAIN);
 
-    if (DOWNSCALE_SNAP)
+    if (USE_DIRECT_TIGHT)
         currentPass(m_context).add(makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{SRenderModifData{}}));
 
     LOG(Log::DEBUG, "renderer: rendered a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
     finishing = true;
     endRender();
+
+    if (USE_BLUR_BLIT) {
+        PFRAMEBUFFER = acquireSnapshotFB(PMONITOR, SNAP_GEOM.fbSize, fmt, "window snapshot", true);
+        if (!PFRAMEBUFFER)
+            return nullptr;
+        PFRAMEBUFFER->setImageDescription(imgDesc);
+
+        const auto backend = glBackend();
+        const auto srcGL   = dynamicPointerCast<Render::GL::CGLFramebuffer>(renderTarget);
+        const auto dstGL   = dynamicPointerCast<Render::GL::CGLFramebuffer>(PFRAMEBUFFER);
+        if (backend && srcGL && dstGL && srcGL->getFBID() != 0 && dstGL->getFBID() != 0) {
+            Render::GL::CFramebufferBindingGuard fbGuard{backend};
+            backend->disableScissor();
+            backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
+            backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
+            dstGL->clearAfterInvalidation();
+            const GLint sx0 = sc<GLint>(SNAP_GEOM.pixelBox.x);
+            const GLint sy0 = sc<GLint>(SNAP_GEOM.pixelBox.y);
+            const GLint sw  = sc<GLint>(SNAP_GEOM.pixelBox.w);
+            const GLint sh  = sc<GLint>(SNAP_GEOM.pixelBox.h);
+            glBlitFramebuffer(sx0, sy0, sx0 + sw, sy0 + sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            PFRAMEBUFFER->m_snapshotLogicalBox = SNAP_GEOM.logicalBox;
+        } else {
+            return nullptr;
+        }
+
+        if (srcGL && srcGL->isAllocated()) {
+            Render::GL::CFramebufferBindingGuard fbGuard{backend};
+            srcGL->bind();
+            srcGL->invalidate({GL_COLOR_ATTACHMENT0});
+        }
+    } else if (SNAP_GEOM.tight && !WANT_BLUR) {
+        PFRAMEBUFFER->m_snapshotLogicalBox = SNAP_GEOM.logicalBox;
+    } else {
+        PFRAMEBUFFER->m_snapshotLogicalBox.reset();
+    }
 
     if (const auto GL_BACKDROP = dynamicPointerCast<Render::GL::CGLFramebuffer>(backdropFB); GL_BACKDROP && GL_BACKDROP->isAllocated()) {
         Render::GL::CFramebufferBindingGuard fbGuard{glBackend()};
@@ -4986,7 +5108,7 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
 
         CTexPassElement::SRenderData data;
         data.tex                   = FB->getTexture();
-        data.box                   = fadeout->renderBox();
+        data.box                   = fadeout->renderBox(mode);
         data.a                     = FADEOUT_ALPHA;
         data.damage                = fakeDamage;
         data.blur                  = EFFECTS.textureBlur.enabled;

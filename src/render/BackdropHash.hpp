@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 #include <hyprutils/math/Box.hpp>
 
 namespace Render::BackdropHash {
@@ -26,6 +27,16 @@ namespace Render::BackdropHash {
         uint64_t bits = 0;
         std::memcpy(&bits, &d, sizeof(bits));
         mix(h, bits);
+    }
+
+    inline void mixString(uint64_t& h, std::string_view s) {
+        mix(h, sc<uint64_t>(s.size()));
+        uint64_t acc = 1469598103934665603ULL;
+        for (const unsigned char c : s) {
+            acc ^= c;
+            acc *= 1099511628211ULL;
+        }
+        mix(h, acc);
     }
 
     inline void mixBox(uint64_t& h, const Hyprutils::Math::CBox& b) {

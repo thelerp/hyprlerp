@@ -35,8 +35,6 @@ CMonitorResources::CMonitorResources(WP<CMonitor> monitor, DRMFormat format, Vec
         },
         prepareWorkBufferRelease, std::numeric_limits<uint64_t>::max()),
     m_sizedWorkBuffers([this] { return Render::renderer()->createFB(std::format("Monitor {} sized workbuffer", m_monitor->m_name)); }, prepareWorkBufferRelease) {
-    const auto blurSize = blurFBSize(m_size);
-    m_blurFB->alloc(blurSize.x, blurSize.y, m_drmFormat);
     m_blurFB->setImageDescription(m_imageDescription);
     monitor->m_blurFBDirty = true;
     m_sceneResources       = makeShared<Render::CSceneResources>(monitor);
@@ -405,16 +403,32 @@ void CMonitorResources::disableMirror() {
     m_mirrorTex.reset();
 }
 
+SP<Render::IFramebuffer> CMonitorResources::ensureBlurFB() {
+    if (!m_blurFB)
+        return nullptr;
+
+    const auto blurSize = blurFBSize(m_size);
+    if (!m_blurFB->isAllocated() || m_blurFB->m_size != blurSize || m_blurFB->m_drmFormat != m_drmFormat) {
+        if (!m_blurFB->alloc(sc<int>(blurSize.x), sc<int>(blurSize.y), m_drmFormat))
+            return nullptr;
+        m_blurFB->setImageDescription(m_imageDescription);
+    }
+
+    return m_blurFB;
+}
+
 void CMonitorResources::refreshBlurFB() {
     static auto PBLURENABLED = CConfigValue<Config::BOOL>("decoration:blur:enabled");
 
-    // TODO: this is super naive. It does free VRAM, but I don't want to make an auto-initializing wrapper
-    // for now and this is good enough.
     if (!*PBLURENABLED) {
-        m_blurFB->alloc(1, 1, m_drmFormat);
-    } else {
+        if (m_blurFB && m_blurFB->isAllocated())
+            m_blurFB->release();
+    } else if (m_blurFB && m_blurFB->isAllocated()) {
         const auto blurSize = blurFBSize(m_size);
-        m_blurFB->alloc(blurSize.x, blurSize.y, m_drmFormat);
+        if (m_blurFB->m_size != blurSize || m_blurFB->m_drmFormat != m_drmFormat) {
+            m_blurFB->alloc(sc<int>(blurSize.x), sc<int>(blurSize.y), m_drmFormat);
+            m_blurFB->setImageDescription(m_imageDescription);
+        }
     }
 }
 
@@ -424,6 +438,12 @@ void CMonitorResources::trimForDPMSOff() {
     m_workBuffers.trimUnused();
     m_sizedWorkBuffers.trimUnused();
     m_blurScratch.releaseAll();
+
+    if (m_blurFB && m_blurFB->isAllocated()) {
+        m_blurFB->release();
+        if (m_monitor)
+            m_monitor->m_blurFBDirty = true;
+    }
 
     if (m_stencilTex && m_stencilTex->ok())
         m_stencilTex = Render::renderer()->createStencilTexture(sc<int>(m_size.x), sc<int>(m_size.y));

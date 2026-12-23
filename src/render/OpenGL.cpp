@@ -14,6 +14,7 @@
 #include "Renderer.hpp"
 #include "SceneResources.hpp"
 #include "decorations/BorderGeometry.hpp"
+#include "decorations/titlebar/TitleBar.hpp"
 #include "../Compositor.hpp"
 #include "../helpers/MiscFunctions.hpp"
 #include "../helpers/Format.hpp"
@@ -2083,7 +2084,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     if (shaderFeatures & SH_FEAT_GENIE_WARP) {
         shader->setUniformFloat3(SHADER_GENIE_WARP_FUNNEL, data.genieWarp.sSlope, data.genieWarp.sOffset, data.genieWarp.bend);
         shader->setUniformFloat4(SHADER_GENIE_WARP_EDGES, data.genieWarp.frameX0, data.genieWarp.frameX1, data.genieWarp.targetX0, data.genieWarp.targetX1);
-        shader->setUniformFloat2(SHADER_GENIE_WARP_BOUNDS, data.genieWarp.boundU0, data.genieWarp.boundU1);
+        shader->setUniformFloat4(SHADER_GENIE_WARP_BOUNDS, data.genieWarp.boundU0, data.genieWarp.boundU1, data.genieWarp.snapU0, data.genieWarp.snapUInvW);
     }
 
     if (data.allowDim && ctx.m_data.currentWindow) {
@@ -2750,7 +2751,11 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     if (ctx.m_data.currentWindow) {
         if (const auto PWINDOW = ctx.m_data.currentWindow.lock()) {
             if (const auto WINDOWBOX = PWINDOW->surfaceLogicalBox(); WINDOWBOX.has_value()) {
-                CBox scaledWindowBox = WINDOWBOX.value();
+                CBox               cutoutLogical = WINDOWBOX.value();
+                Math::SCornerRadii logicalRadii  = PWINDOW->presentation().surfaceRounding();
+                TitleBarDecor::CTitleBar::expandOpaqueCutout(PWINDOW, a, cutoutLogical, logicalRadii);
+
+                CBox scaledWindowBox = cutoutLogical;
                 scaledWindowBox.translate(presentation.workspaceOffset + presentation.floatingOffset);
                 scaledWindowBox.translate(-m_renderData.pMonitor->m_position);
                 scaledWindowBox.scale(m_renderData.pMonitor->m_scale).round();
@@ -2758,7 +2763,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
                 cutoutTopLeft     = scaledWindowBox.pos() - newBox.pos();
                 cutoutBottomRight = cutoutTopLeft + scaledWindowBox.size();
-                cutoutRadius      = PWINDOW->presentation().surfaceRounding() * m_renderData.pMonitor->m_scale * m_renderData.renderModif.combinedScale();
+                cutoutRadius      = logicalRadii * m_renderData.pMonitor->m_scale * m_renderData.renderModif.combinedScale();
                 cutoutRadius      = Math::SCornerRadii{std::round(cutoutRadius.topLeft), std::round(cutoutRadius.topRight), std::round(cutoutRadius.bottomRight),
                                                        std::round(cutoutRadius.bottomLeft)}
                                         .clamped(scaledWindowBox.size());
@@ -2804,31 +2809,60 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     };
 
     const bool canUseNinePatch = isSolidShadow && !(globalFeat & SH_FEAT_MIRROR) && std::abs(newBox.rot) < 1e-5 && scaledRange >= 1.0F && isUniformRadii(scaledRound) &&
-        (!needsCM || TF == CM_TRANSFER_FUNCTION_SRGB || TF == CM_TRANSFER_FUNCTION_EXT_SRGB) &&
-        (!hasCutout ||
-         (cutoutTopLeft.x >= 0.0 && cutoutTopLeft.y >= 0.0 && std::abs(cutoutTopLeft.x - cutoutTopLeft.y) < 0.5 &&
-          std::abs((newBox.width - cutoutBottomRight.x) - cutoutTopLeft.x) < 0.5 && std::abs((newBox.height - cutoutBottomRight.y) - cutoutTopLeft.y) < 0.5 &&
-          isUniformRadii(cutoutRadius)));
+        (!needsCM || TF == CM_TRANSFER_FUNCTION_SRGB || TF == CM_TRANSFER_FUNCTION_EXT_SRGB);
 
     if (canUseNinePatch) {
-        const float cutoutInset = hasCutout ? sc<float>(cutoutTopLeft.x) : 0.0F;
-        const float cutoutR     = hasCutout ? cutoutRadius.topLeft : 0.0F;
-        const int   tileSize    = computeShadowNinePatchTileSize(scaledRange, scaledRound.topLeft, hasCutout, cutoutInset, cutoutR);
-        if (tileSize <= CShadowNinePatchCache::MAX_TILE_SIZE && newBox.width >= sc<double>(2 * tileSize) && newBox.height >= sc<double>(2 * tileSize)) {
-            const SShadowNinePatchKey npKey{
-                .rangeQ         = sc<int32_t>(std::lround(scaledRange * 16.0F)),
-                .radiusQ        = sc<int32_t>(std::lround(scaledRound.topLeft * 16.0F)),
-                .roundingPowerQ = sc<int32_t>(std::lround(roundingPower * 100.0F)),
-                .shadowPower    = SHADOWPOWER,
-                .hasCutout      = hasCutout,
-                .cutoutInsetQ   = hasCutout ? sc<int32_t>(std::lround(cutoutInset * 16.0F)) : 0,
-                .cutoutRadiusQ  = hasCutout ? sc<int32_t>(std::lround(cutoutR * 16.0F)) : 0,
-            };
-            if (m_shadowNinePatchCache.draw(*this, ctx, newBox, glMatrix.getMatrix(), drawRegion, npKey, converted, sc<float>(color.a) * a, needsCM)) {
-                disableScissor();
-                blend(BLEND_BEFORE);
-                return;
+        const bool symmetricUniformCutout = hasCutout && cutoutTopLeft.x >= 0.0 && cutoutTopLeft.y >= 0.0 && std::abs(cutoutTopLeft.x - cutoutTopLeft.y) < 0.5 &&
+            std::abs((newBox.width - cutoutBottomRight.x) - cutoutTopLeft.x) < 0.5 && std::abs((newBox.height - cutoutBottomRight.y) - cutoutTopLeft.y) < 0.5 &&
+            isUniformRadii(cutoutRadius);
+
+        bool drewNinePatch = false;
+        if (!hasCutout || symmetricUniformCutout) {
+            const float cutoutInset = hasCutout ? sc<float>(cutoutTopLeft.x) : 0.0F;
+            const float cutoutR     = hasCutout ? cutoutRadius.topLeft : 0.0F;
+            const int   tileSize    = computeShadowNinePatchTileSize(scaledRange, scaledRound.topLeft, hasCutout, cutoutInset, cutoutR);
+            if (tileSize <= CShadowNinePatchCache::MAX_TILE_SIZE && newBox.width >= sc<double>(2 * tileSize) && newBox.height >= sc<double>(2 * tileSize)) {
+                const SShadowNinePatchKey npKey{
+                    .rangeQ         = sc<int32_t>(std::lround(scaledRange * 16.0F)),
+                    .radiusQ        = sc<int32_t>(std::lround(scaledRound.topLeft * 16.0F)),
+                    .roundingPowerQ = sc<int32_t>(std::lround(roundingPower * 100.0F)),
+                    .shadowPower    = SHADOWPOWER,
+                    .hasCutout      = hasCutout,
+                    .cutoutInsetQ   = hasCutout ? sc<int32_t>(std::lround(cutoutInset * 16.0F)) : 0,
+                    .cutoutRadiusQ  = hasCutout ? sc<int32_t>(std::lround(cutoutR * 16.0F)) : 0,
+                };
+                drewNinePatch = m_shadowNinePatchCache.draw(*this, ctx, newBox, glMatrix.getMatrix(), drawRegion, npKey, converted, sc<float>(color.a) * a, needsCM);
             }
+        }
+
+        if (!drewNinePatch && hasCutout) {
+            const int baseTileSize = computeShadowNinePatchTileSize(scaledRange, scaledRound.topLeft, false, 0.0F, 0.0F);
+            if (baseTileSize <= CShadowNinePatchCache::MAX_TILE_SIZE && newBox.width >= sc<double>(2 * baseTileSize) && newBox.height >= sc<double>(2 * baseTileSize)) {
+                const SShadowNinePatchKey baseKey{
+                    .rangeQ         = sc<int32_t>(std::lround(scaledRange * 16.0F)),
+                    .radiusQ        = sc<int32_t>(std::lround(scaledRound.topLeft * 16.0F)),
+                    .roundingPowerQ = sc<int32_t>(std::lround(roundingPower * 100.0F)),
+                    .shadowPower    = SHADOWPOWER,
+                    .hasCutout      = false,
+                    .cutoutInsetQ   = 0,
+                    .cutoutRadiusQ  = 0,
+                };
+                const SShadowNinePatchCutout cutoutData{
+                    .enabled       = true,
+                    .topLeft       = cutoutTopLeft,
+                    .bottomRight   = cutoutBottomRight,
+                    .radii         = cutoutRadius,
+                    .roundingPower = roundingPower,
+                };
+                drewNinePatch =
+                    m_shadowNinePatchCache.draw(*this, ctx, newBox, glMatrix.getMatrix(), drawRegion, baseKey, converted, sc<float>(color.a) * a, needsCM, cutoutData);
+            }
+        }
+
+        if (drewNinePatch) {
+            disableScissor();
+            blend(BLEND_BEFORE);
+            return;
         }
     }
 

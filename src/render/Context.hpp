@@ -88,7 +88,8 @@ namespace Render {
             bool applyFinalShader     = false;
         } m_gl;
 
-        uint64_t m_backdropHash = 0;
+        uint64_t m_backdropHash        = 0;
+        bool     m_allowKawaseOverfill = false;
 
       private:
         bool                m_active = false;

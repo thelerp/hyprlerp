@@ -60,6 +60,31 @@ TEST(BackdropScopePlanner, UnionsLiveBlurDamageWithinScope) {
 
     EXPECT_TRUE(scope->required);
     EXPECT_EQ(scope->damage.getExtents(), CBox(10, 20, 60, 50));
+    EXPECT_TRUE(scope->usesDefaultBlurVariant);
+    EXPECT_EQ(scope->blurVariantMask, 0U);
+}
+
+TEST(BackdropScopePlanner, TracksOnlyActiveBlurVariantsInScope) {
+    CBackdropScopePlanner planner;
+    const auto            scope = makeShared<SBackdropScope>();
+
+    planner.begin(scope);
+    planner.addLiveBlur(CRegion{10, 10, 40, 40}, Render::eBlurType::BLUR_LIQUID);
+    planner.end(scope, CBox{0, 0, 100, 100});
+
+    EXPECT_TRUE(scope->required);
+    EXPECT_FALSE(scope->usesDefaultBlurVariant);
+    EXPECT_EQ(scope->blurVariantMask, 1U << sc<uint32_t>(Render::eBlurType::BLUR_LIQUID));
+
+    // Re-beginning the scope resets variant tracking cleanly.
+    planner.begin(scope);
+    planner.addLiveBlur(CRegion{10, 10, 40, 40}, Render::eBlurType::BLUR_FROST);
+    planner.addLiveBlur(CRegion{20, 20, 30, 30}, std::nullopt);
+    planner.end(scope, CBox{0, 0, 100, 100});
+
+    EXPECT_TRUE(scope->required);
+    EXPECT_TRUE(scope->usesDefaultBlurVariant);
+    EXPECT_EQ(scope->blurVariantMask, 1U << sc<uint32_t>(Render::eBlurType::BLUR_FROST));
 }
 
 TEST(BackdropScopePlanner, TransformedWindowReportsNestedLiveBlur) {

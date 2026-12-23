@@ -108,6 +108,17 @@ namespace Render {
     bool canUseCursorOnlyFastPath(const SCursorOnlyCommitInput& input);
     bool canUseDamageLessFastPath(const SCursorOnlyCommitInput& input);
 
+    struct SWindowSnapshotGeometry {
+        CBox     pixelBox;
+        CBox     logicalBox;
+        Vector2D fbSize;
+        float    snapScale = 1.F;
+        bool     tight     = false;
+    };
+
+    SWindowSnapshotGeometry computeWindowSnapshotGeometry(const CBox& windowBoxMonitorLocal, const Vector2D& monitorLogicalSize, const Vector2D& monitorPixelSize,
+                                                          double monitorScale, bool allowDownscale);
+
     class IElementRenderer;
     class CRenderPass;
     class CMonitorScene;
@@ -323,6 +334,7 @@ namespace Render {
         virtual void              renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off)                    = 0;
         virtual SP<IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer> buffer, uint32_t fmt) = 0;
         void                      renderMirrored(CRenderContext& ctx);
+        void                      copyFramebufferRegion(CRenderContext& ctx, const SP<IFramebuffer>& src, const SP<IFramebuffer>& dst, const CRegion& region);
         void                      setDamage(CRenderContext& ctx, const CRegion& damage_, std::optional<CRegion> finalDamage);
         // if RENDER_MODE_NORMAL, provided damage will be written to.
         // otherwise, it will be the one used.

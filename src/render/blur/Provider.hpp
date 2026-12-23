@@ -83,10 +83,13 @@ namespace Render {
         float                maxDistance    = 0.F;
         float                alphaThreshold = 0.06F;
         float                coverageAlpha  = 1.F;
+        float                sdfStep        = 0.F;
         uint64_t             commitRevision = 0;
         int                  lastMaskW      = 0;
         int                  lastMaskH      = 0;
         bool                 valid          = false;
+        bool                 fullMaskValid  = false;
+        CRegion              validRegion;
         CRegion              pendingDamage;
         Vector2D             pendingSurfaceSize;
         bool                 fullDamage = true;
@@ -104,10 +107,11 @@ namespace Render {
         SP<ITexture>                      liquidSurfaceTex;
         CBox                              liquidBox;
         CBox                              liquidSurfaceBox;
-        float                             liquidIgnoreAlpha = 0.06F;
-        uint64_t                          liquidCommitRev   = 0;
-        bool                              skipFinish        = false;
-        bool*                             skippedFinishOut  = nullptr;
+        const CRegion*                    liquidVisibleRegion = nullptr;
+        float                             liquidIgnoreAlpha   = 0.06F;
+        uint64_t                          liquidCommitRev     = 0;
+        bool                              skipFinish          = false;
+        bool*                             skippedFinishOut    = nullptr;
     };
 
     // "Jaki kurwa provident????"

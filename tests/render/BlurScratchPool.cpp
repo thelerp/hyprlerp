@@ -175,7 +175,7 @@ namespace {
             Core::compositor()->m_wlEventLoop        = wl_display_get_event_loop(m_display.get());
             Core::compositor()->m_drm.fd             = -1;
             Core::compositor()->m_drmRenderNode.fd   = -1;
-            Core::compositor()->m_explicitConfigPath = "instanced-blur-pool-test.lua";
+            Core::compositor()->m_explicitConfigPath = "blur-scratch-pool-test.lua";
 
             Aquamarine::SBackendImplementationOptions backendOpts;
             backendOpts.backendType         = Aquamarine::AQ_BACKEND_NULL;

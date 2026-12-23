@@ -1,16 +1,29 @@
 #pragma once
 
 #include "PassElement.hpp"
+#include "../blur/Provider.hpp"
+#include <cstdint>
+#include <optional>
 
 struct SBackdropScope {
-    bool    required = false;
-    CRegion damage;
+    bool     required               = false;
+    CRegion  damage;
+    uint32_t blurVariantMask        = 0;
+    bool     usesDefaultBlurVariant = false;
+
+    void     addBlurVariant(std::optional<Render::eBlurType> variant) {
+        if (variant.has_value())
+            blurVariantMask |= (1U << sc<uint32_t>(*variant));
+        else
+            usesDefaultBlurVariant = true;
+    }
 };
 
 class CBackdropScopePlanner {
   public:
     void begin(SP<SBackdropScope> scope);
-    void addLiveBlur(const CRegion& damage);
+    void addLiveBlur(const CRegion& damage, std::optional<Render::eBlurType> variant = std::nullopt);
+    void addLiveBlur(const CRegion& damage, uint32_t variantMask, bool usesDefaultVariant);
     void end(SP<SBackdropScope> scope, const CBox& bounds);
     bool empty() const;
 

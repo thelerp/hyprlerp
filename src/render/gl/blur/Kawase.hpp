@@ -9,6 +9,8 @@
 namespace Render::GL {
     class CHyprOpenGLImpl;
 
+    constexpr float KAWASE_LIQUID_OVERFILL_PX = 64.F;
+
     struct SKawaseCacheStats {
         uint64_t hits   = 0;
         uint64_t misses = 0;
@@ -66,6 +68,7 @@ namespace Render::GL {
             bool     fusedFinishInUp       = false;
             bool     identityFinish        = false;
             bool     cachesFinished        = false;
+            bool     ownsHalfCache         = false;
             bool     singlePassHalfUp      = false;
             bool     cacheableMaterial     = false;
         };

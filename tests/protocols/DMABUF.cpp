@@ -818,8 +818,7 @@ TEST_F(CRenderLifecycleTest, BlurRefreshSkipsModelessMonitorsUntilTheyHaveDimens
             EXPECT_EQ(modeless->m_forceFullFrames, 0);
             EXPECT_EQ(m_monitor->m_blurFBDirty, blurEnabled);
             EXPECT_EQ(m_monitor->m_forceFullFrames, blurEnabled ? 2 : 0);
-            const Vector2D expectedHalf{std::max(1, sc<int>(m_monitor->m_transformedSize.x) / 2), std::max(1, sc<int>(m_monitor->m_transformedSize.y) / 2)};
-            EXPECT_EQ(validResources->m_blurFB->m_size, blurEnabled ? expectedHalf : Vector2D(1, 1));
+            EXPECT_FALSE(validResources->m_blurFB->isAllocated());
         }
     }
 
@@ -828,14 +827,26 @@ TEST_F(CRenderLifecycleTest, BlurRefreshSkipsModelessMonitorsUntilTheyHaveDimens
     Config::Supplementary::refresher()->scheduleRefresh(Config::Supplementary::REFRESH_BLUR_FB);
     ASSERT_EQ(Config::Supplementary::refresher()->executeScheduledRefreshImmediately(), 0);
     EXPECT_EQ(renderer().m_framebuffers, framebuffers + 1);
-    EXPECT_EQ(modeless->resources()->m_blurFB->m_size, Vector2D(320, 240));
+    EXPECT_FALSE(modeless->resources()->m_blurFB->isAllocated());
     EXPECT_TRUE(modeless->m_blurFBDirty);
     EXPECT_EQ(modeless->m_forceFullFrames, 2);
+
+    // Lazy allocation only happens when preblur actually requests the monitor blur framebuffer.
+    ASSERT_TRUE(modeless->resources()->ensureBlurFB());
+    EXPECT_TRUE(modeless->resources()->m_blurFB->isAllocated());
+    EXPECT_EQ(modeless->resources()->m_blurFB->m_size, Vector2D(320, 240));
+
+    // Disabling blur releases the lazily allocated blur framebuffer.
+    *enabled.ptr() = false;
+    modeless->resources()->refreshBlurFB();
+    EXPECT_FALSE(modeless->resources()->m_blurFB->isAllocated());
 }
 
 TEST_F(CRenderLifecycleTest, IsolatedBlurSelectionNeverReadsOrCompletesMonitorBlur) {
     const auto monitorResources = m_monitor->resources();
-    const auto monitorTexture   = monitorResources->m_blurFB->getTexture();
+    ASSERT_FALSE(monitorResources->m_blurFB->isAllocated());
+    ASSERT_TRUE(monitorResources->ensureBlurFB());
+    const auto monitorTexture = monitorResources->m_blurFB->getTexture();
     ASSERT_TRUE(monitorTexture);
     m_monitor->m_blurFBDirty        = true;
     m_monitor->m_blurFBShouldRender = true;
@@ -951,6 +962,7 @@ TEST_F(CRenderLifecycleTest, IsolatedPreBlurMarkerUsesPreparedDirtyAllocationBef
     *enabled.ptr()   = true;
     *optimized.ptr() = true;
     *xray.ptr()      = true;
+    ASSERT_TRUE(m_monitor->resources()->ensureBlurFB());
     ASSERT_TRUE(m_monitor->resources()->m_blurFB->getTexture());
     m_monitor->m_blurFBDirty        = true;
     m_monitor->m_blurFBShouldRender = true;
@@ -1000,6 +1012,7 @@ TEST_F(CRenderLifecycleTest, IsolatedPreBlurMarkerUsesPreparedDirtyAllocationBef
 }
 
 TEST_F(CRenderLifecycleTest, MissingIsolatedBlurSourceNeverFallsBackToMonitorFramebuffer) {
+    ASSERT_TRUE(m_monitor->resources()->ensureBlurFB());
     const auto monitorFramebuffer = m_monitor->resources()->m_blurFB;
     ASSERT_TRUE(monitorFramebuffer->getTexture());
     m_monitor->m_blurFBDirty        = true;
@@ -1030,7 +1043,8 @@ TEST_F(CRenderLifecycleTest, MissingIsolatedBlurSourceNeverFallsBackToMonitorFra
 }
 
 TEST_F(CRenderLifecycleTest, IsolatedBeginUsesFullTargetDamageAndPreservesMonitorResources) {
-    const auto monitorResources  = m_monitor->resources();
+    const auto monitorResources = m_monitor->resources();
+    ASSERT_TRUE(monitorResources->ensureBlurFB());
     const auto mirrorFramebuffer = monitorResources->mirrorFB();
     const auto mirrorTexture     = mirrorFramebuffer->getTexture();
     ASSERT_TRUE(mirrorTexture);
@@ -1165,6 +1179,7 @@ TEST_F(CRenderLifecycleTest, ExplicitSceneBeginRoutesPreblurAndAllScratchWithout
         m_monitor->m_imageDescription = monitorDescription;
         m_monitor->m_output->state->setFormat(DRM_FORMAT_XRGB2101010);
         const auto monitorResources   = m_monitor->resources();
+        ASSERT_TRUE(monitorResources->ensureBlurFB());
         const auto monitorWorkDesc    = m_monitor->workBufferImageDescription();
         const auto monitorBlur        = monitorResources->m_blurFB->getTexture();
         const auto mirrorFramebuffer  = monitorResources->mirrorFB();
@@ -1245,8 +1260,9 @@ TEST_F(CRenderLifecycleTest, ExplicitSceneBeginRoutesPreblurAndAllScratchWithout
 
 TEST_F(CRenderLifecycleTest, InvalidExplicitSceneDescriptorFailsBeginAndScratchWithoutMonitorFallback) {
     using namespace NColorManagement;
-    const auto monitorResources  = m_monitor->resources();
-    const auto monitorBlur       = monitorResources->m_blurFB->getTexture();
+    const auto monitorResources = m_monitor->resources();
+    ASSERT_TRUE(monitorResources->ensureBlurFB());
+    const auto monitorBlur      = monitorResources->m_blurFB->getTexture();
     const auto mirrorFramebuffer = monitorResources->mirrorFB();
     const auto mirrorTexture     = mirrorFramebuffer->getTexture();
     monitorResources->markMirrorFBUpdated();
@@ -1283,7 +1299,8 @@ TEST_F(CRenderLifecycleTest, InvalidExplicitSceneDescriptorFailsBeginAndScratchW
 }
 
 TEST_F(CRenderLifecycleTest, FailedIsolatedPrepareCleansContextWithoutChangingMonitorState) {
-    const auto monitorResources  = m_monitor->resources();
+    const auto monitorResources = m_monitor->resources();
+    ASSERT_TRUE(monitorResources->ensureBlurFB());
     const auto mirrorFramebuffer = monitorResources->mirrorFB();
     const auto mirrorTexture     = mirrorFramebuffer->getTexture();
     const auto blurTexture       = monitorResources->m_blurFB->getTexture();

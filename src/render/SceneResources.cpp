@@ -436,7 +436,9 @@ bool CSceneResources::blurDirty() const {
 
 bool CSceneResources::canPrecomputeBlur() const {
     const auto FB = blurFramebuffer();
-    return (!m_isolated || m_prepared) && FB && FB->isAllocated();
+    if (m_isolated)
+        return m_prepared && FB && FB->isAllocated();
+    return FB != nullptr;
 }
 
 SP<IFramebuffer> CSceneResources::prepareWorkBuffer(SP<IFramebuffer> framebuffer) const {

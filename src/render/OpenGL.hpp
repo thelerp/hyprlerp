@@ -221,10 +221,12 @@ namespace Render::GL {
                 float bend     = 0.F;
                 float frameX0  = 0.F;
                 float frameX1  = 1.F;
-                float targetX0 = 0.F;
-                float targetX1 = 1.F;
-                float boundU0  = 0.F;
-                float boundU1  = 1.F;
+                float targetX0  = 0.F;
+                float targetX1  = 1.F;
+                float boundU0   = 0.F;
+                float boundU1   = 1.F;
+                float snapU0    = 0.F;
+                float snapUInvW = 1.F;
             } genieWarp;
 
             bool                        liquidDirect         = false;

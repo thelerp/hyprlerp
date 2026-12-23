@@ -11,7 +11,7 @@ bool CPreBlurElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
 }
 
 bool CPreBlurElement::disableSimplification(Render::CRenderContext& ctx) {
-    return true;
+    return false;
 }
 
 bool CPreBlurElement::requiresFullDamage(Render::CRenderContext& ctx) {

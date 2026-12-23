@@ -201,6 +201,10 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     params.fusedFinishInUp  = !params.rawBackdrop && halfResFinish && req.finishFragment == SH_FRAG_BLURFINISH && !params.identityFinish;
     params.singlePassHalfUp = halfResFinish && params.blurPasses == 1 && !params.rawBackdrop && !params.fusedFinishInUp;
     params.cachesFinished   = params.fusedFinishInUp;
+    // Give RAW_BACKDROP (Liquid Glass) its own dedicated half-res cache FB so
+    // BLUR_DEFAULT (translucent app sidebars, popups, notifications) writing to
+    // shared `scratch.levels[1]` never clobbers Liquid Glass's cached backdrop.
+    params.ownsHalfCache = params.cachesFinished || (params.rawBackdrop && halfResFinish);
     return params;
 }
 
@@ -260,7 +264,7 @@ bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint6
         return false;
 
     SP<IFramebuffer> cacheFB;
-    if (PARAMS.cachesFinished) {
+    if (PARAMS.ownsHalfCache) {
         cacheFB = cache->halfFinish;
     } else {
         const auto resources = pMonitor->resources();
@@ -417,7 +421,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool         directFinish            = liquidDirectFinish || identityFinish;
     const bool         halfResOutput           = !directFinish && PARAMS.cachesFinished && !outputDamage.empty();
     const bool         fusedFinishInUp         = PARAMS.fusedFinishInUp && halfResOutput;
-    const bool         needHalfFinish          = halfResOutput;
+    const bool         needHalfFinish          = halfResOutput || PARAMS.ownsHalfCache;
     const bool         needHalfUp              = singlePassHalfUp && !fusedFinishInUp;
 
     SP<CGLFramebuffer> POUTPUTFB;
@@ -454,7 +458,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     SP<CGLFramebuffer> cacheFB;
     bool               scratchCacheValid = true;
     if (cache) {
-        if (PARAMS.cachesFinished) {
+        if (PARAMS.ownsHalfCache) {
             cacheFB = cache->halfFinish;
         } else {
             const bool scratchMatches = scratch.monitorSize == PARAMS.monSize && scratch.format == pyramidFormat && scratch.baseShift == PARAMS.baseShift;
@@ -496,7 +500,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         if (missing.empty() && cacheFB && cacheFB->isAllocated()) {
             cacheHit = true;
             g_kawaseCacheHits++;
-            if (!PARAMS.cachesFinished) {
+            if (!PARAMS.ownsHalfCache) {
                 if (PARAMS.singlePassHalfUp)
                     scratch.touchCachedHalfUp();
                 else
@@ -504,8 +508,11 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             }
         } else {
             g_kawaseCacheMisses++;
-            // Pad by 2px so 1px rounding differences between pass and element regions still hit cache.
-            CRegion fillTarget = cacheCheck.copy().expand(2.F).intersect(MONITORBOX);
+            // Pad by 2px normally, or by KAWASE_LIQUID_OVERFILL_PX when Pass::render expanded
+            // backdrop damage for a dedicated BLUR_LIQUID cache so growing shapes (e.g. Dock
+            // hover magnification) don't miss every frame as their edges expand by a few px.
+            const float pad = (ctx.m_allowKawaseOverfill && PARAMS.ownsHalfCache && PARAMS.rawBackdrop) ? KAWASE_LIQUID_OVERFILL_PX : 2.F;
+            CRegion     fillTarget = cacheCheck.copy().expand(pad).intersect(MONITORBOX);
             if (entry)
                 fillTarget.subtract(entry->validRegion);
             kawaseTargetDamage = fillTarget.empty() ? std::move(missing) : std::move(fillTarget);
@@ -583,7 +590,9 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 if (fb)
                     configureMipTexture(fb->getTexture());
             };
-            if (!scratch.acquire(PARAMS.monSize, pyramidFormat, PARAMS.baseShift, sc<int>(BLUR_PASSES), needHalfUp, createGLFB, onAllocFB))
+            const bool writeToOwnHalf = PARAMS.ownsHalfCache && cache && cache->halfFinish && cache->halfFinish->isAllocated();
+            const bool needScratch    = !(singlePassLiquidDown && writeToOwnHalf);
+            if (needScratch && !scratch.acquire(PARAMS.monSize, pyramidFormat, PARAMS.baseShift, sc<int>(BLUR_PASSES), needHalfUp, createGLFB, onAllocFB))
                 return nullptr;
             m_impl.scheduleIdleVramTrim();
 
@@ -679,16 +688,17 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 return shader;
             };
 
-            const bool cachesInLevels1 = canUseCache && !PARAMS.cachesFinished && !PARAMS.singlePassHalfUp;
-            const bool cachesInHalfUp  = canUseCache && !PARAMS.cachesFinished && PARAMS.singlePassHalfUp;
+            const bool cachesInLevels1 = canUseCache && !PARAMS.ownsHalfCache && !PARAMS.singlePassHalfUp;
+            const bool cachesInHalfUp  = canUseCache && !PARAMS.ownsHalfCache && PARAMS.singlePassHalfUp;
 
             if (singlePassLiquidDown) {
-                // Single-pass 8-tap bilinear downsample directly into half-res levels[1].
+                // Single-pass 8-tap bilinear downsample directly into dedicated halfFinish cache
+                // (leaving shared scratch.levels[1] untouched for BLUR_DEFAULT).
                 // Variance-matched to BLUR1 (0.5 r^2) + BLUR2 (0.333 r^2) = 0.833 r^2 -> sqrt(0.833 / 1.333) = 0.7906.
                 auto upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-                auto lvl1     = levelFB(1);
-                runMipPass(upShader, SH_FRAG_BLUR2, currentRenderToFB, lvl1, kawaseTargetDamage, 1.0F, false, 0.7906F);
-                currentRenderToFB = lvl1;
+                auto dstFB    = writeToOwnHalf ? cache->halfFinish : levelFB(1);
+                runMipPass(upShader, SH_FRAG_BLUR2, currentRenderToFB, dstFB, kawaseTargetDamage, 1.0F, false, 0.7906F);
+                currentRenderToFB = dstFB;
             } else {
                 const bool  useVibrancy = !RAW_BACKDROP && *PBLURVIBRANCY != 0.0F;
                 WP<CShader> downShader;
@@ -715,13 +725,19 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                     if (BLUR_PASSES - 1 >= minUpPass) {
                         WP<CShader> upShader;
                         for (int64_t i = BLUR_PASSES - 1; i >= minUpPass; --i) {
-                            const bool    finalFused = fusedFinishInUp && (i == minUpPass);
-                            const CRegion passDamage = damageAtRadius(upRad[i]);
-                            auto          srcUpFB    = levelFB(i + 1);
+                            const bool    finalFused   = fusedFinishInUp && (i == minUpPass);
+                            const bool    finalOwnHalf = !finalFused && writeToOwnHalf && (i == minUpPass);
+                            const CRegion passDamage   = damageAtRadius(upRad[i]);
+                            auto          srcUpFB      = levelFB(i + 1);
                             if (finalFused) {
                                 auto fusedShader = bindFusedFinishUpShader();
                                 runMipPass(fusedShader, SH_FRAG_BLUR2, srcUpFB, cache->halfFinish, passDamage);
                                 cache->halfFinish->setImageDescription(Render::renderer()->workBufferImageDescription(ctx));
+                                currentRenderToFB = cache->halfFinish;
+                            } else if (finalOwnHalf) {
+                                if (!upShader)
+                                    upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
+                                runMipPass(upShader, SH_FRAG_BLUR2, srcUpFB, cache->halfFinish, passDamage);
                                 currentRenderToFB = cache->halfFinish;
                             } else {
                                 if (!upShader)
@@ -739,20 +755,22 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                             if (i + 1 >= 2 && srcUpFB && srcUpFB->isAllocated())
                                 srcUpFB->invalidate({GL_COLOR_ATTACHMENT0});
                         }
-                        if (fusedFinishInUp) {
+                        if (fusedFinishInUp || writeToOwnHalf) {
                             if (auto lvl1 = levelFB(1); lvl1 && lvl1->isAllocated())
                                 lvl1->invalidate({GL_COLOR_ATTACHMENT0});
                         }
                     }
 
-                    if (halfResFinish && !fusedFinishInUp)
+                    if (halfResFinish && !fusedFinishInUp && !writeToOwnHalf)
                         currentRenderToFB = levelFB(1);
                 }
             }
 
-            scratch.markLevels1Write(m_providerId, cachesInLevels1);
-            if (BLUR_PASSES == 1 && singlePassHalfUp && !fusedFinishInUp)
-                scratch.markHalfUpWrite(m_providerId, cachesInHalfUp);
+            if (needScratch) {
+                scratch.markLevels1Write(m_providerId, cachesInLevels1);
+                if (BLUR_PASSES == 1 && singlePassHalfUp && !fusedFinishInUp)
+                    scratch.markHalfUpWrite(m_providerId, cachesInHalfUp);
+            }
 
             if (cachesInLevels1)
                 cache->cachedScratchGen = scratch.levels1Gen;
@@ -761,7 +779,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
             if (canUseCache && (!cacheFinished || fusedFinishInUp)) {
                 recordCacheRegion(*cache, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
-            } else if (!canUseCache && cache && PARAMS.cachesFinished) {
+            } else if (!canUseCache && cache && PARAMS.ownsHalfCache) {
                 evictCacheRegion(*cache, workingDamage.copy().expand(2.F).intersect(MONITORBOX), 0);
             }
         }

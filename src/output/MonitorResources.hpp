@@ -72,6 +72,7 @@ namespace Monitor {
         void                               disableMirror();
         SP<Render::IFramebuffer>           mirrorFB();
         SP<Render::ITexture>               getMirrorTexture();
+        SP<Render::IFramebuffer>           ensureBlurFB();
         void                               refreshBlurFB();
         void                               trimForDPMSOff();
         SBlurScratchPyramid&               blurScratch();

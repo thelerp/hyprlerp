@@ -3,17 +3,26 @@
 
 void CBackdropScopePlanner::begin(SP<SBackdropScope> scope) {
     RASSERT(scope, "Cannot plan a null backdrop scope");
-    scope->required = false;
+    scope->required               = false;
     scope->damage.clear();
+    scope->blurVariantMask        = 0;
+    scope->usesDefaultBlurVariant = false;
     m_scopes.emplace_back(std::move(scope));
 }
 
-void CBackdropScopePlanner::addLiveBlur(const CRegion& damage) {
+void CBackdropScopePlanner::addLiveBlur(const CRegion& damage, std::optional<Render::eBlurType> variant) {
+    addLiveBlur(damage, variant.has_value() ? (1U << sc<uint32_t>(*variant)) : 0U, !variant.has_value());
+}
+
+void CBackdropScopePlanner::addLiveBlur(const CRegion& damage, uint32_t variantMask, bool usesDefaultVariant) {
     if (m_scopes.empty())
         return;
 
-    m_scopes.back()->required = true;
-    m_scopes.back()->damage.add(damage);
+    auto& top = m_scopes.back();
+    top->required = true;
+    top->damage.add(damage);
+    top->blurVariantMask |= variantMask;
+    top->usesDefaultBlurVariant = top->usesDefaultBlurVariant || usesDefaultVariant;
 }
 
 void CBackdropScopePlanner::end(SP<SBackdropScope> scope, const CBox& bounds) {

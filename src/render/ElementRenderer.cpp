@@ -452,7 +452,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
     auto  rounding      = m_data.rounding;
     float roundingPower = m_data.roundingPower;
 
-    if (m_data.pWindow && !m_data.popup && m_data.pWindow->presentation().borderSize() > 0)
+    if (m_data.pWindow && !m_data.popup && (m_data.mainSurface || m_data.roundingBox.has_value()) && m_data.pWindow->presentation().borderSize() > 0)
         rounding = rounding.inset(1.F); // to fix a border issue
 
     if (m_data.dontRound) {
@@ -744,7 +744,8 @@ void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElemen
 }
 
 namespace {
-    constexpr float BLUR_INPUT_ROI_PAD = 72.F;
+    constexpr float BLUR_INPUT_ROI_PAD   = 72.F;
+    constexpr float LIQUID_INPUT_ROI_PAD = 8.F;
 
     // Intersect a live-blurred layer's blur bounds (and Liquid SDF box) with its input region.
     // Returns false when nothing overlaps the current damage and the blur pass can be skipped.
@@ -759,7 +760,9 @@ namespace {
 
         if (!surface->m_current.input.empty()) {
             CRegion roi = surface->m_current.input;
-            roi.expand(BLUR_INPUT_ROI_PAD);
+            // Liquid key-color glass shapes live strictly inside the input region; a tight 8px pad
+            // avoids inflating 9-pass FP16 JFA SDF buffers by +60% with empty drop-shadow margin.
+            roi.expand(liquidBox ? LIQUID_INPUT_ROI_PAD : BLUR_INPUT_ROI_PAD);
             roi.intersect(0, 0, surface->m_current.size.x, surface->m_current.size.y);
             roi.scale(Vector2D{data.box.width / surface->m_current.size.x, data.box.height / surface->m_current.size.y});
             roi.translate(data.box.pos());
@@ -980,6 +983,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                                                                                                .liquidSurfaceTex      = element->m_data.tex,
                                                                                                .liquidBox             = liquidBox,
                                                                                                .liquidSurfaceBox      = liquidSurfaceBox,
+                                                                                               .liquidVisibleRegion   = &inverseOpaque,
                                                                                                .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
                                                                                                .liquidCommitRev       = element->m_data.liquidCommitRev,
                                                                                                .skipFinish            = WANT_DIRECT_LIQ,
@@ -1239,9 +1243,13 @@ static std::optional<SSubtreeCacheKey> buildSubtreeCacheKey(const PHLWINDOW& win
             case DECORATION_GROUPBAR:
             case DECORATION_CUSTOM:
             default: {
-                // Groupbars, toolkit decorations, and custom decorations can redraw on hover or
-                // tab/state updates without a main-surface commit; bypass the subtree cache.
-                return std::nullopt;
+                if (!wd->supportsSubtreeCache())
+                    return std::nullopt;
+                const auto customHash = wd->subtreeCacheHash(monitor, effectiveAlpha);
+                if (!customHash.has_value())
+                    return std::nullopt;
+                BH::mix(h, *customHash);
+                break;
             }
         }
 
