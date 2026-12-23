@@ -274,32 +274,46 @@ void CDynamicPermissionManager::askForPermission(wl_client* client, const std::s
     const auto               ALLOW_ONCE         = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_ALLOW_ONCE);
     const auto               DENY               = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_DENY);
 
+    SAsyncDialogMetadata metadata{
+        .kind    = "permission",
+        .appName = appName,
+    };
+
     if (!binaryPath.empty() && client) {
-        description += std::format("<br/><br/><i>{}</i>", I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_PERSISTENCE_HINT));
-        options = {DENY, ALLOW_AND_REMEMBER, ALLOW_ONCE};
+        metadata.hint = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_PERSISTENCE_HINT);
+        options       = {DENY, ALLOW_AND_REMEMBER, ALLOW_ONCE};
     } else
         options = {DENY, ALLOW};
 
-    rule->m_dialogBox = CAsyncDialogBox::create(I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_TITLE), description, options);
+    rule->m_dialogBox = CAsyncDialogBox::create(I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_TITLE), description, options, std::move(metadata));
 
     if (!rule->m_dialogBox) {
-        LOG(Log::ERR, "CDynamicPermissionManager::askForPermission: hyprland-guiutils likely missing, cannot ask! Disabling permission control...");
+        LOG(Log::ERR, "CDynamicPermissionManager::askForPermission: dialog binary '{}' not available, cannot ask! Disabling permission control...",
+            CAsyncDialogBox::configuredDialogBinary());
         rule->m_allowMode = PERMISSION_RULE_ALLOW_MODE_ALLOW;
         return;
     }
 
     rule->m_dialogBox->m_priority = true;
     rule->m_promise               = rule->m_dialogBox->open();
-    rule->m_promise->then([r = WP<CDynamicPermissionRule>(rule), binaryPath, ALLOW, ALLOW_AND_REMEMBER, ALLOW_ONCE, DENY](SP<CPromiseResult<std::string>> pr) {
-        if (!r)
+    if (!rule->m_promise) {
+        LOG(Log::ERR, "CDynamicPermissionManager::askForPermission: failed to open dialog box");
+        removeRule(rule.get());
+        return;
+    }
+
+    rule->m_promise->then([this, r = WP<CDynamicPermissionRule>(rule), binaryPath, ALLOW, ALLOW_AND_REMEMBER, ALLOW_ONCE, DENY](SP<CPromiseResult<std::string>> pr) {
+        auto locked = r.lock();
+        if (!locked)
             return;
 
         if (pr->hasError()) {
-            // not reachable for now
-            LOG(Log::TRACE, "CDynamicPermissionRule: error spawning dialog box");
-            if (r->m_promiseResolverForExternal)
-                r->m_promiseResolverForExternal->reject("error spawning dialog box");
-            r->m_promiseResolverForExternal.reset();
+            LOG(Log::ERR, "CDynamicPermissionRule: error spawning dialog box");
+            auto resolver = std::move(locked->m_promiseResolverForExternal);
+            locked->m_promise.reset();
+            removeRule(locked.get());
+            if (resolver)
+                resolver->resolve(PERMISSION_RULE_ALLOW_MODE_DENY);
             return;
         }
 
@@ -307,22 +321,41 @@ void CDynamicPermissionManager::askForPermission(wl_client* client, const std::s
 
         LOG(Log::TRACE, "CDynamicPermissionRule: user returned {}", result);
 
-        if (result.starts_with(ALLOW_ONCE))
-            r->m_allowMode = PERMISSION_RULE_ALLOW_MODE_ALLOW;
-        else if (result.starts_with(DENY)) {
-            r->m_allowMode  = PERMISSION_RULE_ALLOW_MODE_DENY;
-            r->m_binaryPath = binaryPath;
-        } else if (result.starts_with(ALLOW_AND_REMEMBER)) {
-            r->m_allowMode  = PERMISSION_RULE_ALLOW_MODE_ALLOW;
-            r->m_binaryPath = binaryPath;
-        } else if (result.starts_with(ALLOW))
-            r->m_allowMode = PERMISSION_RULE_ALLOW_MODE_ALLOW;
+        bool recognized = false;
+        if (!result.empty()) {
+            if (result.starts_with(ALLOW_ONCE)) {
+                locked->m_allowMode = PERMISSION_RULE_ALLOW_MODE_ALLOW;
+                recognized          = true;
+            } else if (result.starts_with(DENY)) {
+                locked->m_allowMode  = PERMISSION_RULE_ALLOW_MODE_DENY;
+                locked->m_binaryPath = binaryPath;
+                recognized           = true;
+            } else if (result.starts_with(ALLOW_AND_REMEMBER)) {
+                locked->m_allowMode  = PERMISSION_RULE_ALLOW_MODE_ALLOW;
+                locked->m_binaryPath = binaryPath;
+                recognized           = true;
+            } else if (result.starts_with(ALLOW)) {
+                locked->m_allowMode = PERMISSION_RULE_ALLOW_MODE_ALLOW;
+                recognized          = true;
+            }
+        }
 
-        if (r->m_promiseResolverForExternal)
-            r->m_promiseResolverForExternal->resolve(r->m_allowMode);
+        if (!recognized) {
+            LOG(Log::DEBUG, "CDynamicPermissionRule: dialog dismissed or returned unrecognized result '{}', clearing pending rule", result);
+            auto resolver = std::move(locked->m_promiseResolverForExternal);
+            locked->m_promise.reset();
+            removeRule(locked.get());
+            if (resolver)
+                resolver->resolve(PERMISSION_RULE_ALLOW_MODE_DENY);
+            return;
+        }
 
-        r->m_promise.reset();
-        r->m_promiseResolverForExternal.reset();
+        const auto mode     = locked->m_allowMode;
+        auto       resolver = std::move(locked->m_promiseResolverForExternal);
+        locked->m_promise.reset();
+
+        if (resolver)
+            resolver->resolve(mode);
     });
 }
 
@@ -366,6 +399,10 @@ SP<CPromise<eDynamicPermissionAllowMode>> CDynamicPermissionManager::promiseFor(
         return nullptr;
 
     return CPromise<eDynamicPermissionAllowMode>::make([rule](SP<CPromiseResolver<eDynamicPermissionAllowMode>> r) { (*rule)->m_promiseResolverForExternal = r; });
+}
+
+void CDynamicPermissionManager::removeRule(const CDynamicPermissionRule* rule) {
+    std::erase_if(m_rules, [rule](const auto& e) { return e.get() == rule; });
 }
 
 void CDynamicPermissionManager::removeRulesForClient(wl_client* client) {

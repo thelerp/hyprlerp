@@ -19,6 +19,7 @@
 #include "pointer/PointerManager.hpp"
 #include "seat/SeatManager.hpp"
 #include "anr/ANRManager.hpp"
+#include "helpers/AsyncDialogBox.hpp"
 #include "eventLoop/EventLoopManager.hpp"
 #include "permissions/DynamicPermissionManager.hpp"
 #include "state/FallbackState.hpp"
@@ -774,7 +775,7 @@ void CCompositor::performUserChecks() {
     }
 
     if (!*PNOCHECKGUIUTILS) {
-        if (!NFsUtils::executableExistsInPath("hyprland-dialog"))
+        if (!CAsyncDialogBox::isDialogBinaryAvailable())
             Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_NO_GUIUTILS), CHyprColor{}, 15000, ICON_WARNING);
     }
 
@@ -808,9 +809,19 @@ void CCompositor::openSafeModeBox() {
                                                  OPT_LOAD,
                                                  OPT_OPEN,
                                                  OPT_OK,
-                                             });
+                                             },
+                                             SAsyncDialogMetadata{.kind = "safemode"});
 
-    box->open()->then([OPT_LOAD, OPT_OK, OPT_OPEN, this](SP<CPromiseResult<std::string>> result) {
+    if (!box)
+        return;
+
+    auto promise = box->open();
+    if (!promise) {
+        LOG(Log::ERR, "CCompositor::openSafeModeBox: failed to open safe mode dialog");
+        return;
+    }
+
+    promise->then([OPT_LOAD, OPT_OK, OPT_OPEN, this](SP<CPromiseResult<std::string>> result) {
         if (result->hasError())
             return;
 

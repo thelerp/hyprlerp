@@ -110,6 +110,7 @@ namespace Permissions {
 
       private:
         void askForPermission(wl_client* client, const std::string& binaryName, eDynamicPermissionType type, pid_t pid = 0);
+        void removeRule(const CDynamicPermissionRule* rule);
 
         //
         std::vector<SP<CDynamicPermissionRule>> m_rules;

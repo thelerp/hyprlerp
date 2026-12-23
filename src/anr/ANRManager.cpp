@@ -1,6 +1,5 @@
 #include "ANRManager.hpp"
 
-#include "../helpers/fs/FsUtils.hpp"
 #include "../debug/log/Logger.hpp"
 #include "../macros.hpp"
 #include "../desktop/state/WindowState.hpp"
@@ -133,7 +132,7 @@ void CANRManager::onTick() {
                 }
             }
 
-            if (*PENABLEANR && !data->isRunning() && !data->dialogSaidWait && NFsUtils::executableExistsInPath("hyprland-dialog"))
+            if (*PENABLEANR && !data->isRunning() && !data->dialogSaidWait && CAsyncDialogBox::isDialogBinaryAvailable())
                 data->runDialog(firstWindow->metadata().title(), firstWindow->metadata().appID(), data->pid);
         } else if (data->isRunning())
             data->killDialog();
@@ -222,7 +221,15 @@ void CANRManager::SANRData::runDialog(const std::string& appName, const std::str
     const auto TITLE_STR            = appName.empty() ? I18n::i18nEngine()->localize(I18n::TXT_KEY_ANR_PROP_UNKNOWN, {}) : appName;
     const auto DESCRIPTION_STR      = I18n::i18nEngine()->localize(I18n::TXT_KEY_ANR_CONTENT, {{"title", TITLE_STR}, {"class", CLASS_STR}});
 
-    dialogBox = CAsyncDialogBox::create(I18n::i18nEngine()->localize(I18n::TXT_KEY_ANR_TITLE, {}), DESCRIPTION_STR, OPTIONS);
+    const auto DIALOG_APP = !appClass.empty() ? appClass : TITLE_STR;
+    dialogBox             = CAsyncDialogBox::create(I18n::i18nEngine()->localize(I18n::TXT_KEY_ANR_TITLE, {}), DESCRIPTION_STR, OPTIONS,
+                                                    SAsyncDialogMetadata{
+                                                        .kind    = "anr",
+                                                        .appName = DIALOG_APP,
+                                                    });
+
+    if (!dialogBox)
+        return;
 
     for (const auto& w : Desktop::windowState()->windows()) {
         if (!w->mapped())
@@ -237,7 +244,14 @@ void CANRManager::SANRData::runDialog(const std::string& appName, const std::str
         break;
     }
 
-    dialogBox->open()->then([dialogWmPID, this, OPTION_TERMINATE_STR, OPTION_WAIT_STR](SP<CPromiseResult<std::string>> r) {
+    auto promise = dialogBox->open();
+    if (!promise) {
+        LOG(Log::ERR, "CANRManager::SANRData::runDialog: failed to open dialog");
+        dialogBox.reset();
+        return;
+    }
+
+    promise->then([dialogWmPID, this, OPTION_TERMINATE_STR, OPTION_WAIT_STR](SP<CPromiseResult<std::string>> r) {
         if (r->hasError()) {
             LOG(Log::ERR, "CANRManager::SANRData::runDialog: error spawning dialog");
             return;
