@@ -5,8 +5,10 @@
 #include "../../Renderer.hpp"
 #include "../../SceneResources.hpp"
 #include "../../../config/ConfigValue.hpp"
+#include "../../../output/MonitorResources.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <utility>
 
@@ -17,8 +19,9 @@ using namespace NColorManagement;
 namespace {
     namespace BH = Render::BackdropHash;
 
-    uint64_t g_kawaseCacheHits   = 0;
-    uint64_t g_kawaseCacheMisses = 0;
+    std::atomic<uint64_t> g_nextBlurProviderId{1};
+    uint64_t              g_kawaseCacheHits   = 0;
+    uint64_t              g_kawaseCacheMisses = 0;
 
     void     configureMipTexture(const SP<ITexture>& tex) {
         if (!tex)
@@ -54,35 +57,32 @@ namespace {
         return out;
     }
 
-    template <typename TPyramid>
-    auto* findCacheEntry(TPyramid& pyramid, uint64_t hash) {
-        for (auto& e : pyramid.entries) {
+    template <typename TCache>
+    auto* findCacheEntry(TCache& cache, uint64_t hash) {
+        for (auto& e : cache.entries) {
             if (e.belowHash == hash)
                 return &e;
         }
-        return static_cast<decltype(&pyramid.entries[0])>(nullptr);
+        return static_cast<decltype(&cache.entries[0])>(nullptr);
     }
 
-    template <typename TPyramid, typename TEvict>
-    void recordCacheRegion(TPyramid& pyramid, uint64_t hash, const CRegion& targetDamage, const CBox& monitorBox, TEvict&& evict) {
-        const float evictMargin = std::max(4.F, 4.F * sc<float>(1 << pyramid.baseShift) + 2.F);
-        evict(pyramid, targetDamage.copy().expand(evictMargin).intersect(monitorBox), hash);
-        auto* entry = findCacheEntry(pyramid, hash);
+    template <typename TCache, typename TEvict>
+    void recordCacheRegion(TCache& cache, uint64_t hash, const CRegion& targetDamage, const CBox& monitorBox, TEvict&& evict) {
+        const float evictMargin = std::max(4.F, 4.F * sc<float>(1 << cache.baseShift) + 2.F);
+        evict(cache, targetDamage.copy().expand(evictMargin).intersect(monitorBox), hash);
+        auto* entry = findCacheEntry(cache, hash);
         if (!entry) {
-            if (pyramid.entries.size() >= 16)
-                pyramid.entries.erase(pyramid.entries.begin());
-            pyramid.entries.push_back({.belowHash = hash});
-            entry = &pyramid.entries.back();
+            if (cache.entries.size() >= 16)
+                cache.entries.erase(cache.entries.begin());
+            cache.entries.push_back({.belowHash = hash});
+            entry = &cache.entries.back();
         }
         entry->validRegion.add(targetDamage);
     }
+}
 
-    template <typename TParams, typename TPyramid>
-    const SP<CGLFramebuffer>& selectCacheFB(const TParams& params, const TPyramid& pyramid) {
-        if (params.cachesFinished)
-            return pyramid.halfFinish;
-        return params.singlePassHalfUp ? pyramid.halfUp : pyramid.levels[1];
-    }
+int Render::GL::blurPyramidBaseShift(int monW, int monH) {
+    return pyramidBaseShift(monW, monH);
 }
 
 SKawaseCacheStats Render::GL::kawaseCacheStats() {
@@ -107,7 +107,8 @@ CDualKawaseBlurProvider::CDualKawaseBlurProvider(CHyprOpenGLImpl& impl) : CDualK
     ;
 }
 
-CDualKawaseBlurProvider::CDualKawaseBlurProvider(CHyprOpenGLImpl& impl, UP<IGLBlurMaterial> material) : m_impl(impl), m_material(std::move(material)) {
+CDualKawaseBlurProvider::CDualKawaseBlurProvider(CHyprOpenGLImpl& impl, UP<IGLBlurMaterial> material) :
+    m_impl(impl), m_material(std::move(material)), m_providerId(g_nextBlurProviderId.fetch_add(1, std::memory_order_relaxed)) {
     RASSERT(m_material, "Cannot create a dual Kawase blur provider without a material");
     ;
 }
@@ -203,18 +204,18 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     return params;
 }
 
-CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::findPyramid(const PHLMONITOR& pMonitor) {
-    for (auto& p : m_pyramids) {
-        if (p.monitor == pMonitor)
-            return &p;
+CDualKawaseBlurProvider::SMonitorBlurCache* CDualKawaseBlurProvider::findCache(const PHLMONITOR& pMonitor) {
+    for (auto& c : m_caches) {
+        if (c.monitor == pMonitor)
+            return &c;
     }
     return nullptr;
 }
 
-const CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::findPyramid(const PHLMONITOR& pMonitor) const {
-    for (const auto& p : m_pyramids) {
-        if (p.monitor == pMonitor)
-            return &p;
+const CDualKawaseBlurProvider::SMonitorBlurCache* CDualKawaseBlurProvider::findCache(const PHLMONITOR& pMonitor) const {
+    for (const auto& c : m_caches) {
+        if (c.monitor == pMonitor)
+            return &c;
     }
     return nullptr;
 }
@@ -254,15 +255,35 @@ bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint6
     if (PARAMS.blurPasses <= 0 || !PARAMS.cacheableMaterial)
         return false;
 
-    const auto* pyramid = findPyramid(pMonitor.lock());
-    if (!pyramid || pyramid->monitorSize != PARAMS.monSize || pyramid->baseShift != PARAMS.baseShift || pyramid->paramsHash != computeCacheParamsHash(ctx, PARAMS))
+    const auto* cache = findCache(pMonitor.lock());
+    if (!cache || cache->monitorSize != PARAMS.monSize || cache->baseShift != PARAMS.baseShift || cache->paramsHash != computeCacheParamsHash(ctx, PARAMS))
         return false;
 
-    const auto& cacheFB = selectCacheFB(PARAMS, *pyramid);
+    SP<IFramebuffer> cacheFB;
+    if (PARAMS.cachesFinished) {
+        cacheFB = cache->halfFinish;
+    } else {
+        const auto resources = pMonitor->resources();
+        if (!resources)
+            return false;
+        const auto& scratch = resources->blurScratch();
+        if (scratch.monitorSize != PARAMS.monSize || scratch.baseShift != PARAMS.baseShift)
+            return false;
+        if (PARAMS.singlePassHalfUp) {
+            if (scratch.halfUpOwnerId != m_providerId || scratch.halfUpGen != cache->cachedScratchGen)
+                return false;
+            cacheFB = scratch.halfUp;
+        } else {
+            if (scratch.levels1OwnerId != m_providerId || scratch.levels1Gen != cache->cachedScratchGen)
+                return false;
+            cacheFB = scratch.levels[1];
+        }
+    }
+
     if (!cacheFB || !cacheFB->isAllocated())
         return false;
 
-    const auto* entry = findCacheEntry(*pyramid, backdropHash);
+    const auto* entry = findCacheEntry(*cache, backdropHash);
     if (!entry)
         return false;
 
@@ -271,89 +292,74 @@ bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint6
 }
 
 bool CDualKawaseBlurProvider::trimIdle(const PHLMONITOR& monitor, std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive) {
-    std::erase_if(m_pyramids, [&](SMonitorBlurPyramid& p) {
-        if (p.monitor.expired())
+    bool anySharedRemaining = false;
+    if (monitor) {
+        if (const auto resources = monitor->resources())
+            anySharedRemaining |= resources->blurScratch().trimIdle(now, maxIdle, aggressive);
+    }
+
+    std::erase_if(m_caches, [&](SMonitorBlurCache& c) {
+        if (c.monitor.expired())
             return true;
-        if (monitor && p.monitor != monitor)
-            return false;
-        if (!aggressive && (now - p.lastUsed) < maxIdle)
+        if (monitor && c.monitor != monitor)
             return false;
 
-        for (auto& lvl : p.levels)
-            releaseBlurFB(lvl);
-        releaseBlurFB(p.halfUp);
-        releaseBlurFB(p.halfFinish);
-        p.entries.clear();
+        if (!monitor) {
+            if (const auto mon = c.monitor.lock()) {
+                if (const auto resources = mon->resources())
+                    anySharedRemaining |= resources->blurScratch().trimIdle(now, maxIdle, aggressive);
+            }
+        }
+
+        if (!aggressive && (now - c.lastUsed) < maxIdle)
+            return false;
+
+        releaseBlurFB(c.halfFinish);
+        c.entries.clear();
         return true;
     });
-    return !m_pyramids.empty();
+    return !m_caches.empty() || anySharedRemaining;
 }
 
-CDualKawaseBlurProvider::SMonitorBlurPyramid* CDualKawaseBlurProvider::acquirePyramid(CRenderContext& ctx, DRMFormat format, int64_t maxLevel, bool needHalfUp,
-                                                                                      bool needHalfFinish) {
+CDualKawaseBlurProvider::SMonitorBlurCache* CDualKawaseBlurProvider::acquireCache(CRenderContext& ctx, DRMFormat format, int baseShift, bool needHalfFinish) {
     const auto pMonitor = ctx.m_data.pMonitor;
     if (!pMonitor)
         return nullptr;
 
-    std::erase_if(m_pyramids, [](const auto& p) { return p.monitor.expired(); });
+    std::erase_if(m_caches, [](const auto& c) { return c.monitor.expired(); });
 
-    SMonitorBlurPyramid* found = findPyramid(pMonitor.lock());
+    SMonitorBlurCache* found = findCache(pMonitor.lock());
     if (!found) {
-        m_pyramids.emplace_back(SMonitorBlurPyramid{.monitor = pMonitor});
-        found = &m_pyramids.back();
+        m_caches.emplace_back(SMonitorBlurCache{.monitor = pMonitor});
+        found = &m_caches.back();
     }
 
-    const Vector2D monSize   = pMonitor->m_transformedSize;
-    const int      monW      = std::max(1, sc<int>(monSize.x));
-    const int      monH      = std::max(1, sc<int>(monSize.y));
-    const int      baseShift = pyramidBaseShift(monW, monH);
+    const Vector2D monSize = pMonitor->m_transformedSize;
+    const int      monW    = std::max(1, sc<int>(monSize.x));
+    const int      monH    = std::max(1, sc<int>(monSize.y));
     if (found->monitorSize != monSize || found->format != format || found->baseShift != baseShift) {
-        for (auto& lvl : found->levels)
-            lvl.reset();
-        found->halfUp.reset();
-        found->halfFinish.reset();
+        releaseBlurFB(found->halfFinish);
         found->entries.clear();
-        found->paramsHash  = 0;
-        found->monitorSize = monSize;
-        found->format      = format;
-        found->baseShift   = baseShift;
+        found->paramsHash       = 0;
+        found->cachedScratchGen = 0;
+        found->monitorSize      = monSize;
+        found->format           = format;
+        found->baseShift        = baseShift;
     }
-
-    const int clamped  = std::clamp<int>(sc<int>(maxLevel), 0, 8);
-    auto      ensureFB = [&](SP<CGLFramebuffer>& fb, const std::string& name, int w, int h) -> bool {
-        if (!fb)
-            fb = makeShared<CGLFramebuffer>(name);
-        if (!fb->isAllocated() || sc<int>(fb->m_size.x) != w || sc<int>(fb->m_size.y) != h || fb->m_drmFormat != format) {
-            if (!fb->alloc(w, h, format))
-                return false;
-            configureMipTexture(fb->getTexture());
-            found->entries.clear();
-        }
-        return true;
-    };
-
-    for (int i = 1; i <= clamped; ++i) {
-        const int shift = i + baseShift;
-        const int lvlW  = std::max(1, (monW + (1 << shift) - 1) >> shift);
-        const int lvlH  = std::max(1, (monH + (1 << shift) - 1) >> shift);
-        if (!ensureFB(found->levels[i], "kawase-mip-" + std::to_string(i), lvlW, lvlH))
-            return nullptr;
-    }
-    for (int i = clamped + 1; i < sc<int>(found->levels.size()); ++i)
-        releaseBlurFB(found->levels[i]);
-
-    const int baseDiv = 1 << (1 + baseShift);
-    const int halfW   = std::max(1, (monW + baseDiv - 1) >> (1 + baseShift));
-    const int halfH   = std::max(1, (monH + baseDiv - 1) >> (1 + baseShift));
-    if (needHalfUp) {
-        if (!ensureFB(found->halfUp, "kawase-half-up", halfW, halfH))
-            return nullptr;
-    } else
-        releaseBlurFB(found->halfUp);
 
     if (needHalfFinish) {
-        if (!ensureFB(found->halfFinish, "kawase-half-finish", halfW, halfH))
-            return nullptr;
+        const int baseDiv = 1 << (1 + baseShift);
+        const int halfW   = std::max(1, (monW + baseDiv - 1) >> (1 + baseShift));
+        const int halfH   = std::max(1, (monH + baseDiv - 1) >> (1 + baseShift));
+        if (!found->halfFinish)
+            found->halfFinish = makeShared<CGLFramebuffer>("kawase-half-finish");
+        if (!found->halfFinish->isAllocated() || sc<int>(found->halfFinish->m_size.x) != halfW || sc<int>(found->halfFinish->m_size.y) != halfH ||
+            found->halfFinish->m_drmFormat != format) {
+            if (!found->halfFinish->alloc(halfW, halfH, format))
+                return nullptr;
+            configureMipTexture(found->halfFinish->getTexture());
+            found->entries.clear();
+        }
     } else
         releaseBlurFB(found->halfFinish);
 
@@ -421,36 +427,57 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             return nullptr;
     }
 
-    const DRMFormat pyramidFormat = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
-    const bool      wantCache =
+    const auto resources = m_renderData.pMonitor ? m_renderData.pMonitor->resources() : WP<Monitor::CMonitorResources>{};
+    if (!resources)
+        return nullptr;
+    auto&              scratch = resources->blurScratch();
+
+    const DRMFormat    pyramidFormat = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
+    const bool         wantCache =
         ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && source == ctx.m_data.currentFB && !outputDamage.empty();
 
-    SMonitorBlurPyramid* pyramid = BLUR_PASSES > 0 ? acquirePyramid(ctx, pyramidFormat, BLUR_PASSES, needHalfUp, needHalfFinish) : nullptr;
+    SMonitorBlurCache* cache = BLUR_PASSES > 0 ? acquireCache(ctx, pyramidFormat, PARAMS.baseShift, needHalfFinish) : nullptr;
     if (BLUR_PASSES == 0 && ctx.m_data.pMonitor) {
-        if (auto* p = findPyramid(ctx.m_data.pMonitor.lock())) {
-            for (auto& lvl : p->levels)
-                releaseBlurFB(lvl);
-            releaseBlurFB(p->halfUp);
-            releaseBlurFB(p->halfFinish);
-            p->entries.clear();
+        if (auto* c = findCache(ctx.m_data.pMonitor.lock())) {
+            releaseBlurFB(c->halfFinish);
+            c->entries.clear();
         }
     }
-    if (BLUR_PASSES > 0 && !pyramid)
+    if (BLUR_PASSES > 0 && !cache)
         return nullptr;
 
     if (halfResOutput)
-        POUTPUTFB = pyramid->halfFinish;
+        POUTPUTFB = cache->halfFinish;
 
-    const bool canUseCache   = pyramid && wantCache;
-    const bool cacheFinished = canUseCache && PARAMS.cachesFinished;
-    const auto cacheFB       = pyramid ? selectCacheFB(PARAMS, *pyramid) : SP<CGLFramebuffer>{};
+    const bool         canUseCache   = cache && wantCache;
+    const bool         cacheFinished = canUseCache && PARAMS.cachesFinished;
+    SP<CGLFramebuffer> cacheFB;
+    bool               scratchCacheValid = true;
+    if (cache) {
+        if (PARAMS.cachesFinished) {
+            cacheFB = cache->halfFinish;
+        } else {
+            const bool scratchMatches = scratch.monitorSize == PARAMS.monSize && scratch.format == pyramidFormat && scratch.baseShift == PARAMS.baseShift;
+            if (PARAMS.singlePassHalfUp) {
+                scratchCacheValid = scratchMatches && scratch.halfUpOwnerId == m_providerId && scratch.halfUpGen == cache->cachedScratchGen && scratch.halfUp &&
+                    scratch.halfUp->isAllocated();
+                if (scratchCacheValid)
+                    cacheFB = dynamicPointerCast<CGLFramebuffer>(scratch.halfUp);
+            } else {
+                scratchCacheValid = scratchMatches && scratch.levels1OwnerId == m_providerId && scratch.levels1Gen == cache->cachedScratchGen && scratch.levels[1] &&
+                    scratch.levels[1]->isAllocated();
+                if (scratchCacheValid)
+                    cacheFB = dynamicPointerCast<CGLFramebuffer>(scratch.levels[1]);
+            }
+        }
+    }
 
-    auto       evictCacheRegion = [](SMonitorBlurPyramid& p, const CRegion& written, uint64_t keepHash) {
-        for (auto& e : p.entries) {
+    auto evictCacheRegion = [](SMonitorBlurCache& c, const CRegion& written, uint64_t keepHash) {
+        for (auto& e : c.entries) {
             if (e.belowHash != keepHash)
                 e.validRegion.subtract(written);
         }
-        std::erase_if(p.entries, [](const auto& e) { return e.validRegion.empty(); });
+        std::erase_if(c.entries, [](const auto& e) { return e.validRegion.empty(); });
     };
 
     const CRegion cacheCheck         = paddedSampleRegion(outputDamage, PARAMS.samplePad, MONITORBOX);
@@ -458,17 +485,23 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     bool          cacheHit           = false;
     if (canUseCache) {
         const uint64_t paramsHash = computeCacheParamsHash(ctx, PARAMS);
-        if (pyramid->paramsHash != paramsHash) {
-            pyramid->entries.clear();
-            pyramid->paramsHash = paramsHash;
+        if (cache->paramsHash != paramsHash || !scratchCacheValid) {
+            cache->entries.clear();
+            cache->paramsHash = paramsHash;
         }
 
-        SKawaseCacheEntry* entry   = findCacheEntry(*pyramid, ctx.m_backdropHash);
+        SKawaseCacheEntry* entry   = findCacheEntry(*cache, ctx.m_backdropHash);
         CRegion            missing = entry ? cacheCheck.copy().subtract(entry->validRegion) : cacheCheck.copy();
 
-        if (missing.empty()) {
+        if (missing.empty() && cacheFB && cacheFB->isAllocated()) {
             cacheHit = true;
             g_kawaseCacheHits++;
+            if (!PARAMS.cachesFinished) {
+                if (PARAMS.singlePassHalfUp)
+                    scratch.touchCachedHalfUp();
+                else
+                    scratch.touchCachedLevels1();
+            }
         } else {
             g_kawaseCacheMisses++;
             // Pad by 2px so 1px rounding differences between pass and element regions still hit cache.
@@ -545,6 +578,18 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         }
 
         if (BLUR_PASSES > 0 && !workingDamage.empty()) {
+            auto createGLFB = [](const std::string& name) -> SP<IFramebuffer> { return makeShared<CGLFramebuffer>(name); };
+            auto onAllocFB  = [](const SP<IFramebuffer>& fb) {
+                if (fb)
+                    configureMipTexture(fb->getTexture());
+            };
+            if (!scratch.acquire(PARAMS.monSize, pyramidFormat, PARAMS.baseShift, sc<int>(BLUR_PASSES), needHalfUp, createGLFB, onAllocFB))
+                return nullptr;
+            m_impl.scheduleIdleVramTrim();
+
+            auto levelFB  = [&](int64_t idx) -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.levels[sc<size_t>(idx)]); };
+            auto halfUpFB = [&]() -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.halfUp); };
+
             const int  baseShift = PARAMS.baseShift;
             const auto upStep    = [&](int64_t srcLevel) -> float { return std::ceil((0.5F * BLUR_RADIUS + 0.5F) * sc<float>(1 << (srcLevel + baseShift))); };
             const auto downStep  = [&](int64_t dstLevel) -> float { return std::ceil((BLUR_RADIUS + 0.5F) * sc<float>(1 << (dstLevel - 1 + baseShift))); };
@@ -634,30 +679,35 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 return shader;
             };
 
+            const bool cachesInLevels1 = canUseCache && !PARAMS.cachesFinished && !PARAMS.singlePassHalfUp;
+            const bool cachesInHalfUp  = canUseCache && !PARAMS.cachesFinished && PARAMS.singlePassHalfUp;
+
             if (singlePassLiquidDown) {
                 // Single-pass 8-tap bilinear downsample directly into half-res levels[1].
                 // Variance-matched to BLUR1 (0.5 r^2) + BLUR2 (0.333 r^2) = 0.833 r^2 -> sqrt(0.833 / 1.333) = 0.7906.
                 auto upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-                runMipPass(upShader, SH_FRAG_BLUR2, currentRenderToFB, pyramid->levels[1], kawaseTargetDamage, 1.0F, false, 0.7906F);
-                currentRenderToFB = pyramid->levels[1];
+                auto lvl1     = levelFB(1);
+                runMipPass(upShader, SH_FRAG_BLUR2, currentRenderToFB, lvl1, kawaseTargetDamage, 1.0F, false, 0.7906F);
+                currentRenderToFB = lvl1;
             } else {
                 const bool  useVibrancy = !RAW_BACKDROP && *PBLURVIBRANCY != 0.0F;
                 WP<CShader> downShader;
                 for (int64_t i = 1; i <= BLUR_PASSES; ++i) {
-                    const auto& srcFB         = (i == 1) ? currentRenderToFB : pyramid->levels[i - 1];
-                    const bool  applyVibrancy = useVibrancy && (i == BLUR_PASSES);
+                    const auto srcFB         = (i == 1) ? currentRenderToFB : levelFB(i - 1);
+                    const bool applyVibrancy = useVibrancy && (i == BLUR_PASSES);
                     if (applyVibrancy)
                         downShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1, SH_FEAT_VIBRANCY));
                     else if (!downShader)
                         downShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR1));
-                    runMipPass(downShader, SH_FRAG_BLUR1, srcFB, pyramid->levels[i], damageAtRadius(downRad[i]), 1.0F, applyVibrancy);
+                    runMipPass(downShader, SH_FRAG_BLUR1, srcFB, levelFB(i), damageAtRadius(downRad[i]), 1.0F, applyVibrancy);
                 }
 
                 if (BLUR_PASSES == 1 && (singlePassHalfUp || fusedFinishInUp)) {
-                    const auto& dstFB    = fusedFinishInUp ? pyramid->halfFinish : pyramid->halfUp;
-                    auto        upShader = fusedFinishInUp ? bindFusedFinishUpShader() : m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-                    runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[1], dstFB, damageAtRadius(upRad[1]));
-                    pyramid->levels[1]->invalidate({GL_COLOR_ATTACHMENT0});
+                    const auto dstFB    = fusedFinishInUp ? cache->halfFinish : halfUpFB();
+                    auto       upShader = fusedFinishInUp ? bindFusedFinishUpShader() : m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
+                    auto       lvl1     = levelFB(1);
+                    runMipPass(upShader, SH_FRAG_BLUR2, lvl1, dstFB, damageAtRadius(upRad[1]));
+                    lvl1->invalidate({GL_COLOR_ATTACHMENT0});
                     if (fusedFinishInUp)
                         dstFB->setImageDescription(Render::renderer()->workBufferImageDescription(ctx));
                     currentRenderToFB = dstFB;
@@ -667,11 +717,12 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                         for (int64_t i = BLUR_PASSES - 1; i >= minUpPass; --i) {
                             const bool    finalFused = fusedFinishInUp && (i == minUpPass);
                             const CRegion passDamage = damageAtRadius(upRad[i]);
+                            auto          srcUpFB    = levelFB(i + 1);
                             if (finalFused) {
                                 auto fusedShader = bindFusedFinishUpShader();
-                                runMipPass(fusedShader, SH_FRAG_BLUR2, pyramid->levels[i + 1], pyramid->halfFinish, passDamage);
-                                pyramid->halfFinish->setImageDescription(Render::renderer()->workBufferImageDescription(ctx));
-                                currentRenderToFB = pyramid->halfFinish;
+                                runMipPass(fusedShader, SH_FRAG_BLUR2, srcUpFB, cache->halfFinish, passDamage);
+                                cache->halfFinish->setImageDescription(Render::renderer()->workBufferImageDescription(ctx));
+                                currentRenderToFB = cache->halfFinish;
                             } else {
                                 if (!upShader)
                                     upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
@@ -679,28 +730,39 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                                     auto fullUpFB = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->getWorkBuffer(ctx));
                                     if (!fullUpFB)
                                         return nullptr;
-                                    runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[1], fullUpFB, passDamage);
+                                    runMipPass(upShader, SH_FRAG_BLUR2, srcUpFB, fullUpFB, passDamage);
                                     currentRenderToFB = fullUpFB;
                                 } else {
-                                    runMipPass(upShader, SH_FRAG_BLUR2, pyramid->levels[i + 1], pyramid->levels[i], passDamage);
+                                    runMipPass(upShader, SH_FRAG_BLUR2, srcUpFB, levelFB(i), passDamage);
                                 }
                             }
-                            if (i + 1 >= 2 && pyramid->levels[i + 1] && pyramid->levels[i + 1]->isAllocated())
-                                pyramid->levels[i + 1]->invalidate({GL_COLOR_ATTACHMENT0});
+                            if (i + 1 >= 2 && srcUpFB && srcUpFB->isAllocated())
+                                srcUpFB->invalidate({GL_COLOR_ATTACHMENT0});
                         }
-                        if (fusedFinishInUp && pyramid->levels[1] && pyramid->levels[1]->isAllocated())
-                            pyramid->levels[1]->invalidate({GL_COLOR_ATTACHMENT0});
+                        if (fusedFinishInUp) {
+                            if (auto lvl1 = levelFB(1); lvl1 && lvl1->isAllocated())
+                                lvl1->invalidate({GL_COLOR_ATTACHMENT0});
+                        }
                     }
 
                     if (halfResFinish && !fusedFinishInUp)
-                        currentRenderToFB = pyramid->levels[1];
+                        currentRenderToFB = levelFB(1);
                 }
             }
 
+            scratch.markLevels1Write(m_providerId, cachesInLevels1);
+            if (BLUR_PASSES == 1 && singlePassHalfUp && !fusedFinishInUp)
+                scratch.markHalfUpWrite(m_providerId, cachesInHalfUp);
+
+            if (cachesInLevels1)
+                cache->cachedScratchGen = scratch.levels1Gen;
+            else if (cachesInHalfUp)
+                cache->cachedScratchGen = scratch.halfUpGen;
+
             if (canUseCache && (!cacheFinished || fusedFinishInUp)) {
-                recordCacheRegion(*pyramid, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
-            } else if (!canUseCache) {
-                evictCacheRegion(*pyramid, workingDamage.copy().expand(2.F).intersect(MONITORBOX), 0);
+                recordCacheRegion(*cache, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
+            } else if (!canUseCache && cache && PARAMS.cachesFinished) {
+                evictCacheRegion(*cache, workingDamage.copy().expand(2.F).intersect(MONITORBOX), 0);
             }
         }
     } else {
@@ -767,7 +829,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         if (cacheFinished) {
             if (currentRenderToFB && currentRenderToFB != POUTPUTFB && currentRenderToFB->isAllocated())
                 currentRenderToFB->invalidate({GL_COLOR_ATTACHMENT0});
-            recordCacheRegion(*pyramid, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
+            recordCacheRegion(*cache, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX, evictCacheRegion);
         }
     }
 
