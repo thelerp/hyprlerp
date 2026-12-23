@@ -311,6 +311,30 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         return;
     }
 
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    if (ctx.m_mode == RENDER_MODE_NORMAL && !ctx.m_renderingSnapshot && !ctx.readOnlyEffects() && m_data.pMonitor && m_data.pMonitor->isActiveOverlaySurface(m_data.surface)) {
+        if (!ctx.m_blockSurfaceFeedback) {
+            const auto mon = element->m_data.pMonitor->m_self.lock();
+            PHLMONITOR primaryMon;
+            if (element->m_data.pWindow)
+                primaryMon = element->m_data.pWindow->m_monitor.lock();
+            else if (element->m_data.pLS)
+                primaryMon = element->m_data.pLS->m_monitor.lock();
+
+            const bool isPrimaryOrFallback = !primaryMon || primaryMon == mon || !primaryMon->m_enabled || !primaryMon->m_dpmsStatus;
+            if (isPrimaryOrFallback) {
+                if (mon && mon->m_deferFrameCallbacks) {
+                    element->m_data.surface->presentFeedback(element->m_data.when, mon, false, false);
+                    element->m_data.surface->takeFrameCallbacks(mon->m_deferredFrameCallbacks);
+                } else {
+                    element->m_data.surface->presentFeedback(element->m_data.when, mon);
+                }
+            }
+        }
+        return;
+    }
+#endif
+
     if (m_data.mainSurface && m_data.pWindow && !m_data.popup && !ctx.readOnlyEffects() && !ctx.m_renderingSnapshot) {
         Render::GL::SelfFramedProbe::update(m_data.pWindow);
         Render::GL::WindowOpaqueProbe::update(m_data.pWindow, m_data.surface, TEXTURE);

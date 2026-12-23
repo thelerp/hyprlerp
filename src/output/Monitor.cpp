@@ -27,7 +27,10 @@
 #include "../layout/target/Target.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../protocols/core/Compositor.hpp"
+#include "../protocols/core/Subcompositor.hpp"
 #include "../protocols/core/DataDevice.hpp"
+#include "../overview/MissionControl.hpp"
+#include "../desktop/state/WindowState.hpp"
 #include "../render/Renderer.hpp"
 #include "../ipc/s2/S2.hpp"
 #include "../screenshare/ScreenshareManager.hpp"
@@ -49,6 +52,7 @@
 #include "../workspace/query/Query.hpp"
 #include "../helpers/time/Time.hpp"
 #include "../desktop/view/LayerSurface.hpp"
+#include "../desktop/view/Popup.hpp"
 #include "../desktop/state/GlobalWindowController.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/state/FadingOutState.hpp"
@@ -70,6 +74,10 @@
 #include <ranges>
 #include <vector>
 #include <algorithm>
+#ifdef __linux__
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
+#endif
 
 using namespace Hyprutils::String;
 using namespace Hyprutils::Utils;
@@ -101,6 +109,10 @@ CMonitor::CMonitor(SP<Aquamarine::IOutput> output_) : m_name(output_->name), m_s
 }
 
 CMonitor::~CMonitor() {
+    setPipelinedScanoutSurface(nullptr);
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    clearActiveOverlay(false);
+#endif
     clearDpmsRetry();
     clearNoDamageFrameTimer();
     m_events.destroy.emit();
@@ -435,7 +447,11 @@ void CMonitor::onDisconnect(bool destroy) {
     clearModeRetry();
     clearDpmsRetry();
     clearNoDamageFrameTimer();
+    setPipelinedScanoutSurface(nullptr);
     resetScanoutFeedback();
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    clearActiveOverlay(false);
+#endif
 
     if (!m_enabled || Core::compositor()->m_isShuttingDown)
         return;
@@ -1339,6 +1355,10 @@ void CMonitor::setMirror(const std::string& mirrorOf) {
         m_mirrorOf = PMIRRORMON;
 
         m_mirrorOf->m_mirrors.push_back(m_self);
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+        clearActiveOverlay(false);
+        m_mirrorOf->clearActiveOverlay(true);
+#endif
 
         Desktop::focusState()->rawMonitorFocus(State::monitorState()->monitors().front());
 
@@ -2119,11 +2139,20 @@ uint16_t CMonitor::isDSBlocked(bool full) {
         return reasons;
     }
 
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+    if (PSURFACE->m_current.transform != m_transform || PSURFACE->m_current.bufferSize.x < 1 || PSURFACE->m_current.bufferSize.y < 1 ||
+        !computeScanoutBoxesForSurface(PCANDIDATE, PSURFACE).has_value()) {
+        reasons |= DS_BLOCK_TRANSFORM;
+        if (!full)
+            return reasons;
+    }
+#else
     if (PSURFACE->m_current.bufferSize != m_pixelSize || PSURFACE->m_current.transform != m_transform) {
         reasons |= DS_BLOCK_TRANSFORM;
         if (!full)
             return reasons;
     }
+#endif
 
     const auto params = PSURFACE->m_current.buffer->dmabuf();
     if (!params.success || !PSURFACE->m_current.texture->isDMA()) {
@@ -2170,6 +2199,438 @@ bool Monitor::isScanoutFormatModifierSupported(std::span<const Aquamarine::SDRMF
 
     return false;
 }
+
+std::optional<SScanoutPlaneBoxes> Monitor::computeScanoutPlaneBoxes(const SScanoutPlaneBoxesInput& in) {
+    if (in.bufferSize.x < 1.0 || in.bufferSize.y < 1.0 || in.monitorPixelSize.x < 1.0 || in.monitorPixelSize.y < 1.0 || in.monitorLogicalSize.x <= 0.0 ||
+        in.monitorLogicalSize.y <= 0.0 || in.monitorScale <= 0.F)
+        return std::nullopt;
+
+    if (in.logicalDstBox.width <= 0.0 || in.logicalDstBox.height <= 0.0)
+        return std::nullopt;
+
+    constexpr double EPS = 1e-2;
+    if (in.logicalDstBox.x < -EPS || in.logicalDstBox.y < -EPS || in.logicalDstBox.x + in.logicalDstBox.width > in.monitorLogicalSize.x + EPS ||
+        in.logicalDstBox.y + in.logicalDstBox.height > in.monitorLogicalSize.y + EPS)
+        return std::nullopt;
+
+    CBox src;
+    if (in.hasViewportSource) {
+        if (in.viewportSource.width <= 0.0 || in.viewportSource.height <= 0.0)
+            return std::nullopt;
+
+        src                = in.viewportSource;
+        const Vector2D trc = (in.surfaceTransform % 2 == 1) ? Vector2D{in.bufferSize.y, in.bufferSize.x} : in.bufferSize;
+        src.scale(std::max(1, in.bufferScale));
+        src.transform(Math::wlTransformToHyprutils(Math::invertTransform(in.surfaceTransform)), trc.x, trc.y);
+    } else {
+        src = CBox{{}, in.bufferSize};
+    }
+
+    const double sx0 = std::clamp(src.x, 0.0, in.bufferSize.x);
+    const double sy0 = std::clamp(src.y, 0.0, in.bufferSize.y);
+    const double sx1 = std::clamp(src.x + src.width, sx0, in.bufferSize.x);
+    const double sy1 = std::clamp(src.y + src.height, sy0, in.bufferSize.y);
+    src              = CBox{sx0, sy0, sx1 - sx0, sy1 - sy0};
+    if (src.width < 1e-3 || src.height < 1e-3)
+        return std::nullopt;
+
+    CBox       dst;
+    const bool coversFullMonitor = std::abs(in.logicalDstBox.x) <= EPS && std::abs(in.logicalDstBox.y) <= EPS &&
+        std::abs(in.logicalDstBox.width - in.monitorLogicalSize.x) <= EPS && std::abs(in.logicalDstBox.height - in.monitorLogicalSize.y) <= EPS;
+
+    if (coversFullMonitor) {
+        dst = CBox{{}, in.monitorPixelSize};
+    } else {
+        dst = in.logicalDstBox;
+        dst.scale(in.monitorScale);
+        dst.round();
+        const Vector2D transformedSize = (in.monitorTransform % 2 == 1) ? Vector2D{in.monitorPixelSize.y, in.monitorPixelSize.x} : in.monitorPixelSize;
+        dst.transform(Math::wlTransformToHyprutils(Math::invertTransform(in.monitorTransform)), transformedSize.x, transformedSize.y);
+
+        const double dx0 = std::clamp(std::round(dst.x), 0.0, in.monitorPixelSize.x);
+        const double dy0 = std::clamp(std::round(dst.y), 0.0, in.monitorPixelSize.y);
+        const double dx1 = std::clamp(std::round(dst.x + dst.width), dx0, in.monitorPixelSize.x);
+        const double dy1 = std::clamp(std::round(dst.y + dst.height), dy0, in.monitorPixelSize.y);
+        dst              = CBox{dx0, dy0, dx1 - dx0, dy1 - dy0};
+        if (dst.width < 1.0 || dst.height < 1.0)
+            return std::nullopt;
+    }
+
+    const bool fullSrc  = DELTALESSTHAN(src.x, 0.0, 1e-3) && DELTALESSTHAN(src.y, 0.0, 1e-3) && DELTALESSTHAN(src.width, in.bufferSize.x, 1e-3) &&
+        DELTALESSTHAN(src.height, in.bufferSize.y, 1e-3);
+    const bool fullDst  = DELTALESSTHAN(dst.x, 0.0, 1e-3) && DELTALESSTHAN(dst.y, 0.0, 1e-3) && DELTALESSTHAN(dst.width, in.monitorPixelSize.x, 1e-3) &&
+        DELTALESSTHAN(dst.height, in.monitorPixelSize.y, 1e-3);
+    const bool sameSize = DELTALESSTHAN(in.bufferSize.x, in.monitorPixelSize.x, 1e-3) && DELTALESSTHAN(in.bufferSize.y, in.monitorPixelSize.y, 1e-3);
+
+    return SScanoutPlaneBoxes{
+        .srcBox = src,
+        .dstBox = dst,
+        .custom = !fullSrc || !fullDst || !sameSize,
+    };
+}
+
+std::optional<SScanoutPlaneBoxes> CMonitor::computeScanoutBoxesForSurface(const PHLWINDOW& candidate, const SP<CWLSurfaceResource>& surface) const {
+    if (!candidate || !surface)
+        return std::nullopt;
+
+    const Vector2D winLocalPos = candidate->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - m_position;
+    CBox           logicalDstBox;
+
+    if (!candidate->wlSurface() || surface == candidate->wlSurface()->resource()) {
+        logicalDstBox = CBox{winLocalPos, candidate->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
+    } else {
+        Vector2D subPos;
+        bool     foundSub = false;
+        if (surface->m_role && surface->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
+            if (const auto subRole = dynamicPointerCast<CSubsurfaceRole>(surface->m_role); subRole && subRole->m_subsurface) {
+                subPos   = subRole->m_subsurface->posRelativeToParent();
+                foundSub = true;
+            }
+        }
+        if (!foundSub && candidate->wlSurface()->resource()) {
+            for (const auto& sub : candidate->wlSurface()->resource()->m_subsurfaces) {
+                if (sub && sub->m_surface.lock() == surface) {
+                    subPos   = sub->m_position;
+                    foundSub = true;
+                    break;
+                }
+            }
+        }
+        if (!foundSub)
+            return std::nullopt;
+
+        logicalDstBox = CBox{winLocalPos + subPos, surface->m_current.size};
+    }
+
+    return computeScanoutPlaneBoxes(SScanoutPlaneBoxesInput{
+        .bufferSize         = surface->m_current.bufferSize,
+        .bufferScale        = surface->m_current.scale,
+        .surfaceTransform   = surface->m_current.transform,
+        .hasViewportSource  = surface->m_current.viewport.hasSource,
+        .viewportSource     = surface->m_current.viewport.source,
+        .logicalDstBox      = logicalDstBox,
+        .monitorLogicalSize = m_size,
+        .monitorPixelSize   = m_pixelSize,
+        .monitorTransform   = m_transform,
+        .monitorScale       = m_scale,
+    });
+}
+
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+bool Monitor::isOverlayCandidateEligible(const SOverlayEligibilityInput& in) {
+    return in.configEnabled && in.hasOverlayPlanes && in.monitorEnabled && in.dpmsOn && !in.isMirror && !in.hasMirrors && !in.directScanoutActive && !in.sessionLocked &&
+        !in.overviewActive && !in.outputCaptured && !in.multiGpu && !in.softwareCursor && !in.screenShaderActive && !in.hasRoundedCorners && !in.occluded && !in.hasEffectsOrBlur &&
+        !in.hasPopups && in.opaque && in.isDmaBuf && in.formatSupported && in.transformMatches && in.colorManagementOk && in.insideMonitorBounds;
+}
+
+bool CMonitor::isActiveOverlaySurface(const SP<CWLSurfaceResource>& surface) const {
+    return surface && m_activeOverlaySurface.lock() == surface;
+}
+
+bool CMonitor::hasActiveOverlay() const {
+    return !m_activeOverlaySurface.expired();
+}
+
+void CMonitor::clearActiveOverlay(bool damagePrimary) {
+    const bool hadOverlay = !m_activeOverlaySurface.expired() || !m_pendingOverlayBuffer.expired() || m_activeOverlayBox.has_value();
+    const auto prevBox    = std::exchange(m_activeOverlayBox, std::nullopt);
+    m_activeOverlaySurface.reset();
+    m_pendingOverlayBuffer.reset();
+    m_overlayInFence.reset();
+
+    if (m_output && m_output->state)
+        m_output->state->clearOverlayPlanes();
+
+    if (hadOverlay && damagePrimary) {
+        if (prevBox.has_value() && !prevBox->empty()) {
+            CBox dmg = *prevBox;
+            dmg.scale(m_scale);
+            dmg.expand(2.0);
+            dmg.round();
+            m_damage.damage(dmg);
+        } else {
+            m_damage.damageEntire();
+        }
+    }
+}
+
+WP<IHLBuffer> CMonitor::takePendingOverlayBuffer() {
+    auto pending = std::exchange(m_pendingOverlayBuffer, {});
+    if (!m_output || !m_output->state || m_output->state->overlayPlanes().empty())
+        return {};
+    return pending;
+}
+
+bool Monitor::selectOverlayCandidate(CMonitor& monitor) {
+    static auto POVERLAYPLANES = CConfigValue<Config::BOOL>("render:overlay_planes");
+    static auto PDEBUGOVERLAY  = CConfigValue<Config::BOOL>("debug:overlay");
+    static auto PDAMAGEBLINK   = CConfigValue<Config::BOOL>("debug:damage_blink");
+    static auto PNONSHADER     = CConfigValue<Config::INTEGER>("render:non_shader_cm");
+    static auto PSCREENSHADER  = CConfigValue<std::string>("decoration:screen_shader");
+
+    const auto  MON                = monitor.m_self.lock();
+    const auto& screenShaderPath   = *PSCREENSHADER;
+    const bool  screenShaderActive = (!screenShaderPath.empty() && screenShaderPath != STRVAL_EMPTY) || (Render::renderer() && Render::renderer()->m_crashingInProgress);
+
+    SOverlayEligibilityInput baseInput{
+        .configEnabled       = *POVERLAYPLANES,
+        .hasOverlayPlanes    = monitor.m_output && monitor.m_output->hasOverlayPlanes(),
+        .monitorEnabled      = monitor.m_enabled,
+        .dpmsOn              = monitor.m_dpmsStatus && monitor.m_dpmsBlackOpacity->value() == 0.F && !monitor.m_pendingDpmsAnimation,
+        .isMirror            = monitor.isMirror(),
+        .hasMirrors          = !monitor.m_mirrors.empty(),
+        .directScanoutActive = monitor.m_directScanoutIsActive || !monitor.m_lastScanout.expired(),
+        .sessionLocked       = SessionLock::mgr() && SessionLock::mgr()->isSessionLocked(),
+        .overviewActive      = g_pMissionControl && MON && g_pMissionControl->shouldRender(MON),
+        .outputCaptured      = Screenshare::mgr() && MON && (Screenshare::mgr()->isOutputBeingCaptured(MON) || Screenshare::mgr()->isOutputDSBlocked(MON)),
+        .multiGpu            = monitor.isMultiGPU(),
+        .softwareCursor      = Pointer::mgr() && MON && (Pointer::mgr()->softwareLockedFor(MON) || Pointer::mgr()->needsSoftwareCursorOn(MON)),
+        .screenShaderActive  = screenShaderActive,
+    };
+
+    const bool extraBlocked = !MON || !monitor.m_activeWorkspace || monitor.m_activeSpecialWorkspace != nullptr || monitor.m_deferInitialCommit || *PDEBUGOVERLAY || *PDAMAGEBLINK ||
+        monitor.m_cursorZoom->value() != 1.F || monitor.m_zoomAnimProgress->value() != 1.F || monitor.m_specialDim->value() != 0.F || monitor.m_specialBlur->value() != 0.F ||
+        monitor.m_activeWorkspace->m_alpha->value() != 1.F || monitor.m_activeWorkspace->m_renderOffset->value() != Vector2D{} || (PROTO::data && PROTO::data->dndActive()) ||
+        (Notification::overlay() && Notification::overlay()->hasAny()) ||
+        (ErrorOverlay::overlay() && ErrorOverlay::overlay()->active() && Desktop::focusState() && Desktop::focusState()->monitor() == monitor.m_self) || !monitor.m_output ||
+        !monitor.m_output->state || !monitor.m_output->state->state().buffer;
+
+    if (extraBlocked || !isOverlayCandidateEligible(baseInput)) {
+        monitor.clearActiveOverlay(true);
+        return false;
+    }
+
+    if (Desktop::fadingOutState()) {
+        for (const auto& fadeout : Desktop::fadingOutState()->fadeouts()) {
+            if (fadeout && fadeout->monitor() == monitor.m_self) {
+                monitor.clearActiveOverlay(true);
+                return false;
+            }
+        }
+    }
+
+    const auto overlayFormats = monitor.m_output->getOverlayFormats();
+    if (overlayFormats.empty()) {
+        monitor.clearActiveOverlay(true);
+        return false;
+    }
+
+    std::vector<CBox> occluders;
+    std::vector<CBox> popupOccluders;
+    const auto        collectPopups = [&](const SP<Desktop::View::CPopup>& head) {
+        if (!head)
+            return;
+        head->breadthfirst(
+            [&](SP<Desktop::View::CPopup> p, void*) {
+                if (!p || !p->mapped() || !p->wlSurface() || !p->wlSurface()->resource())
+                    return;
+                const CBox popupLocalBox{p->coordsGlobal() - monitor.m_position, p->size()};
+                if (!popupLocalBox.empty())
+                    popupOccluders.push_back(popupLocalBox);
+            },
+            nullptr);
+    };
+
+    for (const auto layerIdx : {ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, ZWLR_LAYER_SHELL_V1_LAYER_TOP, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND}) {
+        for (const auto& ls : monitor.m_layerSurfaceLayers[layerIdx]) {
+            if (!ls || !ls->mapped() || !ls->alphaNonZero())
+                continue;
+            if (layerIdx == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY || layerIdx == ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+                if (!ls->m_geometry.empty())
+                    occluders.push_back(ls->m_geometry);
+                const CBox curBox = ls->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+                if (!curBox.empty())
+                    occluders.push_back(curBox);
+            }
+            if (ls->popupTreeSize() > 0)
+                collectPopups(ls->popupHead());
+        }
+    }
+
+    if (Desktop::windowState()) {
+        for (const auto& win : Desktop::windowState()->windows()) {
+            if (!win || !win->mapped() || win->isHidden() || !win->alphaNonZero() || win->popupTreeSize() == 0)
+                continue;
+            if (win->m_workspace && !win->m_workspace->visible() && !(win->isFloating() && (win->m_state & WINDOW_STATE_PINNED)))
+                continue;
+            collectPopups(win->popupHead());
+        }
+    }
+
+    std::vector<PHLWINDOW> orderedWindows;
+    if (Desktop::windowState()) {
+        const auto& allWindows = Desktop::windowState()->windows();
+        const auto  ws         = monitor.m_activeWorkspace;
+        const auto  fsWin      = Fullscreen::controller() ? Fullscreen::controller()->getPresentedFullscreenWindow(ws) : nullptr;
+
+        auto        isVisibleOnMonitor = [&](const PHLWINDOW& w) {
+            return w && w->mapped() && !w->isHidden() && w->alphaNonZero() && w->m_monitor == monitor.m_self &&
+                (w->m_workspace == ws || (w->isFloating() && (w->m_state & WINDOW_STATE_PINNED)));
+        };
+
+        for (auto it = allWindows.rbegin(); it != allWindows.rend(); ++it) {
+            const auto& w = *it;
+            if (isVisibleOnMonitor(w) && w->isFloating() && (w->m_state & WINDOW_STATE_PINNED))
+                orderedWindows.push_back(w);
+        }
+
+        if (fsWin) {
+            for (auto it = allWindows.rbegin(); it != allWindows.rend(); ++it) {
+                const auto& w = *it;
+                if (w == fsWin || !isVisibleOnMonitor(w) || !w->isFloating() || (w->m_state & WINDOW_STATE_PINNED))
+                    continue;
+                if (w->presentation().shouldRenderOverFullscreen())
+                    orderedWindows.push_back(w);
+            }
+            if (isVisibleOnMonitor(fsWin))
+                orderedWindows.push_back(fsWin);
+        } else if (Desktop::CWindowState::tiledAboveFloating(allWindows, ws)) {
+            for (auto it = allWindows.rbegin(); it != allWindows.rend(); ++it) {
+                const auto& w = *it;
+                if (isVisibleOnMonitor(w) && !(w->isFloating() && (w->m_state & WINDOW_STATE_PINNED)))
+                    orderedWindows.push_back(w);
+            }
+        } else {
+            for (auto it = allWindows.rbegin(); it != allWindows.rend(); ++it) {
+                const auto& w = *it;
+                if (isVisibleOnMonitor(w) && w->isFloating() && !(w->m_state & WINDOW_STATE_PINNED))
+                    orderedWindows.push_back(w);
+            }
+
+            const auto focused = Desktop::focusState() ? Desktop::focusState()->window() : nullptr;
+            if (focused && isVisibleOnMonitor(focused) && !focused->isFloating())
+                orderedWindows.push_back(focused);
+
+            for (auto it = allWindows.rbegin(); it != allWindows.rend(); ++it) {
+                const auto& w = *it;
+                if (w == focused || !isVisibleOnMonitor(w) || w->isFloating())
+                    continue;
+                orderedWindows.push_back(w);
+            }
+        }
+    }
+
+    const auto isOccludedByAny = [&occluders](const CBox& box) {
+        return std::ranges::any_of(occluders, [&box](const CBox& occ) { return occ.overlaps(box); });
+    };
+
+    for (const auto& w : orderedWindows) {
+        const CBox winLocalBox{w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - monitor.m_position, w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
+        const CScopeGuard recordOccluder([&] {
+            if (!winLocalBox.empty())
+                occluders.push_back(winLocalBox);
+        });
+
+        const auto surf = w->getSolitaryResource();
+        if (!surf || !surf->m_current.buffer || !surf->m_current.texture)
+            continue;
+
+        const auto planeBoxes = monitor.computeScanoutBoxesForSurface(w, surf);
+        if (!planeBoxes)
+            continue;
+
+        CBox surfLocalBox = winLocalBox;
+        if (w->wlSurface() && surf != w->wlSurface()->resource()) {
+            if (surf->m_role && surf->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
+                if (const auto subRole = dynamicPointerCast<CSubsurfaceRole>(surf->m_role); subRole && subRole->m_subsurface)
+                    surfLocalBox = CBox{winLocalBox.pos() + subRole->m_subsurface->posRelativeToParent(), surf->m_current.size};
+            }
+        }
+
+        const auto params = surf->m_current.buffer->dmabuf();
+        const bool isDma  = params.success && surf->m_current.texture->isDMA();
+
+        const auto& cm           = surf->m_colorManagement;
+        const bool  surfaceIsHDR = cm.valid() && cm->isHDR();
+        bool        cmOk         = true;
+        if (cm.valid() && !cm->isScanoutable())
+            cmOk = false;
+        else if (surfaceIsHDR != monitor.inHDR())
+            cmOk = false;
+        else if (*PNONSHADER != CM_NS_IGNORE) {
+            if (!surfaceIsHDR && monitor.needsCM() && !monitor.canNoShaderCM(true))
+                cmOk = false;
+            else if (surfaceIsHDR && cm->imageDescription().getPrimaries() != NColorPrimaries::BT2020)
+                cmOk = false;
+        }
+
+        const bool isFullFS    = Fullscreen::controller() && Fullscreen::controller()->isPresentedFullscreen(w, Fullscreen::FSMODE_FULLSCREEN);
+        const bool hasRounding = !isFullFS && w->presentation().surfaceRounding().isRounded();
+        const bool hasEffects  = w->effects().hasActiveTransformers() || w->effects().blocksDirectScanout() || w->positionAnimation()->isBeingAnimated() ||
+            w->sizeAnimation()->isBeingAnimated() || w->m_ruleApplicator->dimAround().valueOrDefault();
+
+        const bool popupOverlaps      = std::ranges::any_of(popupOccluders, [&surfLocalBox](const CBox& box) { return box.overlaps(surfLocalBox); });
+
+        auto       candInput          = baseInput;
+        candInput.hasRoundedCorners   = hasRounding;
+        candInput.occluded            = isOccludedByAny(surfLocalBox);
+        candInput.hasEffectsOrBlur    = hasEffects;
+        candInput.hasPopups           = w->popupTreeSize() > 0 || popupOverlaps;
+        candInput.opaque              = w->presentation().opaque() && surf->m_current.texture->m_opaque;
+        candInput.isDmaBuf            = isDma;
+        candInput.formatSupported     = isDma && isScanoutFormatModifierSupported(overlayFormats, params.format, params.modifier);
+        candInput.transformMatches    = surf->m_current.transform == monitor.m_transform;
+        candInput.colorManagementOk   = cmOk;
+        candInput.insideMonitorBounds = surfLocalBox.x >= -0.5 && surfLocalBox.y >= -0.5 && surfLocalBox.x + surfLocalBox.width <= monitor.m_size.x + 0.5 &&
+            surfLocalBox.y + surfLocalBox.height <= monitor.m_size.y + 0.5 && surfLocalBox.width >= 1.0 && surfLocalBox.height >= 1.0;
+
+        if (!isOverlayCandidateEligible(candInput))
+            continue;
+
+        Aquamarine::eOutputColorRange colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_AUTO;
+        if (surf->m_current.colorRepresentation.range == NColorManagement::CM_YCBCR_RANGE_FULL)
+            colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_FULL;
+        else if (surf->m_current.colorRepresentation.range == NColorManagement::CM_YCBCR_RANGE_LIMITED)
+            colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_LIMITED;
+
+        CFileDescriptor inFenceDup;
+        if (surf->m_current.scanoutInFence.isValid() && !surf->m_current.scanoutInFence.isReadable()) {
+            if (!monitor.m_output->supportsExplicit)
+                continue;
+
+            inFenceDup = surf->m_current.scanoutInFence.duplicate();
+            if (!inFenceDup.isValid())
+                continue;
+        }
+
+        Aquamarine::SOverlayPlaneState overlay{
+            .buffer          = surf->m_current.buffer.m_buffer,
+            .srcBox          = planeBoxes->srcBox,
+            .dstBox          = planeBoxes->dstBox,
+            .explicitInFence = inFenceDup.isValid() ? inFenceDup.get() : -1,
+            .opacity         = 1.F,
+            .colorRange      = colorRange,
+            .zpos            = 1,
+        };
+
+        monitor.m_output->state->setOverlayPlanes({overlay});
+        if (!monitor.m_output->test()) {
+            monitor.m_output->state->clearOverlayPlanes();
+            continue;
+        }
+
+        const auto prevSurf = monitor.m_activeOverlaySurface.lock();
+        const auto prevBox  = monitor.m_activeOverlayBox;
+        if (prevBox.has_value() && (prevSurf != surf || *prevBox != surfLocalBox)) {
+            CBox dmg = *prevBox;
+            dmg.scale(monitor.m_scale);
+            dmg.expand(2.0);
+            dmg.round();
+            monitor.m_damage.damage(dmg);
+        }
+
+        monitor.m_activeOverlaySurface = surf;
+        monitor.m_pendingOverlayBuffer = surf->m_current.buffer.m_buffer;
+        monitor.m_activeOverlayBox     = surfLocalBox;
+        monitor.m_overlayInFence       = std::move(inFenceDup);
+
+        return true;
+    }
+
+    monitor.clearActiveOverlay(true);
+    return false;
+}
+#endif
 
 void CMonitor::updateScanoutFeedbackCandidate(const SP<CWLSurfaceResource>& surface) {
     if (!surface) {
@@ -2219,12 +2680,29 @@ void CMonitor::resetScanoutFeedback() {
     m_scanoutMissFrames      = 0;
 }
 
+void CMonitor::setPipelinedScanoutSurface(const SP<CWLSurfaceResource>& surface) {
+    const auto prev = m_pipelinedScanoutSurface.lock();
+    if (prev == surface) {
+        if (surface && !surface->isDirectScanoutPipelined())
+            surface->setDirectScanoutPipelined(true);
+        return;
+    }
+
+    if (prev)
+        prev->setDirectScanoutPipelined(false);
+
+    m_pipelinedScanoutSurface = surface;
+    if (surface)
+        surface->setDirectScanoutPipelined(true);
+}
+
 bool CMonitor::attemptDirectScanout() {
     static const auto PSAME     = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer");
     static const auto PSAMEFIFO = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer_fifo");
 
     const auto        blockedReason = isDSBlocked();
     if (blockedReason) {
+        setPipelinedScanoutSurface(nullptr);
         noteScanoutFeedbackMiss();
         return false;
     }
@@ -2233,14 +2711,44 @@ bool CMonitor::attemptDirectScanout() {
     const auto PSURFACE   = PCANDIDATE->getSolitaryResource();
     auto       PBUFFER    = PSURFACE->m_current.buffer.m_buffer;
 
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    clearActiveOverlay(false);
+#endif
+
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+    const auto planeBoxes = computeScanoutBoxesForSurface(PCANDIDATE, PSURFACE);
+    if (!planeBoxes) {
+        setPipelinedScanoutSurface(nullptr);
+        return false;
+    }
+    const CBox roundedSrc = planeBoxes->srcBox.copy().round();
+    const CBox roundedDst = planeBoxes->dstBox.copy().round();
+
+    const auto prevPrimarySrc = m_output->state->primarySrcBox();
+    const auto prevPrimaryDst = m_output->state->primaryDstBox();
+    const bool primaryBoxChanged =
+        planeBoxes->custom ? (!prevPrimarySrc || !prevPrimaryDst || *prevPrimarySrc != planeBoxes->srcBox || *prevPrimaryDst != planeBoxes->dstBox) :
+                             (prevPrimarySrc.has_value() || prevPrimaryDst.has_value());
+#else
+    const CBox roundedSrc{};
+    const CBox roundedDst{};
+    const bool primaryBoxChanged = false;
+#endif
+
+    const bool singleOutputSurface = PSURFACE->m_enteredOutputs.empty() || (PSURFACE->m_enteredOutputs.size() == 1 && PSURFACE->m_enteredOutputs[0] == m_self);
+    const bool multiGpu            = isMultiGPU();
+    const bool canPipelineScanout  = m_output && m_output->supportsExplicit && !multiGpu && m_mirrors.empty() && !isMirror() &&
+        (!Screenshare::mgr() || !Screenshare::mgr()->isOutputBeingCaptured(m_self.lock())) && singleOutputSurface;
+
     updateScanoutFeedbackCandidate(PSURFACE);
 
     // #TODO this entire bit needs figuring out, vrr goes down the drain without it
-    if (PBUFFER == m_output->state->state().buffer && *PSAME) {
+    if (PBUFFER == m_output->state->state().buffer && *PSAME && !primaryBoxChanged) {
         const bool CURSORUPDATED = m_scanoutNeedsCursorUpdate;
         if (m_scanoutNeedsCursorUpdate) {
             if (!m_output->test()) {
                 LOG(Log::TRACE, "attemptDirectScanout: failed basic test on cursor update");
+                setPipelinedScanoutSurface(nullptr);
                 return false;
             }
 
@@ -2251,6 +2759,7 @@ bool CMonitor::attemptDirectScanout() {
                 LOG(Log::TRACE, "attemptDirectScanout: failed to commit cursor update");
                 PROTO::presentation->discardQueued(m_self.lock(), 0);
                 m_lastScanout.reset();
+                setPipelinedScanoutSurface(nullptr);
                 return false;
             }
 
@@ -2263,6 +2772,8 @@ bool CMonitor::attemptDirectScanout() {
         if (PSURFACE->m_fifo && !m_tearingState.activelyTearing && *PSAMEFIFO)
             PSURFACE->m_stateQueue.unlockFirst(LOCK_REASON_FIFO);
 
+        setPipelinedScanoutSurface(canPipelineScanout ? PSURFACE : nullptr);
+
         // unchanged buffer, only serve captures if the cursor moved or it's their first frame
         if (Screenshare::mgr())
             Screenshare::mgr()->onOutputCommit(m_self.lock(), false, CURSORUPDATED);
@@ -2272,8 +2783,10 @@ bool CMonitor::attemptDirectScanout() {
 
     const auto params = PSURFACE->m_current.buffer->dmabuf();
 
-    if (m_failedScanout && m_failedScanout->matches(PSURFACE, params.format, params.modifier, params.size, m_tearingState.activelyTearing))
+    if (m_failedScanout && m_failedScanout->matches(PSURFACE, params.format, params.modifier, params.size, m_tearingState.activelyTearing, roundedSrc, roundedDst)) {
+        setPipelinedScanoutSurface(nullptr);
         return false;
+    }
 
     const auto renderFormats = m_output ? m_output->getRenderFormats() : std::vector<Aquamarine::SDRMFormat>{};
     if (!renderFormats.empty() && !isScanoutFormatModifierSupported(renderFormats, params.format, params.modifier)) {
@@ -2284,8 +2797,17 @@ bool CMonitor::attemptDirectScanout() {
             .format   = params.format,
             .modifier = params.modifier,
             .size     = params.size,
+            .srcBox   = roundedSrc,
+            .dstBox   = roundedDst,
             .tearing  = m_tearingState.activelyTearing,
         };
+        setPipelinedScanoutSurface(nullptr);
+        return false;
+    }
+
+    // Never hand an unsignaled pipelined buffer to KMS when explicit IN_FENCE_FD is unavailable or on multi-GPU.
+    if ((multiGpu || !m_output || !m_output->supportsExplicit) && PSURFACE->m_current.scanoutInFence.isValid() && !PSURFACE->m_current.scanoutInFence.isReadable()) {
+        setPipelinedScanoutSurface(nullptr);
         return false;
     }
 
@@ -2301,7 +2823,11 @@ bool CMonitor::attemptDirectScanout() {
     const auto  previousBuffer           = m_output->state->state().buffer;
     const auto  previousPresentationMode = m_output->state->state().presentationMode;
     bool        scanoutCommitted         = false;
-    CScopeGuard rollbackState            = {[this, previousFormat, previousBuffer, previousPresentationMode, &scanoutCommitted]() {
+    CScopeGuard rollbackState            = {[this, previousFormat, previousBuffer, previousPresentationMode,
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+                                             prevPrimarySrc, prevPrimaryDst,
+#endif
+                                             &scanoutCommitted]() {
         if (scanoutCommitted)
             return;
 
@@ -2309,16 +2835,28 @@ bool CMonitor::attemptDirectScanout() {
         m_output->state->setFormat(previousFormat);
         m_output->state->setBuffer(previousBuffer);
         m_output->state->setPresentationMode(previousPresentationMode);
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+        if (prevPrimarySrc.has_value() && prevPrimaryDst.has_value())
+            m_output->state->setPrimaryBox(*prevPrimarySrc, *prevPrimaryDst);
+        else
+            m_output->state->clearPrimaryBox();
+#endif
         m_output->state->resetExplicitFences();
     }};
 
-    const bool  NEEDS_TEST = !m_lastScanout || m_drmFormat != params.format; // do not retest while it's active
+    const bool  NEEDS_TEST = !m_lastScanout || m_drmFormat != params.format || primaryBoxChanged; // retest on entry, format change, or plane box change
     if (m_drmFormat != params.format) {
         m_output->state->setFormat(params.format);
         m_drmFormat = params.format;
     }
 
     m_output->state->setBuffer(PBUFFER);
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+    if (planeBoxes->custom)
+        m_output->state->setPrimaryBox(planeBoxes->srcBox, planeBoxes->dstBox);
+    else
+        m_output->state->clearPrimaryBox();
+#endif
     LOG(Log::TRACE, "attemptDirectScanout: setting presentation mode");
     m_output->state->setPresentationMode(m_tearingState.activelyTearing ? Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_IMMEDIATE :
                                                                           Aquamarine::eOutputPresentationMode::AQ_OUTPUT_PRESENTATION_VSYNC);
@@ -2330,23 +2868,47 @@ bool CMonitor::attemptDirectScanout() {
             .format   = params.format,
             .modifier = params.modifier,
             .size     = params.size,
+            .srcBox   = roundedSrc,
+            .dstBox   = roundedDst,
             .tearing  = m_tearingState.activelyTearing,
         };
+        setPipelinedScanoutSurface(nullptr);
         return false;
+    }
+
+    CFileDescriptor scanoutInFenceDup;
+    const bool      needsScanoutInFence = !multiGpu && m_output && m_output->supportsExplicit && PSURFACE->m_current.scanoutInFence.isValid() &&
+        !PSURFACE->m_current.scanoutInFence.isReadable();
+    if (needsScanoutInFence) {
+        scanoutInFenceDup = PSURFACE->m_current.scanoutInFence.duplicate();
+        if (!scanoutInFenceDup.isValid()) {
+            m_inFence.reset();
+            m_output->state->resetExplicitFences();
+            setPipelinedScanoutSurface(nullptr);
+            return false;
+        }
     }
 
     PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock());
 
     auto    damageTransaction = m_damage.beginTransaction();
-    CRegion scanoutDamage     = damageTransaction.getBufferDamage(1);
-    // the ring is in transformed space, the fb we hand to KMS is in pixel space
-    scanoutDamage.transform(Math::wlTransformToHyprutils(Math::invertTransform(m_transform)), m_transformedSize.x, m_transformedSize.y);
-    // expand to not miss pixels from rounding, being a bit over is safe, going below is stale pixels.
-    scanoutDamage.expand(1).intersect(CBox{{}, m_pixelSize});
+    CRegion scanoutDamage;
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+    if (planeBoxes->custom) {
+        scanoutDamage = CBox{{}, PSURFACE->m_current.bufferSize};
+    } else
+#endif
+    {
+        scanoutDamage = damageTransaction.getBufferDamage(1);
+        // the ring is in transformed space, the fb we hand to KMS is in pixel space
+        scanoutDamage.transform(Math::wlTransformToHyprutils(Math::invertTransform(m_transform)), m_transformedSize.x, m_transformedSize.y);
+        // expand to not miss pixels from rounding, being a bit over is safe, going below is stale pixels.
+        scanoutDamage.expand(1).intersect(CBox{{}, m_pixelSize});
+    }
     m_output->state->addDamage(scanoutDamage);
 
     // multigpu needs a fence to trigger fence syncing blits and also committing with the recreated dgpu fence
-    if (Render::renderer()->explicitSyncSupported() && isMultiGPU()) {
+    if (Render::renderer()->explicitSyncSupported() && multiGpu) {
         auto sync = Render::renderer()->createSyncFDManager();
 
         if (sync && sync->isValid()) {
@@ -2356,10 +2918,25 @@ bool CMonitor::attemptDirectScanout() {
             m_inFence.reset();
             m_output->state->resetExplicitFences(); // good luck.
         }
-    } else
+    } else if (needsScanoutInFence) {
+        m_inFence = std::move(scanoutInFenceDup);
+#ifdef SYNC_IOC_SET_DEADLINE
+        if (m_refreshRate > 0.F) {
+            const auto        now        = Time::steadyNow();
+            const auto        target     = (m_frameScheduler && m_frameScheduler->targetVBlank().has_value()) ? *m_frameScheduler->targetVBlank() : predictNextPresentTime(now);
+            const auto        interval   = refreshInterval();
+            const auto        lead       = std::clamp(interval / 4, std::chrono::nanoseconds(1'500'000), std::chrono::nanoseconds(3'500'000));
+            const auto        deadline   = std::max(now, target - lead);
+            const int64_t     deadlineNs = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count());
+            sync_set_deadline args{.deadline_ns = sc<uint64_t>(deadlineNs), .pad = 0};
+            ioctl(m_inFence.get(), SYNC_IOC_SET_DEADLINE, &args);
+        }
+#endif
+        m_output->state->setExplicitInFence(m_inFence.get());
+    } else {
+        m_inFence.reset();
         m_output->state->resetExplicitFences();
-
-    // no need to do explicit sync here as surface current can only ever be ready to read
+    }
 
     COutputCommitCoordinator::SFrame frame{
         .kind              = COutputCommitCoordinator::FRAME_DIRECT_SCANOUT,
@@ -2380,13 +2957,17 @@ bool CMonitor::attemptDirectScanout() {
             .format   = params.format,
             .modifier = params.modifier,
             .size     = params.size,
+            .srcBox   = roundedSrc,
+            .dstBox   = roundedDst,
             .tearing  = m_tearingState.activelyTearing,
         };
+        setPipelinedScanoutSurface(nullptr);
         return false;
     }
 
     m_failedScanout.reset();
     scanoutCommitted = true;
+    setPipelinedScanoutSurface(canPipelineScanout ? PSURFACE : nullptr);
 
     if (m_tearingState.activelyTearing)
         m_tearingState.busy = true;
@@ -2409,14 +2990,20 @@ bool CMonitor::attemptDirectScanout() {
 
 void CMonitor::handleDSleave() {
     LOG(Log::DEBUG, "Left a direct scanout.");
+    setPipelinedScanoutSurface(nullptr);
     m_lastScanout.reset();
     m_failedScanout.reset();
     m_previousFSWindow.reset(); // recalc fs settings
     m_directScanoutIsActive = false;
 
     // reset DRM format, but only if needed since it might modeset
-    if (m_output->state->state().drmFormat != m_prevDrmFormat)
+    if (m_output && m_output->state->state().drmFormat != m_prevDrmFormat)
         m_output->state->setFormat(m_prevDrmFormat);
+
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+    if (m_output && m_output->state)
+        m_output->state->clearPrimaryBox();
+#endif
 
     m_drmFormat   = m_prevDrmFormat;
     m_blurFBDirty = true;
@@ -2435,7 +3022,11 @@ bool CMonitor::isMultiGPU() {
     if (!m_output || !Core::compositor())
         return false;
 
-    const auto PREFERREDALLOCATOR = m_output->getBackend()->preferredAllocator();
+    const auto BACKEND = m_output->getBackend();
+    if (!BACKEND)
+        return false;
+
+    const auto PREFERREDALLOCATOR = BACKEND->preferredAllocator();
     const int  allocatorFD        = PREFERREDALLOCATOR ? PREFERREDALLOCATOR->drmFD() : -1;
     const int  compositorFD       = Core::compositor()->m_drm.fd;
 
@@ -2506,6 +3097,9 @@ void CMonitor::setDPMS(bool on) {
         m_pendingDpmsAnimationCounter = 0;
         commitDPMSState(true);
     } else {
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+        clearActiveOverlay(false);
+#endif
         // disable the monitor. Begin the animation, then do dpms on its end.
         m_dpmsBlackOpacity->setCallbackOnEnd(nullptr);
         m_dpmsBlackOpacity->setValueAndWarp(0.F);
@@ -2534,6 +3128,11 @@ void CMonitor::clearDpmsRetry() {
 
 void CMonitor::commitDPMSState(bool state) {
     clearDpmsRetry();
+
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    if (!state)
+        clearActiveOverlay(false);
+#endif
 
     m_output->state->resetExplicitFences();
     m_output->state->setEnabled(state);

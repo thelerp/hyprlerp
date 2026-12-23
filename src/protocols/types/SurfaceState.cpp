@@ -24,6 +24,8 @@ SSurfaceState::SSurfaceState(const SSurfaceState& other) :
                 syncFds.emplace_back(fd.duplicate());
         }
     }
+    if (other.scanoutInFence.isValid())
+        scanoutInFence = other.scanoutInFence.duplicate();
 }
 
 SSurfaceState& SSurfaceState::operator=(const SSurfaceState& other) {
@@ -108,6 +110,7 @@ void SSurfaceState::reset() {
     // applies only to the buffer that is attached to the surface
     acquire = {};
     syncFds.clear();
+    scanoutInFence.reset();
 
     // wl_surface.commit assigns pending ... and clears pending damage.
     damage.clear();
@@ -165,10 +168,13 @@ void SSurfaceState::mergeFrom(SSurfaceState& ref) {
         if (!presentationFeedbacks.empty())
             PROTO::presentation->discardFeedbacks(presentationFeedbacks);
 
-        buffer     = ref.buffer;
-        texture    = ref.texture;
-        size       = ref.size;
-        bufferSize = ref.bufferSize;
+        buffer         = ref.buffer;
+        texture        = ref.texture;
+        size           = ref.size;
+        bufferSize     = ref.bufferSize;
+        scanoutInFence = std::move(ref.scanoutInFence);
+    } else if (ref.scanoutInFence.isValid()) {
+        scanoutInFence = std::move(ref.scanoutInFence);
     }
 
     if (ref.updated.bits.damage) {
@@ -227,10 +233,13 @@ void SSurfaceState::updateFrom(SSurfaceState& ref) {
         if (!presentationFeedbacks.empty())
             PROTO::presentation->discardFeedbacks(presentationFeedbacks);
 
-        buffer     = ref.buffer;
-        texture    = ref.texture;
-        size       = ref.size;
-        bufferSize = ref.bufferSize;
+        buffer         = ref.buffer;
+        texture        = ref.texture;
+        size           = ref.size;
+        bufferSize     = ref.bufferSize;
+        scanoutInFence = std::move(ref.scanoutInFence);
+    } else if (ref.scanoutInFence.isValid()) {
+        scanoutInFence = std::move(ref.scanoutInFence);
     }
 
     if (ref.updated.bits.damage) {

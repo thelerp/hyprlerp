@@ -138,6 +138,17 @@ class CWLSurfaceResource {
         return m_commitSerial;
     }
 
+    bool                                   isDirectScanoutPipelined() const {
+        return m_directScanoutPipelined;
+    }
+    void                                   setDirectScanoutPipelined(bool pipelined);
+    void                                   resetScanoutPipelining();
+    bool                                   hasQueuedSelfWait() const;
+    void                                   markQueuedSelfWait(WP<SSurfaceState> state);
+    CDRMSyncPointState                     exchangePrevAcquirePoint(const CDRMSyncPointState& next);
+    void                                   clearPrevAcquirePoint();
+    void                                   clearPrevImplicitSyncFds();
+
     // returns a pair: found surface (null if not found) and surface local coords.
     // localCoords param is relative to 0,0 of this surface
     std::pair<SP<CWLSurfaceResource>, Vector2D> at(const Vector2D& localCoords, bool allowsInput = false);
@@ -146,8 +157,12 @@ class CWLSurfaceResource {
     SP<CWlSurface>                     m_resource;
     wl_client*                         m_client        = nullptr;
     std::optional<wl_output_transform> m_lastTransform = std::nullopt;
-    std::optional<int>                 m_lastScale     = std::nullopt;
-    uint64_t                           m_commitSerial  = 0;
+    std::optional<int>                          m_lastScale              = std::nullopt;
+    uint64_t                                    m_commitSerial           = 0;
+    bool                                        m_directScanoutPipelined = false;
+    CDRMSyncPointState                          m_prevAcquire;
+    std::vector<Hyprutils::OS::CFileDescriptor> m_prevImplicitSyncFds;
+    WP<SSurfaceState>                           m_lastSelfWaitState;
 
     void                               destroy();
     void                               releaseBuffers(bool onlyCurrent = true);

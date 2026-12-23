@@ -126,6 +126,7 @@ struct SSurfaceState {
     CDRMSyncPointState                          acquire;
     WP<EventLoop::SReadableWaiter>              acquireWaiter;
     std::vector<Hyprutils::OS::CFileDescriptor> syncFds;
+    Hyprutils::OS::CFileDescriptor              scanoutInFence;
     eLockReason                                 lockMask = LOCK_REASON_NONE;
 
     // texture of surface content, used for rendering

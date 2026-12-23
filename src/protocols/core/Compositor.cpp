@@ -197,6 +197,9 @@ CWLSurfaceResource::CWLSurfaceResource(SP<CWlSurface> resource_) : m_resource(re
 
         // null buffer attached
         if (!m_pending.buffer && m_pending.updated.bits.buffer) {
+            setDirectScanoutPipelined(false);
+            resetScanoutPipelining();
+
             commitState(m_pending);
 
             // remove any pending states.
@@ -218,9 +221,59 @@ CWLSurfaceResource::CWLSurfaceResource(SP<CWlSurface> resource_) : m_resource(re
         m_events.stateCommit.emit(state);
 
         if (state->buffer && state->buffer->type() == Aquamarine::BUFFER_TYPE_DMABUF && state->buffer->dmabuf().success && !state->updated.bits.acquire) {
-            state->syncFds = dc<CDMABuffer*>(state->buffer.m_buffer.get())->exportSyncFiles();
-            if (!state->syncFds.empty())
-                m_stateQueue.lock(state, LOCK_REASON_FENCE);
+            auto*      dmaBuf          = dc<CDMABuffer*>(state->buffer.m_buffer.get());
+            auto       incomingSyncFds = dmaBuf ? dmaBuf->exportSyncFiles() : std::vector<Hyprutils::OS::CFileDescriptor>{};
+            const bool canPipeline     = m_directScanoutPipelined && !hasQueuedSelfWait();
+
+            if (canPipeline) {
+                clearPrevAcquirePoint();
+
+                if (incomingSyncFds.empty()) {
+                    auto prevFds = std::exchange(m_prevImplicitSyncFds, {});
+                    std::erase_if(prevFds, [](const auto& fd) { return !fd.isValid() || fd.isReadable(); });
+                    if (!prevFds.empty()) {
+                        state->syncFds = std::move(prevFds);
+                        m_stateQueue.lock(state, LOCK_REASON_FENCE);
+                    }
+                } else if (incomingSyncFds.size() == 1) {
+                    auto incomingFd = std::move(incomingSyncFds.front());
+                    auto nextPrevFd = incomingFd.duplicate();
+
+                    if (nextPrevFd.isValid()) {
+                        if (!incomingFd.isReadable())
+                            state->scanoutInFence = std::move(incomingFd);
+
+                        auto prevFds = std::exchange(m_prevImplicitSyncFds, {});
+                        m_prevImplicitSyncFds.emplace_back(std::move(nextPrevFd));
+
+                        std::erase_if(prevFds, [](const auto& fd) { return !fd.isValid() || fd.isReadable(); });
+                        if (!prevFds.empty()) {
+                            state->syncFds = std::move(prevFds);
+                            m_stateQueue.lock(state, LOCK_REASON_FENCE);
+                        }
+                    } else {
+                        resetScanoutPipelining();
+                        state->syncFds.emplace_back(std::move(incomingFd));
+                        m_stateQueue.lock(state, LOCK_REASON_FENCE);
+                        markQueuedSelfWait(state);
+                    }
+                } else {
+                    resetScanoutPipelining();
+                    state->syncFds = std::move(incomingSyncFds);
+                    m_stateQueue.lock(state, LOCK_REASON_FENCE);
+                    markQueuedSelfWait(state);
+                }
+            } else {
+                resetScanoutPipelining();
+                state->syncFds = std::move(incomingSyncFds);
+                if (!state->syncFds.empty()) {
+                    m_stateQueue.lock(state, LOCK_REASON_FENCE);
+                    markQueuedSelfWait(state);
+                }
+            }
+        } else if (!state->updated.bits.acquire) {
+            setDirectScanoutPipelined(false);
+            resetScanoutPipelining();
         }
 
         // now for timer.
@@ -327,6 +380,8 @@ void CWLSurfaceResource::discardPresentationFeedbacks() {
 }
 
 void CWLSurfaceResource::destroy() {
+    setDirectScanoutPipelined(false);
+    resetScanoutPipelining();
     discardPresentationFeedbacks();
 
     if (m_mapped) {
@@ -344,6 +399,41 @@ void CWLSurfaceResource::dropPendingBuffer() {
 
 void CWLSurfaceResource::dropCurrentBuffer() {
     m_current.buffer = {};
+    m_current.scanoutInFence.reset();
+}
+
+void CWLSurfaceResource::setDirectScanoutPipelined(bool pipelined) {
+    if (m_directScanoutPipelined == pipelined)
+        return;
+
+    m_directScanoutPipelined = pipelined;
+    if (!pipelined)
+        resetScanoutPipelining();
+}
+
+void CWLSurfaceResource::resetScanoutPipelining() {
+    m_prevAcquire = {};
+    m_prevImplicitSyncFds.clear();
+}
+
+bool CWLSurfaceResource::hasQueuedSelfWait() const {
+    return m_lastSelfWaitState && (m_lastSelfWaitState->lockMask & LOCK_REASON_FENCE) != LOCK_REASON_NONE;
+}
+
+void CWLSurfaceResource::markQueuedSelfWait(WP<SSurfaceState> state) {
+    m_lastSelfWaitState = std::move(state);
+}
+
+CDRMSyncPointState CWLSurfaceResource::exchangePrevAcquirePoint(const CDRMSyncPointState& next) {
+    return std::exchange(m_prevAcquire, next);
+}
+
+void CWLSurfaceResource::clearPrevAcquirePoint() {
+    m_prevAcquire = {};
+}
+
+void CWLSurfaceResource::clearPrevImplicitSyncFds() {
+    m_prevImplicitSyncFds.clear();
 }
 
 SP<CWLSurfaceResource> CWLSurfaceResource::fromResource(wl_resource* res) {
@@ -599,6 +689,8 @@ void CWLSurfaceResource::unmap() {
 
     // unmapped content will never be displayed: terminate outstanding feedbacks,
     // or clients blocking on them (present_wait) stall forever.
+    setDirectScanoutPipelined(false);
+    resetScanoutPipelining();
     discardPresentationFeedbacks();
 
     m_mapped        = false;
@@ -647,13 +739,17 @@ void CWLSurfaceResource::scheduleState(WP<SSurfaceState> state) {
     };
 
     if (state->updated.bits.acquire) {
-        auto result = state->acquire.addWaiter([state, whenReadable]() { whenReadable(state); });
-        if (result.status == CSyncTimeline::eWaiterStatus::FAILED) {
-            LOG(Log::ERR, "CWLSurfaceResource::scheduleState: failed to arm syncobj acquire waiter, dropping state");
-            if (state)
-                m_stateQueue.dropState(state);
-        } else if (state && result.status == CSyncTimeline::eWaiterStatus::ARMED) {
-            state->acquireWaiter = result.waiter;
+        if (state->acquire) {
+            auto result = state->acquire.addWaiter([state, whenReadable]() { whenReadable(state); });
+            if (result.status == CSyncTimeline::eWaiterStatus::FAILED) {
+                LOG(Log::ERR, "CWLSurfaceResource::scheduleState: failed to arm syncobj acquire waiter, dropping state");
+                if (state)
+                    m_stateQueue.dropState(state);
+            } else if (state && result.status == CSyncTimeline::eWaiterStatus::ARMED) {
+                state->acquireWaiter = result.waiter;
+            }
+        } else {
+            m_stateQueue.tryProcess();
         }
     } else if (state->buffer && state->buffer->isSynchronous()) {
         // synchronous (shm) buffers can be read immediately

@@ -3028,6 +3028,11 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
             pMonitor->handleDSleave();
     }
 
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+    if (pMonitor->m_output && pMonitor->m_output->state && !pMonitor->m_directScanoutIsActive)
+        pMonitor->m_output->state->clearPrimaryBox();
+#endif
+
     const auto NOW = Time::steadyNow();
 
     if (!shouldRenderMonitor(pMonitor) && damageBlinkCleanup == 0)
@@ -3042,7 +3047,11 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     const bool  DEBUG_OR_FULL    = *PDEBUGOVERLAY == 1 || *PDAMAGEBLINK || damageBlinkCleanup > 0 || *PVFR == 0 || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE ||
         *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || (pMonitor->m_solitaryClient && *PSOLDAMAGE);
     const bool  STATE_PENDING    = pMonitor->m_ctmUpdated || pMonitor->m_needsHDRupdate || preBlurQueued(pMonitor) ||
-        (ErrorOverlay::overlay() && ErrorOverlay::overlay()->active()) || ZOOM_ACTIVE || DPMS_ANIM_ACTIVE || DEBUG_OR_FULL || MISSION_ACTIVE;
+        (ErrorOverlay::overlay() && ErrorOverlay::overlay()->active()) || ZOOM_ACTIVE || DPMS_ANIM_ACTIVE || DEBUG_OR_FULL || MISSION_ACTIVE
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+        || pMonitor->hasActiveOverlay()
+#endif
+        ;
 
     const SCursorOnlyCommitInput fastPathInput{
         .committedProperties  = OUTPUT_STATE.committed,
@@ -3127,6 +3136,10 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     // has to go through the damage ring, otherwise older buffers will keep the previous zoom
     if (pMonitor->m_zoomController.shouldDamageEntire(renderOptions.mouseZoomFactor))
         pMonitor->m_damage.damageEntire();
+
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    Monitor::selectOverlayCandidate(*pMonitor);
+#endif
 
     CRegion                                           damage, finalDamage;
     std::optional<Monitor::CDamageRing::CTransaction> damageTransaction;

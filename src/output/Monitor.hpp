@@ -36,6 +36,7 @@
 
 class CSyncTimeline;
 class CWLCallbackResource;
+class IHLBuffer;
 namespace EventLoop {
     class CEventLoopTimer;
 }
@@ -48,6 +49,58 @@ namespace Monitor {
     class CMonitor;
 
     bool isScanoutFormatModifierSupported(std::span<const Aquamarine::SDRMFormat> formats, uint32_t drmFormat, uint64_t modifier);
+
+    struct SScanoutPlaneBoxesInput {
+        Vector2D            bufferSize;
+        int                 bufferScale       = 1;
+        wl_output_transform surfaceTransform  = WL_OUTPUT_TRANSFORM_NORMAL;
+        bool                hasViewportSource = false;
+        CBox                viewportSource;
+        CBox                logicalDstBox;
+        Vector2D            monitorLogicalSize;
+        Vector2D            monitorPixelSize;
+        wl_output_transform monitorTransform = WL_OUTPUT_TRANSFORM_NORMAL;
+        float               monitorScale     = 1.F;
+    };
+
+    struct SScanoutPlaneBoxes {
+        CBox srcBox;
+        CBox dstBox;
+        bool custom = false;
+    };
+
+    std::optional<SScanoutPlaneBoxes> computeScanoutPlaneBoxes(const SScanoutPlaneBoxesInput& in);
+
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    struct SOverlayEligibilityInput {
+        bool configEnabled       = false;
+        bool hasOverlayPlanes    = false;
+        bool monitorEnabled      = true;
+        bool dpmsOn              = true;
+        bool isMirror            = false;
+        bool hasMirrors          = false;
+        bool directScanoutActive = false;
+        bool sessionLocked       = false;
+        bool overviewActive      = false;
+        bool outputCaptured      = false;
+        bool multiGpu            = false;
+        bool softwareCursor      = false;
+        bool screenShaderActive  = false;
+        bool hasRoundedCorners   = false;
+        bool occluded            = false;
+        bool hasEffectsOrBlur    = false;
+        bool hasPopups           = false;
+        bool opaque              = true;
+        bool isDmaBuf            = true;
+        bool formatSupported     = true;
+        bool transformMatches    = true;
+        bool colorManagementOk   = true;
+        bool insideMonitorBounds = true;
+    };
+
+    bool isOverlayCandidateEligible(const SOverlayEligibilityInput& in);
+    bool selectOverlayCandidate(CMonitor& monitor);
+#endif
 
     enum eMonitorDirty : uint32_t {
         MONITOR_DIRTY_NONE     = 0,
@@ -186,6 +239,7 @@ namespace Monitor {
         PHLWINDOWREF              m_lastScanout;
         WP<CWLSurfaceResource>    m_scanoutCandidateSurface;
         WP<CWLSurfaceResource>    m_scanoutFeedbackSurface;
+        WP<CWLSurfaceResource>    m_pipelinedScanoutSurface;
         uint32_t                  m_scanoutCandidateFrames   = 0;
         uint32_t                  m_scanoutMissFrames        = 0;
         bool                      m_directScanoutIsActive    = false; // for cleanup logic. m_lastScanout.expired() can become true before the DS cleanup if client crashes/exits while DS is active.
@@ -198,13 +252,27 @@ namespace Monitor {
             uint32_t               format   = 0;
             uint64_t               modifier = 0;
             Vector2D               size;
+            CBox                   srcBox;
+            CBox                   dstBox;
             bool                   tearing = false;
 
-            bool                   matches(const SP<CWLSurfaceResource>& surf, uint32_t fmt, uint64_t mod, const Vector2D& sz, bool tear) const {
-                return surface.lock() == surf && format == fmt && modifier == mod && size == sz && tearing == tear;
+            bool                   matches(const SP<CWLSurfaceResource>& surf, uint32_t fmt, uint64_t mod, const Vector2D& sz, bool tear, const CBox& src = {},
+                                           const CBox& dst = {}) const {
+                return surface.lock() == surf && format == fmt && modifier == mod && size == sz && tearing == tear && srcBox == src && dstBox == dst;
             }
         };
         std::optional<SFailedScanoutKey> m_failedScanout;
+
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+        WP<CWLSurfaceResource>         m_activeOverlaySurface;
+        WP<IHLBuffer>                  m_pendingOverlayBuffer;
+        std::optional<CBox>            m_activeOverlayBox;
+        Hyprutils::OS::CFileDescriptor m_overlayInFence;
+        bool                           isActiveOverlaySurface(const SP<CWLSurfaceResource>& surface) const;
+        bool                           hasActiveOverlay() const;
+        void                           clearActiveOverlay(bool damagePrimary = true);
+        WP<IHLBuffer>                  takePendingOverlayBuffer();
+#endif
 
         // for special fade/blur
         PHLANIMVAR<float> m_specialFade;
@@ -342,8 +410,10 @@ namespace Monitor {
         void                     updateSurfaceScaleTransformDetails();
         bool                     updateTearing();
         uint16_t                 isDSBlocked(bool full = false);
-        bool                     attemptDirectScanout();
-        void                     handleDSleave();
+        bool                              attemptDirectScanout();
+        std::optional<SScanoutPlaneBoxes> computeScanoutBoxesForSurface(const PHLWINDOW& candidate, const SP<CWLSurfaceResource>& surface) const;
+        void                              handleDSleave();
+        void                     setPipelinedScanoutSurface(const SP<CWLSurfaceResource>& surface);
         void                     updateScanoutFeedbackCandidate(const SP<CWLSurfaceResource>& surface);
         void                     noteScanoutFeedbackMiss();
         void                     resetScanoutFeedback();

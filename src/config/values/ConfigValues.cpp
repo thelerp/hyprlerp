@@ -771,6 +771,7 @@ std::vector<SP<IValue>> Values::getConfigValues() {
                 {.min = 0, .max = 4, .map = OptionMap{{"disable", 0}, {"hdr", 1}, {"hdredid", 2}, {"prefer_hdr", 3}, {"prefer_hdredid", 4}}}),
         MS<Bool>("render:new_render_scheduling", "enable JIT vblank scheduling and dynamic triple buffering to lower latency and improve FPS.", true),
         MS<Bool>("render:async_commit", "Submit eligible output commits asynchronously.", false),
+        MS<Bool>("render:overlay_planes", "Promote eligible opaque surfaces to hardware overlay planes.", false),
         MS<Int>("render:non_shader_cm", "Enable CM without shader.", 3, {.min = 0, .max = 3, .map = OptionMap{{"disable", 0}, {"always", 1}, {"ondemand", 2}, {"ignore", 3}}}),
         MS<String>("render:cm_sdr_eotf", "Default transfer function for displaying SDR apps.", "default"),
         MS<Bool>("render:commit_timing_enabled", "Enable commit timing proto. Requires restart", true),

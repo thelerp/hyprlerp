@@ -14,6 +14,7 @@ namespace EventLoop {
 }
 class CFrameSchedulerPacingTest;
 class CPacingAndTimersTest;
+class ScalingOverlayAndAsyncQueue;
 
 namespace Monitor {
     class CMonitorFrameScheduler {
@@ -51,6 +52,9 @@ namespace Monitor {
         }
         uint64_t droppedVBlanks() const {
             return m_droppedVBlanks;
+        }
+        int tripleBufferFrames() const {
+            return m_tripleBufferFrames;
         }
         bool isStagingThirdFrame() const {
             return m_stagingThird;
@@ -117,5 +121,6 @@ namespace Monitor {
         friend class CMonitor;
         friend class ::CFrameSchedulerPacingTest;
         friend class ::CPacingAndTimersTest;
+        friend class ::ScalingOverlayAndAsyncQueue;
     };
 }

@@ -186,7 +186,7 @@ void CMonitorFrameScheduler::onSyncFired() {
     const bool MISSED = FENCE_ELAPSED >= INTERVAL;
     const bool HEAVY  = EMA >= (INTERVAL * 85) / 100;
 
-    if (PMONITOR->m_commitCoordinator->asyncEnabled()) {
+    if (PMONITOR->m_commitCoordinator->asyncEnabled() && !PMONITOR->m_commitCoordinator->supportsQueuedOverlap()) {
         m_tripleBufferFrames = 0;
         m_renderAtFrame      = true;
         return;
@@ -354,7 +354,7 @@ void CMonitorFrameScheduler::notifyHeavyTransition() {
     m_idleWakeGuardFrames = std::max(m_idleWakeGuardFrames, 2);
 
     const auto PMONITOR = m_monitor.lock();
-    if (PMONITOR && PMONITOR->m_commitCoordinator && !PMONITOR->m_commitCoordinator->asyncEnabled())
+    if (PMONITOR && PMONITOR->m_commitCoordinator && (!PMONITOR->m_commitCoordinator->asyncEnabled() || PMONITOR->m_commitCoordinator->supportsQueuedOverlap()))
         m_tripleBufferFrames = std::max(m_tripleBufferFrames, 4);
 
     if (m_compositeTimerArmed) {
@@ -466,6 +466,9 @@ void CMonitorFrameScheduler::onFrame() {
     // Already waiting on the JIT composite deadline for this vblank; let intermediate
     // client commits and input accumulate until the timer fires.
     if (m_compositeTimerArmed)
+        return;
+
+    if (PMONITOR->m_commitCoordinator->hasPendingCommit() && m_presentingFrame.has_value() && m_tripleBufferFrames == 0)
         return;
 
     const auto NOW  = stc::now();

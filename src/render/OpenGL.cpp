@@ -55,6 +55,7 @@
 #include <string>
 #include <xf86drm.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <gbm.h>
 #include <filesystem>
 #include <cstring>
@@ -1584,6 +1585,65 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     blend(BLEND_BEFORE);
 }
 
+void CHyprOpenGLImpl::waitSurfaceScanoutFence(const SP<CWLSurfaceResource>& surface) {
+    if LIKELY (!surface || !surface->m_current.scanoutInFence.isValid())
+        return;
+
+    if (!surface->m_current.scanoutInFence.isReadable())
+        waitSyncFD(surface->m_current.scanoutInFence.get());
+
+    surface->m_current.scanoutInFence.reset();
+}
+
+bool CHyprOpenGLImpl::waitSyncFD(int fd) {
+    if (fd < 0)
+        return true;
+
+    if (CFileDescriptor::isReadable(fd))
+        return true;
+
+    if (m_exts.EGL_ANDROID_native_fence_sync_ext && m_proc.eglCreateSyncKHR && m_proc.eglWaitSyncKHR && m_proc.eglDestroySyncKHR && m_eglDisplay != EGL_NO_DISPLAY) {
+        CFileDescriptor dupFd{fcntl(fd, F_DUPFD_CLOEXEC, 0)};
+        if (dupFd.isValid()) {
+            const EGLint attribs[] = {
+                EGL_SYNC_NATIVE_FENCE_FD_ANDROID,
+                dupFd.get(),
+                EGL_NONE,
+            };
+            EGLSyncKHR sync = m_proc.eglCreateSyncKHR(m_eglDisplay, EGL_SYNC_NATIVE_FENCE_ANDROID, attribs);
+            if LIKELY (sync != EGL_NO_SYNC_KHR) {
+                // EGL takes ownership of the native fence FD on successful sync creation.
+                (void)dupFd.take();
+                const EGLint waitRes = m_proc.eglWaitSyncKHR(m_eglDisplay, sync, 0);
+                if (m_proc.eglDestroySyncKHR(m_eglDisplay, sync) != EGL_TRUE)
+                    LOG(Log::ERR, "waitSyncFD: eglDestroySyncKHR failed");
+                if LIKELY (waitRes == EGL_TRUE)
+                    return true;
+                LOG(Log::ERR, "waitSyncFD: eglWaitSyncKHR failed: 0x{:x}", sc<int>(eglGetError()));
+            } else {
+                LOG(Log::ERR, "waitSyncFD: eglCreateSyncKHR failed: 0x{:x}", sc<int>(eglGetError()));
+            }
+        }
+    }
+
+    // Fallback when EGL_ANDROID_native_fence_sync is unavailable or sync import failed.
+    pollfd pfd = {
+        .fd      = fd,
+        .events  = POLLIN,
+        .revents = 0,
+    };
+    constexpr int MAX_WAIT_MS = 1000;
+    int           ret         = 0;
+    do {
+        ret = poll(&pfd, 1, MAX_WAIT_MS);
+    } while (ret < 0 && errno == EINTR);
+
+    if (ret <= 0)
+        LOG(Log::WARN, "waitSyncFD: fallback poll {} (fd={})", ret == 0 ? "timed out" : strerror(errno), fd);
+
+    return ret > 0;
+}
+
 void CHyprOpenGLImpl::renderTexture(CRenderContext& ctx, SP<ITexture> tex, const CBox& box, STextureRenderData data) {
     RASSERT(ctx.m_data.pMonitor, "Tried to render texture without begin()!");
 
@@ -1593,6 +1653,9 @@ void CHyprOpenGLImpl::renderTexture(CRenderContext& ctx, SP<ITexture> tex, const
 
         data.damage = &ctx.m_data.damage;
     }
+
+    if (const auto surf = data.surface ? data.surface : ctx.m_data.surface.lock())
+        waitSurfaceScanoutFence(surf);
 
     if (data.blur && !data.forceBlurBlend)
         renderTextureWithBlurInternal(ctx, tex, box, data);
@@ -2140,6 +2203,9 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
     if (!data.damage || data.damage->empty() || vertices.empty())
         return;
 
+    if (const auto surf = data.surface ? data.surface : ctx.m_data.surface.lock())
+        waitSurfaceScanoutFence(surf);
+
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
 
@@ -2215,6 +2281,9 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     if (ctx.m_data.damage.empty())
         return;
 
+    if (const auto surf = ctx.m_data.surface.lock())
+        waitSurfaceScanoutFence(surf);
+
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
 
@@ -2252,6 +2321,9 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
 
     CBox newBox = box;
     ctx.m_data.renderModif.applyToBox(newBox);
+
+    if (const auto surf = ctx.m_data.surface.lock())
+        waitSurfaceScanoutFence(surf);
 
     // get transform
     const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);

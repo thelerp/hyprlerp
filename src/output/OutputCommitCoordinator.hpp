@@ -5,13 +5,18 @@
 #include "../desktop/DesktopTypes.hpp"
 
 #include <aquamarine/output/Output.hpp>
+#include <deque>
 #include <optional>
+
+class IHLBuffer;
 
 namespace Monitor {
     class CMonitor;
 
     class COutputCommitCoordinator {
       public:
+        static constexpr size_t MAX_PENDING_COMMITS = 2;
+
         enum eFrameKind : uint8_t {
             FRAME_COMPOSED = 0,
             FRAME_DIRECT_SCANOUT,
@@ -28,10 +33,14 @@ namespace Monitor {
             std::optional<CDamageRing::CTransaction> damage;
             CRegion                                  renderedDamage;
             PHLWINDOWREF                             scanoutCandidate;
-            bool                                     rollbackSwapchain = false;
-            bool                                     tearing           = false;
-            bool                                     vrr               = false;
-            bool                                     copyFBPrepared    = false;
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+            WP<IHLBuffer>                            overlayBuffer;
+#endif
+            bool                                     rollbackSwapchain  = false;
+            bool                                     tearing            = false;
+            bool                                     vrr                = false;
+            bool                                     copyFBPrepared     = false;
+            bool                                     submittedToBackend = false;
             std::optional<uint32_t>                  previousFormat;
             uint64_t                                 id = 0;
         };
@@ -44,9 +53,13 @@ namespace Monitor {
         explicit COutputCommitCoordinator(CMonitor* monitor);
         ~COutputCommitCoordinator();
 
-        bool asyncEnabled() const;
-        bool canBeginFrame() const;
-        bool hasPendingCommit() const;
+        bool   asyncEnabled() const;
+        bool   supportsQueuedOverlap() const;
+        bool   canBeginFrame() const;
+        bool   hasPendingCommit() const;
+        size_t pendingCount() const {
+            return m_pending.size();
+        }
         bool hasStagedRender() const {
             return m_stagedRender.has_value();
         }
@@ -61,16 +74,18 @@ namespace Monitor {
         void                         cancelPending();
 
       private:
-        bool                         canSubmitAsync(const SFrame& frame) const;
-        eSubmitResult                submitSynchronously(SFrame&& frame);
-        void                         submitted(SFrame& frame, bool async);
-        void                         failed(SFrame&& frame, bool rollbackSwapchain);
-        void                         scheduleRecovery();
-        void                         flushDeferredStateCommit();
+        std::deque<SFrame>::iterator       findPending(uint64_t id);
+        std::deque<SFrame>::const_iterator findPending(uint64_t id) const;
+        bool                               canSubmitAsync(const SFrame& frame) const;
+        eSubmitResult                      submitSynchronously(SFrame&& frame);
+        void                               submitted(SFrame& frame, bool async);
+        void                               failed(SFrame&& frame, bool rollbackSwapchain);
+        void                               scheduleRecovery();
+        void                               flushDeferredStateCommit();
 
-        CMonitor*                    m_monitor = nullptr;
-        std::optional<SFrame>        m_pending;
-        std::optional<SStagedRender> m_stagedRender;
-        bool                         m_stateCommitPending = false;
+        CMonitor*                          m_monitor = nullptr;
+        std::deque<SFrame>                 m_pending;
+        std::optional<SStagedRender>       m_stagedRender;
+        bool                               m_stateCommitPending = false;
     };
 }

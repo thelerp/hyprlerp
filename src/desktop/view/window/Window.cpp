@@ -1220,12 +1220,17 @@ SP<CWLSurfaceResource> CWindow::getSolitaryResource() const {
     if (parentSinglePixel && parentSinglePixel->isBlackOpaque()) {
         const bool containedInParent = subsurfBox.x >= parentExtents.x && subsurfBox.y >= parentExtents.y &&
             subsurfBox.x + subsurfBox.width <= parentExtents.x + parentExtents.width && subsurfBox.y + subsurfBox.height <= parentExtents.y + parentExtents.height;
+#ifdef AQUAMARINE_HAS_PLANE_BOXES
+        if (containedInParent && subsurfBox.width > 0 && subsurfBox.height > 0)
+            return surf;
+#else
         const auto monitor        = m_monitor.lock();
         const bool matchesMonitor = monitor &&
             (surf->m_current.bufferSize == monitor->m_pixelSize || (subsurfBox.width >= monitor->m_size.x && subsurfBox.height >= monitor->m_size.y));
 
         if (containedInParent && matchesMonitor)
             return surf;
+#endif
     }
 
     return nullptr;

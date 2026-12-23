@@ -317,6 +317,7 @@ namespace Render::GL {
         void                                      useRawProgram(GLuint prog);
 
         bool                                      explicitSyncSupported();
+        bool                                      waitSyncFD(int fd);
         bool                                      fp16Supported();
         WP<CShader>                               getShaderVariant(Render::ePreparedFragmentShader frag, Render::ShaderFeatureFlags features = 0,
                                                                    NColorManagement::eTransferFunction sourceTF = Render::SHADER_DEFAULT_TF,
@@ -489,6 +490,7 @@ namespace Render::GL {
         WP<CShader> renderToFBInternal(CRenderContext& ctx, SP<ITexture> tex, const STextureRenderData& data, eTextureType texType, const CBox& newBox);
         void        renderTextureInternal(CRenderContext& ctx, SP<ITexture>, const CBox&, const STextureRenderData& data);
         void        renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITexture>, const CBox&, const STextureRenderData& data);
+        void        waitSurfaceScanoutFence(const SP<CWLSurfaceResource>& surface);
 
         friend class IHyprRenderer;
         friend class CFramebufferBindingGuard;

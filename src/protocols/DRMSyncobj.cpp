@@ -7,6 +7,7 @@
 #include "render/OpenGL.hpp"
 
 #include <fcntl.h>
+#include <xf86drm.h>
 using namespace Hyprutils::OS;
 
 CDRMSyncPointState::CDRMSyncPointState(SP<CSyncTimeline> timeline_, uint64_t point_) : m_timeline(timeline_), m_point(point_) {}
@@ -39,6 +40,8 @@ bool CDRMSyncPointState::committed() {
 }
 
 CFileDescriptor CDRMSyncPointState::exportAsFD() {
+    if (!m_timeline)
+        return {};
     return m_timeline->exportAsSyncFileFD(m_point);
 }
 
@@ -119,8 +122,41 @@ CDRMSyncobjSurfaceResource::CDRMSyncobjSurfaceResource(UP<CWpLinuxDrmSyncobjSurf
         }
 
         state->updated.bits.acquire = true;
-        state->acquire              = m_pendingAcquire;
-        m_surface->m_stateQueue.lock(state, LOCK_REASON_FENCE);
+
+        const bool isDmabuf    = state->buffer->type() == Aquamarine::BUFFER_TYPE_DMABUF && state->buffer->dmabuf().success;
+        const bool canPipeline = m_surface->isDirectScanoutPipelined() && !m_surface->hasQueuedSelfWait() && isDmabuf;
+
+        bool       pipelined = false;
+        if (canPipeline) {
+            auto incomingFd = m_pendingAcquire.exportAsFD();
+            if (incomingFd.isValid()) {
+                pipelined = true;
+                if (!incomingFd.isReadable())
+                    state->scanoutInFence = std::move(incomingFd);
+
+                m_surface->clearPrevImplicitSyncFds();
+                auto prevAcquire = m_surface->exchangePrevAcquirePoint(m_pendingAcquire);
+
+                if (prevAcquire) {
+                    const auto prevTl   = prevAcquire.timeline().lock();
+                    const auto signaled = prevTl ? prevTl->check(prevAcquire.point(), DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT) : std::optional<bool>{true};
+                    if (!signaled.has_value() || !*signaled) {
+                        state->acquire = prevAcquire;
+                        m_surface->m_stateQueue.lock(state, LOCK_REASON_FENCE);
+                    }
+                }
+            }
+        }
+
+        if (!pipelined) {
+            if (!isDmabuf)
+                m_surface->setDirectScanoutPipelined(false);
+            m_surface->resetScanoutPipelining();
+            state->acquire = m_pendingAcquire;
+            m_surface->m_stateQueue.lock(state, LOCK_REASON_FENCE);
+            m_surface->markQueuedSelfWait(state);
+        }
+
         m_pendingAcquire = {};
 
         state->buffer->addReleasePoint(m_pendingRelease);
