@@ -47,12 +47,6 @@ static void damageFadeoutMonitor(PHLMONITORREF monitor) {
         Render::renderer()->damageMonitor(MONITOR);
 }
 
-template <typename T>
-static void damageWeakFadeout(WP<T> fadeout) {
-    if (const auto FADEOUT = fadeout.lock(); FADEOUT)
-        damageFadeoutMonitor(FADEOUT->monitor());
-}
-
 SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot, std::optional<CBox> sourceBox) {
     static auto PBLURXRAY  = CConfigValue<Config::BOOL>("decoration:blur:xray");
     static auto PDIMAROUND = CConfigValue<Config::FLOAT>("decoration:dim_around");

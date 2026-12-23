@@ -62,7 +62,8 @@ struct SAnimationContext {
     PHLLSREF                  pLayer;
     WP<IHyprWindowDecoration> pDecoration;
 
-    eAVarDamagePolicy         eDamagePolicy = AVARDAMAGE_NONE;
+    eAVarDamagePolicy         eDamagePolicy  = AVARDAMAGE_NONE;
+    bool                      clampMonotonic = false;
 };
 
 template <Animable VarType>

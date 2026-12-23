@@ -3,6 +3,7 @@
 #include "../desktop/DesktopTypes.hpp"
 #include "../helpers/AnimatedVariable.hpp"
 #include "../macros.hpp"
+#include "../config/ConfigManager.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
@@ -41,7 +42,62 @@ CHyprAnimationManager::CHyprAnimationManager() {
     if (EventLoop::mgr()) // null in --verify-config mode
         EventLoop::mgr()->addTimer(m_animationTimer);
 
+    if (const auto SIGNALS = getSignals()) {
+        m_disconnectListener = SIGNALS->disconnect.listen([this](WP<Hyprutils::Animation::CBaseAnimatedVariable> var) {
+            if (const auto* raw = var.get())
+                m_springTracks.erase(raw);
+        });
+    }
+
     addBezierWithName("linear", Vector2D(0.0, 0.0), Vector2D(1.0, 1.0));
+}
+
+void CHyprAnimationManager::addBezierWithName(std::string name, const Vector2D& p1, const Vector2D& p2) {
+    Hyprutils::Animation::CAnimationManager::addBezierWithName(name, p1, p2);
+    if (const auto BEZ = getBezier(name))
+        m_monotonicBeziers.insert_or_assign(std::move(name), SMonotonicCacheEntry{.bezier = BEZ, .monotonic = CMonotonicCurve{BEZ}});
+}
+
+void CHyprAnimationManager::removeAllBeziers() {
+    Hyprutils::Animation::CAnimationManager::removeAllBeziers();
+    m_monotonicBeziers.clear();
+}
+
+const CMonotonicCurve* CHyprAnimationManager::getMonotonicBezier(const std::string& name) {
+    if (!bezierExists(name)) {
+        m_monotonicBeziers.erase(name);
+        return nullptr;
+    }
+
+    const auto BEZ = getBezier(name);
+    if (!BEZ) {
+        m_monotonicBeziers.erase(name);
+        return nullptr;
+    }
+
+    if (const auto IT = m_monotonicBeziers.find(name); IT != m_monotonicBeziers.end() && IT->second.bezier == BEZ)
+        return &IT->second.monotonic;
+
+    auto [it, _] = m_monotonicBeziers.insert_or_assign(name, SMonotonicCacheEntry{.bezier = BEZ, .monotonic = CMonotonicCurve{BEZ}});
+    return &it->second.monotonic;
+}
+
+std::optional<Vector2D> CHyprAnimationManager::springVelocityFor(const Hyprutils::Animation::CBaseAnimatedVariable* var) const {
+    if (!var)
+        return std::nullopt;
+    const auto IT = m_springTracks.find(var);
+    if (IT == m_springTracks.end() || !IT->second.initialized || IT->second.var.expired())
+        return std::nullopt;
+    return IT->second.currentVelocity;
+}
+
+void CHyprAnimationManager::pruneSpringTracks() {
+    std::erase_if(m_springTracks, [](const auto& kv) {
+        if (kv.second.var.expired())
+            return true;
+        const auto* P = kv.second.var.get();
+        return !P || !P->isBeingAnimated();
+    });
 }
 
 // returns false if the var was warped. Warping runs the end callback, which may destroy the var.
@@ -149,12 +205,42 @@ static PHLMONITOR ownerMonitorForContext(const SAnimationContext& ctx) {
     return nullptr;
 }
 
+static Time::steady_tp seedSpringStartTime(const PHLMONITOR& mon, Time::steady_tp now) {
+    if (mon && mon->m_hasPresentTime && mon->m_lastPresentTime <= now) {
+        const auto REFRESH = mon->refreshInterval();
+        if (REFRESH > std::chrono::nanoseconds::zero() && (now - mon->m_lastPresentTime) <= REFRESH)
+            return mon->m_lastPresentTime;
+    }
+    return now;
+}
+
+template <Animable VarType>
+static Vector2D toSpringVec(const VarType& v) {
+    if constexpr (std::same_as<VarType, Vector2D>)
+        return v;
+    else if constexpr (std::same_as<VarType, float>)
+        return Vector2D{sc<double>(v), 0.0};
+    else
+        return {};
+}
+
+template <Animable VarType>
+static VarType fromSpringVec(const Vector2D& v) {
+    if constexpr (std::same_as<VarType, Vector2D>)
+        return v;
+    else if constexpr (std::same_as<VarType, float>)
+        return sc<float>(v.x);
+    else
+        return {};
+}
+
 float CHyprAnimationManager::presentationLeadMsFor(PHLMONITOR pMonitor) const {
     return computePresentationLeadMs(pMonitor, std::chrono::steady_clock::now());
 }
 
 template <Animable VarType>
-static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp, const PHLMONITOR& frameMonitor, Time::steady_tp now) {
+void CHyprAnimationManager::handleUpdate(CAnimatedVariable<VarType>& av, const WP<Hyprutils::Animation::CBaseAnimatedVariable>& weakAV, bool warp,
+                                         const PHLMONITOR& frameMonitor, Time::steady_tp now) {
     bool       animationsDisabled = warp;
     PHLMONITOR ownerMonitor       = frameMonitor;
 
@@ -175,19 +261,150 @@ static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp, const PHLMON
         animationsDisabled = animationsDisabled || ls->m_ruleApplicator->noanim().valueOrDefault();
     }
 
-    Hyprutils::Animation::CBaseAnimatedVariable::SCurveStepResult STEP;
-    const float                                                   LEAD_MS = computePresentationLeadMs(ownerMonitor, now);
+    const float LEAD_MS = computePresentationLeadMs(ownerMonitor, now);
 
-    if (!av.isSpringCurve() && LEAD_MS > 0.f) {
+    if constexpr (!std::same_as<VarType, CHyprColor>) {
+        if (av.isSpringCurve()) {
+            std::string_view springName = av.getBezierName();
+            if (springName.starts_with("spring:"))
+                springName.remove_prefix(7);
+
+            if (const auto SPRING_CURVE = getSpring(std::string{springName})) {
+                if (animationsDisabled) {
+                    m_springTracks.erase(&av);
+                    av.warp(true, false);
+                    return;
+                }
+
+                SpringPhysics::SSpringParams params = SpringPhysics::SSpringParams::fromHyprutilsSpring(*SPRING_CURVE);
+                if (av.m_Context.clampMonotonic) {
+                    const double minCriticalDamping = 2.0 * std::sqrt(std::max(1e-4, params.stiffness) * std::max(1e-4, params.mass));
+                    params.damping                  = std::max(params.damping, minCriticalDamping);
+                }
+
+                constexpr double MAX_HANDOFF_VELOCITY = 100000.0;
+                const auto       LEAD_NS = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(sc<double>(LEAD_MS)));
+                const auto       EVAL_TP = now + LEAD_NS;
+
+                const Vector2D   CUR_VALUE = toSpringVec(av.value());
+                const Vector2D   CUR_GOAL  = toSpringVec(av.goal());
+                const Vector2D   CUR_BEGUN = toSpringVec(av.begun());
+
+                auto&            track    = m_springTracks[&av];
+                const bool       SAME_VAR = track.initialized && !track.var.expired() && track.var.get() == &av;
+
+                if (!SAME_VAR) {
+                    track.var             = weakAV;
+                    track.from            = CUR_VALUE;
+                    track.goal            = CUR_GOAL;
+                    track.lastBegun       = CUR_BEGUN;
+                    track.lastValue       = CUR_VALUE;
+                    track.initialVelocity = {0.0, 0.0};
+                    track.currentVelocity = {0.0, 0.0};
+                    track.startTp         = seedSpringStartTime(ownerMonitor, now);
+                    track.lastEvalTp      = track.startTp;
+                    track.initialized     = true;
+                } else if (CUR_VALUE != track.lastValue) {
+                    // External discontinuous override (such as setValue) resets velocity.
+                    track.from            = CUR_VALUE;
+                    track.goal            = CUR_GOAL;
+                    track.lastBegun       = CUR_BEGUN;
+                    track.lastValue       = CUR_VALUE;
+                    track.initialVelocity = {0.0, 0.0};
+                    track.currentVelocity = {0.0, 0.0};
+                    track.startTp         = seedSpringStartTime(ownerMonitor, now);
+                    track.lastEvalTp      = track.startTp;
+                } else if (CUR_GOAL != track.goal || CUR_BEGUN != track.lastBegun) {
+                    // Retarget mid-flight: preserve live per-axis physical velocity directly in logical units/sec.
+                    const Vector2D HANDOFF = {
+                        std::clamp(track.currentVelocity.x, -MAX_HANDOFF_VELOCITY, MAX_HANDOFF_VELOCITY),
+                        std::clamp(track.currentVelocity.y, -MAX_HANDOFF_VELOCITY, MAX_HANDOFF_VELOCITY),
+                    };
+                    track.from            = CUR_VALUE;
+                    track.goal            = CUR_GOAL;
+                    track.lastBegun       = CUR_BEGUN;
+                    track.initialVelocity = HANDOFF;
+                    track.currentVelocity = HANDOFF;
+                    const auto SEEDED     = seedSpringStartTime(ownerMonitor, now);
+                    track.startTp         = std::min(EVAL_TP, std::max(SEEDED, track.lastEvalTp));
+                }
+
+                const double ELAPSED_SEC = std::max(0.0, std::chrono::duration<double>(EVAL_TP - track.startTp).count());
+
+                const auto   SAMPLE_X = SpringPhysics::solveSpringPhysics(track.from.x - track.goal.x, track.initialVelocity.x, ELAPSED_SEC, params);
+                SpringPhysics::SSpringSample sampleY{};
+                if constexpr (std::same_as<VarType, Vector2D>)
+                    sampleY = SpringPhysics::solveSpringPhysics(track.from.y - track.goal.y, track.initialVelocity.y, ELAPSED_SEC, params);
+
+                double dispX = SAMPLE_X.displacement;
+                double velX  = SAMPLE_X.velocity;
+                double dispY = sampleY.displacement;
+                double velY  = sampleY.velocity;
+
+                if (av.m_Context.clampMonotonic) {
+                    auto clampAxis = [](double initialDisp, double& disp, double& vel) {
+                        if (initialDisp == 0.0 || initialDisp * disp < 0.0) {
+                            disp = 0.0;
+                            vel  = 0.0;
+                        }
+                    };
+                    clampAxis(track.from.x - track.goal.x, dispX, velX);
+                    if constexpr (std::same_as<VarType, Vector2D>)
+                        clampAxis(track.from.y - track.goal.y, dispY, velY);
+                }
+
+                double settleEps = 0.5 / 255.0;
+                if constexpr (std::same_as<VarType, Vector2D>) {
+                    const double MON_SCALE = (ownerMonitor && ownerMonitor->m_scale > 0.f) ? sc<double>(ownerMonitor->m_scale) : 1.0;
+                    settleEps              = 0.5 / MON_SCALE;
+                }
+
+                const bool UNDAMPED_TIMEOUT = params.damping <= 1e-6 && ELAPSED_SEC >= 10.0;
+                bool       settled          = UNDAMPED_TIMEOUT || SpringPhysics::isSpringTailSettled(dispX, velX, params, settleEps);
+                if constexpr (std::same_as<VarType, Vector2D>)
+                    settled = settled && (UNDAMPED_TIMEOUT || SpringPhysics::isSpringTailSettled(dispY, velY, params, settleEps));
+
+                if (settled) {
+                    m_springTracks.erase(&av);
+                    av.warp(true, false);
+                    return;
+                }
+
+                const Vector2D NEW_VAL = {track.goal.x + dispX, track.goal.y + dispY};
+                track.currentVelocity  = {velX, velY};
+                track.lastEvalTp       = EVAL_TP;
+
+                av.value()      = fromSpringVec<VarType>(NEW_VAL);
+                track.lastValue = toSpringVec(av.value());
+                av.onUpdate();
+                return;
+            }
+        }
+    }
+
+    Hyprutils::Animation::CBaseAnimatedVariable::SCurveStepResult STEP;
+
+    if (!av.isSpringCurve() && (LEAD_MS > 0.f || av.m_Context.clampMonotonic)) {
         const auto CFG = av.getConfig().lock();
-        if (CFG && CFG->pValues && CFG->pValues->internalSpeed > 0.f) {
+        if (LEAD_MS > 0.f && CFG && CFG->pValues && CFG->pValues->internalSpeed > 0.f) {
             const float DURATION_MS = CFG->pValues->internalSpeed * 100.f;
             const float PERCENT     = std::clamp(av.getPercent() + LEAD_MS / DURATION_MS, 0.f, 1.f);
             if (PERCENT >= 1.f)
                 STEP = {.value = 1.f, .finished = true};
-            else {
-                const auto CURVE = mgr()->getBezier(av.getBezierName());
+            else if (av.m_Context.clampMonotonic) {
+                const auto* MONO = getMonotonicBezier(av.getBezierName());
+                STEP             = {.value = MONO ? sc<float>(MONO->value(PERCENT)) : PERCENT, .finished = false};
+            } else {
+                const auto CURVE = getBezier(av.getBezierName());
                 STEP             = {.value = CURVE ? CURVE->getYForPoint(PERCENT) : PERCENT, .finished = false};
+            }
+        } else if (av.m_Context.clampMonotonic) {
+            const float PERCENT = std::clamp(av.getPercent(), 0.f, 1.f);
+            if (PERCENT >= 1.f)
+                STEP = {.value = 1.f, .finished = true};
+            else {
+                const auto* MONO = getMonotonicBezier(av.getBezierName());
+                STEP             = {.value = MONO ? sc<float>(MONO->value(PERCENT)) : PERCENT, .finished = false};
             }
         } else {
             STEP = av.getCurveStep();
@@ -211,16 +428,24 @@ static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp, const PHLMON
 }
 
 void CHyprAnimationManager::tick(PHLMONITOR pMonitor) {
+    tickAt(pMonitor, std::chrono::steady_clock::now());
+}
+
+void CHyprAnimationManager::tickAt(PHLMONITOR pMonitor, Time::steady_tp NOW) {
     static std::chrono::time_point lastTick = std::chrono::steady_clock::now();
-    const auto                     NOW      = std::chrono::steady_clock::now();
     m_lastTickTimeMs                        = std::chrono::duration_cast<std::chrono::microseconds>(NOW - lastTick).count() / 1000.0;
     lastTick                                = NOW;
     m_lastLeadMs                            = computePresentationLeadMs(pMonitor, NOW);
 
-    static auto PANIMENABLED = CConfigValue<Config::BOOL>("animations:enabled");
+    bool animEnabled = true;
+    if (Config::mgr()) {
+        static auto PANIMENABLED = CConfigValue<Config::BOOL>("animations:enabled");
+        animEnabled              = *PANIMENABLED;
+    }
 
     if (m_vActiveAnimatedVariables.empty()) {
         tickDone();
+        pruneSpringTracks();
         return;
     }
 
@@ -349,23 +574,23 @@ void CHyprAnimationManager::tick(PHLMONITOR pMonitor) {
                 continue;
         }
 
-        bool warp = !*PANIMENABLED || !PAV->enabled();
+        bool warp = !animEnabled || !PAV->enabled();
 
         switch (PAV->m_Type) {
             case AVARTYPE_FLOAT: {
                 auto pTypedAV = dc<CAnimatedVariable<float>*>(PAV.get());
                 RASSERT(pTypedAV, "Failed to upcast animated float");
-                handleUpdate(*pTypedAV, warp, pMonitor, NOW);
+                handleUpdate(*pTypedAV, PAV, warp, pMonitor, NOW);
             } break;
             case AVARTYPE_VECTOR: {
                 auto pTypedAV = dc<CAnimatedVariable<Vector2D>*>(PAV.get());
                 RASSERT(pTypedAV, "Failed to upcast animated Vector2D");
-                handleUpdate(*pTypedAV, warp, pMonitor, NOW);
+                handleUpdate(*pTypedAV, PAV, warp, pMonitor, NOW);
             } break;
             case AVARTYPE_COLOR: {
                 auto pTypedAV = dc<CAnimatedVariable<CHyprColor>*>(PAV.get());
                 RASSERT(pTypedAV, "Failed to upcast animated CHyprColor");
-                handleUpdate(*pTypedAV, warp, pMonitor, NOW);
+                handleUpdate(*pTypedAV, PAV, warp, pMonitor, NOW);
             } break;
             default: UNREACHABLE();
         }
@@ -408,6 +633,7 @@ void CHyprAnimationManager::tick(PHLMONITOR pMonitor) {
     }
 
     tickDone();
+    pruneSpringTracks();
 }
 
 void CHyprAnimationManager::frameTick(PHLMONITOR pMonitor) {
@@ -574,6 +800,7 @@ void CHyprAnimationManager::resetTickState() {
     m_scheduledDelay = std::chrono::milliseconds(0);
     m_lastLeadMs     = 0.f;
     m_lastTickMonitor.reset();
+    pruneSpringTracks();
 }
 
 std::string CHyprAnimationManager::styleValidInConfigVar(const std::string& config, const std::string& style) {
@@ -581,39 +808,27 @@ std::string CHyprAnimationManager::styleValidInConfigVar(const std::string& conf
         if (style.starts_with("slide") || style == "gnome" || style == "gnomed")
             return "";
         else if (style.starts_with("popin")) {
-            // try parsing
-            float minPerc = 0.f;
             if (style.find('%') != std::string::npos) {
                 try {
-                    auto percstr = style.substr(style.find_last_of(' '));
-                    minPerc      = std::stoi(percstr.substr(0, percstr.length() - 1));
+                    const auto percstr = style.substr(style.find_last_of(' '));
+                    (void)std::stoi(percstr.substr(0, percstr.length() - 1));
                 } catch (std::exception& e) { return "invalid minperc"; }
-
-                return "";
             }
-
-            minPerc; // fix warning
 
             return "";
         }
 
         return "unknown style";
     } else if (config.starts_with("workspaces") || config.starts_with("specialWorkspace")) {
-        if (style == "slide" || style == "slidevert" || style == "fade")
+        if (style == "slide" || style == "slidevert" || style == "fade" || style == "slidefade" || style == "slidefadevert")
             return "";
-        else if (style.starts_with("slide")) {
-            // try parsing
-            float movePerc = 0.f;
+        else if (style.starts_with("slidefadevert ") || style.starts_with("slidefade ") || style.starts_with("slidevert ") || style.starts_with("slide ")) {
             if (style.find('%') != std::string::npos) {
                 try {
-                    auto percstr = style.substr(style.find_last_of(' ') + 1);
-                    movePerc     = std::stoi(percstr.substr(0, percstr.length() - 1));
+                    const auto percstr = style.substr(style.find_last_of(' ') + 1);
+                    (void)std::stoi(percstr.substr(0, percstr.length() - 1));
                 } catch (std::exception& e) { return "invalid movePerc"; }
-
-                return "";
             }
-
-            movePerc; // fix warning
 
             return "";
         }
@@ -627,18 +842,12 @@ std::string CHyprAnimationManager::styleValidInConfigVar(const std::string& conf
         if (style.empty() || style == "fade" || style.starts_with("slide"))
             return "";
         else if (style.starts_with("popin")) {
-            // try parsing
-            float minPerc = 0.f;
             if (style.find('%') != std::string::npos) {
                 try {
-                    auto percstr = style.substr(style.find_last_of(' '));
-                    minPerc      = std::stoi(percstr.substr(0, percstr.length() - 1));
+                    const auto percstr = style.substr(style.find_last_of(' '));
+                    (void)std::stoi(percstr.substr(0, percstr.length() - 1));
                 } catch (std::exception& e) { return "invalid minperc"; }
-
-                return "";
             }
-
-            minPerc; // fix warning
 
             return "";
         }
