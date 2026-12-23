@@ -383,11 +383,28 @@ SP<ITexture> CHyprGLRenderer::createTexture(std::span<const float> lut3D, size_t
 }
 
 bool CHyprGLRenderer::explicitSyncSupported() {
-    return Render::GL::gl()->explicitSyncSupported();
+    return Render::GL::gl() && Render::GL::gl()->explicitSyncSupported();
 }
 
 bool CHyprGLRenderer::fp16Supported() {
-    return Render::GL::gl()->fp16Supported();
+    return Render::GL::gl() && Render::GL::gl()->fp16Supported();
+}
+
+void CHyprGLRenderer::makeContextCurrent() {
+    if (Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
+}
+
+void CHyprGLRenderer::destroyMonitorResources(PHLMONITORREF monitor) {
+    if (Render::GL::gl())
+        Render::GL::gl()->destroyMonitorResources(monitor);
+}
+
+std::string CHyprGLRenderer::backendVersionString() const {
+    if (!Render::GL::gl())
+        return "";
+
+    return Render::GL::gl()->m_eglContextVersion == CHyprOpenGLImpl::EGL_CONTEXT_GLES_3_2 ? "3.2" : "3.0";
 }
 
 std::vector<SDRMFormat> CHyprGLRenderer::getDRMFormats() {
@@ -578,7 +595,7 @@ void CHyprGLRenderer::setViewport(int x, int y, int width, int height) {
 }
 
 bool CHyprGLRenderer::reloadShaders(const std::string& path) {
-    return Render::GL::gl()->initShaders(path);
+    return Render::GL::gl() && Render::GL::gl()->initShaders(path);
 }
 
 void CHyprGLRenderer::trimIdleVram(const PHLMONITOR& monitor, bool aggressive) {

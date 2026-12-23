@@ -16,7 +16,6 @@
 #include "../render/pass/TexPassElement.hpp"
 #include "../input/InputManager.hpp"
 #include "../render/Renderer.hpp"
-#include "../render/OpenGL.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../seat/SeatManager.hpp"
 #include "../helpers/time/Time.hpp"

@@ -4,7 +4,6 @@
 #include "core/Compositor.hpp"
 #include "../helpers/sync/SyncTimeline.hpp"
 #include "../Compositor.hpp"
-#include "render/OpenGL.hpp"
 
 #include <fcntl.h>
 #include <xf86drm.h>

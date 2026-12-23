@@ -3,7 +3,6 @@
 #include <algorithm>
 #include "../config/ConfigValue.hpp"
 #include "../pointer/PointerManager.hpp"
-#include "../render/OpenGL.hpp"
 #include "desktop/DesktopTypes.hpp"
 #include "render/Renderer.hpp"
 

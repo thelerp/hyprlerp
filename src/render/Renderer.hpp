@@ -267,6 +267,11 @@ namespace Render {
         bool                 floatingWindowHasBackdropOnly(const PHLMONITOR& pMonitor, const PHLWINDOW& pWindow);
         virtual bool         explicitSyncSupported()                                                                                                                            = 0;
         virtual bool         fp16Supported()                                                                                                                                    = 0;
+        virtual void         makeContextCurrent() {}
+        virtual void         destroyMonitorResources(PHLMONITORREF /*monitor*/) {}
+        virtual std::string  backendVersionString() const {
+            return "";
+        }
         virtual std::vector<SDRMFormat> getDRMFormats()                                                                                                                         = 0;
         virtual std::vector<uint64_t>   getDRMFormatModifiers(DRMFormat format)                                                                                                 = 0;
         virtual SP<IFramebuffer>        createFB(const std::string& name = "")                                                                                                  = 0;
@@ -291,6 +296,7 @@ namespace Render {
 
         void                     setProjectionType(CRenderContext& ctx, const Vector2D& fbSize);
         void                     setProjectionType(CRenderContext& ctx, eRenderProjectionType projectionType);
+        void                     prepareOffscreenRenderContext(CRenderContext& ctx, const Vector2D& size, bool setExportProjection = true);
         Mat3x3                   getBoxProjection(CRenderContext& ctx, const CBox& box, std::optional<eTransform> transform = std::nullopt);
         Mat3x3                   projectBoxToTarget(CRenderContext& ctx, const CBox& box, std::optional<eTransform> transform = std::nullopt);
 

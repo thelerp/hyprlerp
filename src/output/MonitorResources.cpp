@@ -3,7 +3,6 @@
 #include "../helpers/cm/ColorManagement.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
-#include "../render/OpenGL.hpp"
 #include "../config/ConfigValue.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -19,8 +18,8 @@ static Vector2D blurFBSize(const Vector2D& size) {
 
 static void prepareWorkBufferRelease() {
     // Timer expiry also runs when no frame has made the rendering context current.
-    if (Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    if (Render::renderer())
+        Render::renderer()->makeContextCurrent();
 }
 
 CMonitorResources::CMonitorResources(WP<CMonitor> monitor, DRMFormat format, Vector2D size, NColorManagement::PImageDescription imageDescription) :

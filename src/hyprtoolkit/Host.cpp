@@ -5,7 +5,6 @@
 
 #include "../Compositor.hpp"
 #include "../debug/log/Logger.hpp"
-#include "../render/OpenGL.hpp"
 #include "../render/Renderer.hpp"
 
 using namespace Toolkit;
@@ -31,7 +30,7 @@ void CHost::init() {
     }
 
     // the backend borrows the current context
-    Render::GL::gl()->makeEGLCurrent();
+    Render::renderer()->makeContextCurrent();
 
     Hyprtoolkit::IBackend::SBackendCreationData common;
     common.pLogConnection = makeShared<Hyprutils::CLI::CLoggerConnection>(Log::logger()->hu());
@@ -58,8 +57,8 @@ void CHost::destroy() {
 
     m_events.destroy.emit();
 
-    if (Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    if (Render::renderer())
+        Render::renderer()->makeContextCurrent();
 
     m_backend->destroy();
     m_backend.reset();

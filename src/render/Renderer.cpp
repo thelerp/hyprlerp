@@ -2641,6 +2641,14 @@ void IHyprRenderer::setProjectionType(CRenderContext& ctx, eRenderProjectionType
     }
 }
 
+void IHyprRenderer::prepareOffscreenRenderContext(CRenderContext& ctx, const Vector2D& size, bool setExportProjection) {
+    ctx.m_data.fbSize = size;
+    if (setExportProjection)
+        setProjectionType(ctx, RPT_EXPORT);
+    ctx.m_data.transformDamage = false;
+    setViewport(0, 0, sc<int>(size.x), sc<int>(size.y));
+}
+
 Mat3x3 IHyprRenderer::getBoxProjection(CRenderContext& ctx, const CBox& box, std::optional<eTransform> transform) {
     return ctx.m_data.targetProjection.projectBox(box, transform.value_or(HYPRUTILS_TRANSFORM_NORMAL), box.rot);
 }

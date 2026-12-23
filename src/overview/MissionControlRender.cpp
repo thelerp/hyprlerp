@@ -15,10 +15,8 @@
 #include "../output/Monitor.hpp"
 #include "../protocols/LayerShell.hpp"
 #include "../render/Context.hpp"
-#include "../render/OpenGL.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/Texture.hpp"
-#include "../render/gl/GLFramebuffer.hpp"
 #include <drm_fourcc.h>
 #include "../render/decorations/DecorationPositioner.hpp"
 #include "../render/decorations/IHyprWindowDecoration.hpp"
@@ -778,7 +776,7 @@ void CMissionControl::renderSpaceThumb(Render::CRenderContext& ctx, const PHLMON
         }
         if (needsBake) {
             if (!sp.cacheFB)
-                sp.cacheFB = makeShared<Render::GL::CGLFramebuffer>();
+                sp.cacheFB = Render::renderer()->createFB("mission-control-space-thumb");
             if (!sp.cacheFB->isAllocated() || sp.cacheFB->m_size != targetSize)
                 sp.cacheFB->alloc(baseW, baseH, DRM_FORMAT_ABGR8888);
 
@@ -1151,7 +1149,7 @@ void CMissionControl::render(Render::CRenderContext& ctx, const PHLMONITOR& moni
                 monitor->addDamage(cleanStrip);
             } else {
                 if (!m_shelfBlurCache.fb)
-                    m_shelfBlurCache.fb = makeShared<Render::GL::CGLFramebuffer>();
+                    m_shelfBlurCache.fb = Render::renderer()->createFB("mission-control-shelf-blur");
                 if (!m_shelfBlurCache.fb->isAllocated() || m_shelfBlurCache.fb->m_size != stripSize)
                     m_shelfBlurCache.fb->alloc(stripW, stripH, DRM_FORMAT_ABGR8888);
                 m_shelfBlurCache.monitor = monitor;

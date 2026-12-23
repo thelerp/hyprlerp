@@ -52,7 +52,6 @@
 #include "sessionLock/SessionLockManager.hpp"
 
 #include "config/ConfigManager.hpp"
-#include "render/OpenGL.hpp"
 #include "input/InputManager.hpp"
 #include "input/ShowDesktop.hpp"
 #include "overview/MissionControl.hpp"
@@ -97,7 +96,6 @@ using namespace Aquamarine;
 using enum NContentType::eContentType;
 using namespace NColorManagement;
 using namespace Desktop::View;
-using namespace Render::GL;
 using namespace Core;
 
 UP<CCompositor>& Core::compositor() {
@@ -644,8 +642,10 @@ void CCompositor::cleanup() {
     Desktop::fadingOutState()->clear();
     Desktop::otherViewState()->clear();
 
-    for (auto const& m : State::monitorState()->monitors()) {
-        Render::GL::gl()->destroyMonitorResources(m);
+    if (Render::renderer()) {
+        for (auto const& m : State::monitorState()->monitors()) {
+            Render::renderer()->destroyMonitorResources(m);
+        }
     }
 
     XWayland::xwayland().reset();

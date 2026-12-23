@@ -5,7 +5,7 @@
 #include "../version.h"
 #include "../plugins/PluginAPI.hpp"
 #include "../plugins/PluginSystem.hpp"
-#include "../render/OpenGL.hpp"
+#include "../render/Renderer.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../state/MonitorState.hpp"
 
@@ -20,7 +20,6 @@
 using namespace Helpers::SystemInfo;
 using namespace Helpers;
 using namespace Hyprutils::String;
-using namespace Render::GL;
 using namespace IPC::Socket1;
 
 static void trimTrailingComma(std::string& str) {
@@ -225,10 +224,11 @@ std::string SystemInfo::getSystemInfo() {
     } else
         result += "\tunknown: not runtime\n";
 
-    if (Render::GL::gl()) {
-        result += std::format("\nExplicit sync: {}", Render::GL::gl()->m_exts.EGL_ANDROID_native_fence_sync_ext ? "supported" : "missing");
-        result += std::format("\nGL ver: {}", Render::GL::gl()->m_eglContextVersion == CHyprOpenGLImpl::EGL_CONTEXT_GLES_3_2 ? "3.2" : "3.0");
-        result += std::format("\nFP16: {}", Render::GL::gl()->fp16Supported() ? "supported" : "missing");
+    if (Render::renderer()) {
+        result += std::format("\nExplicit sync: {}", Render::renderer()->explicitSyncSupported() ? "supported" : "missing");
+        if (const auto ver = Render::renderer()->backendVersionString(); !ver.empty())
+            result += std::format("\nGL ver: {}", ver);
+        result += std::format("\nFP16: {}", Render::renderer()->fp16Supported() ? "supported" : "missing");
     }
 
     if (Core::compositor()) {
