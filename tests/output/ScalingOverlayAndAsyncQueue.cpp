@@ -641,7 +641,7 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
     {
         auto buf = makeShared<CTestOverlayBuffer>();
         m_output->state->setOverlayPlanes({Aquamarine::SOverlayPlaneState{.buffer = buf}});
-        m_monitor->m_pendingOverlayBuffer = buf;
+        m_monitor->m_scanout.setPendingOverlayBuffer(buf);
         m_monitor->clearActiveOverlay(false);
 
         EXPECT_EQ(buf->m_lockCalls, 0);
@@ -658,7 +658,7 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
         auto buf             = makeShared<CTestOverlayBuffer>();
         buf->lockedByBackend = true;
         m_output->state->setOverlayPlanes({Aquamarine::SOverlayPlaneState{.buffer = buf}});
-        m_monitor->m_pendingOverlayBuffer = buf;
+        m_monitor->m_scanout.setPendingOverlayBuffer(buf);
 
         COutputCommitCoordinator::SFrame frame{
             .kind           = COutputCommitCoordinator::FRAME_COMPOSED,
@@ -676,7 +676,7 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
         auto buf             = makeShared<CTestOverlayBuffer>();
         buf->lockedByBackend = false;
         m_output->state->setOverlayPlanes({Aquamarine::SOverlayPlaneState{.buffer = buf}});
-        m_monitor->m_pendingOverlayBuffer = buf;
+        m_monitor->m_scanout.setPendingOverlayBuffer(buf);
 
         COutputCommitCoordinator::SFrame frame{
             .kind           = COutputCommitCoordinator::FRAME_COMPOSED,
@@ -693,7 +693,7 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
         auto buf             = makeShared<CTestOverlayBuffer>();
         buf->lockedByBackend = true;
         m_output->state->setOverlayPlanes({Aquamarine::SOverlayPlaneState{.buffer = buf}});
-        m_monitor->m_pendingOverlayBuffer = buf;
+        m_monitor->m_scanout.setPendingOverlayBuffer(buf);
 
         COutputCommitCoordinator::SFrame frame{
             .kind           = COutputCommitCoordinator::FRAME_COMPOSED,
@@ -717,7 +717,7 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
         auto failBuf             = makeShared<CTestOverlayBuffer>();
         failBuf->lockedByBackend = false;
         m_output->state->setOverlayPlanes({Aquamarine::SOverlayPlaneState{.buffer = failBuf}});
-        m_monitor->m_pendingOverlayBuffer = failBuf;
+        m_monitor->m_scanout.setPendingOverlayBuffer(failBuf);
 
         COutputCommitCoordinator::SFrame failFrame{
             .kind           = COutputCommitCoordinator::FRAME_COMPOSED,
@@ -733,7 +733,7 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
         auto okBuf             = makeShared<CTestOverlayBuffer>();
         okBuf->lockedByBackend = false;
         m_output->state->setOverlayPlanes({Aquamarine::SOverlayPlaneState{.buffer = okBuf}});
-        m_monitor->m_pendingOverlayBuffer = okBuf;
+        m_monitor->m_scanout.setPendingOverlayBuffer(okBuf);
 
         COutputCommitCoordinator::SFrame okFrame{
             .kind           = COutputCommitCoordinator::FRAME_COMPOSED,
