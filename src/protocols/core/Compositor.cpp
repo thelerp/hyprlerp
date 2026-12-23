@@ -218,8 +218,8 @@ CWLSurfaceResource::CWLSurfaceResource(SP<CWlSurface> resource_) : m_resource(re
         m_events.stateCommit.emit(state);
 
         if (state->buffer && state->buffer->type() == Aquamarine::BUFFER_TYPE_DMABUF && state->buffer->dmabuf().success && !state->updated.bits.acquire) {
-            state->buffer->m_syncFds = dc<CDMABuffer*>(state->buffer.m_buffer.get())->exportSyncFiles();
-            if (!state->buffer->m_syncFds.empty())
+            state->syncFds = dc<CDMABuffer*>(state->buffer.m_buffer.get())->exportSyncFiles();
+            if (!state->syncFds.empty())
                 m_stateQueue.lock(state, LOCK_REASON_FENCE);
         }
 
@@ -658,7 +658,7 @@ void CWLSurfaceResource::scheduleState(WP<SSurfaceState> state) {
     } else if (state->buffer && state->buffer->isSynchronous()) {
         // synchronous (shm) buffers can be read immediately
         m_stateQueue.unlockFence(state);
-    } else if (state->buffer && !state->buffer->m_syncFds.empty()) {
+    } else if (!state->syncFds.empty()) {
         // async buffer and is dmabuf, then we can wait on implicit fences
         drainSyncFds(state, LOCK_REASON_FENCE);
     } else {
@@ -668,9 +668,9 @@ void CWLSurfaceResource::scheduleState(WP<SSurfaceState> state) {
 }
 
 void CWLSurfaceResource::drainSyncFds(WP<SSurfaceState> state, eLockReason reason) {
-    auto& fds = state->buffer->m_syncFds;
+    auto& fds = state->syncFds;
 
-    std::erase_if(fds, [](const auto& fd) { return fd.isReadable(); });
+    std::erase_if(fds, [](const auto& fd) { return !fd.isValid() || fd.isReadable(); });
 
     if (!fds.empty()) {
         auto merged = std::move(fds.front());

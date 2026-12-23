@@ -925,8 +925,11 @@ EGLImageKHR CHyprOpenGLImpl::createEGLImage(const Aquamarine::SDMABUFAttrs& attr
 }
 
 // glGetGraphicsResetStatus drains the GL command queues on some drivers (e.g. mesa's glthread + threaded context),
-// so only call this right after a submission, when the queues are already empty.
+// so callers throttle it to error paths and periodic checks instead of every frame.
 void CHyprOpenGLImpl::checkResetStatus() {
+    if (m_eglContext == EGL_NO_CONTEXT)
+        return;
+
     const GLenum RESETSTATUS = glGetGraphicsResetStatus();
     if (RESETSTATUS == GL_NO_ERROR)
         return;

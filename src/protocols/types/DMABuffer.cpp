@@ -4,6 +4,8 @@
 #include "../../render/Renderer.hpp"
 #include "../../helpers/Format.hpp"
 #include "helpers/Drm.hpp"
+#include <algorithm>
+#include <fcntl.h>
 
 using namespace Hyprutils::OS;
 
@@ -117,20 +119,39 @@ std::vector<CFileDescriptor> CDMABuffer::exportSyncFiles() {
     std::vector<CFileDescriptor> syncFds;
     syncFds.reserve(m_attrs.fds.size());
 
+    const bool         isIntel = Render::renderer() && Render::renderer()->isIntel();
+    std::array<int, 4> seenFds{};
+    size_t             seenCount = 0;
+
     for (const auto& fd : m_attrs.fds) {
         if (fd == -1)
             continue;
 
-        // buffer readability checks are rather slow on some Intel laptops
-        // see https://gitlab.freedesktop.org/drm/intel/-/issues/9415
-        if (Render::renderer() && !Render::renderer()->isIntel()) {
-            if (CFileDescriptor::isReadable(fd))
-                continue;
-        }
+        if (std::find(seenFds.begin(), seenFds.begin() + seenCount, fd) != seenFds.begin() + seenCount)
+            continue;
+        seenFds[seenCount++] = fd;
+
+        // Polling the raw dmabuf FD is slow on some Intel laptops (i915 #9415),
+        // so skip the pre-check on Intel and poll the exported sync_file below instead.
+        if (!isIntel && CFileDescriptor::isReadable(fd))
+            continue;
 
         CFileDescriptor fence = DRM::exportFence(fd);
-        if (fence.isValid())
+        if (fence.isValid()) {
+            // Drop already-signaled sync_file FDs immediately (safe on Intel as well).
+            if (fence.isReadable())
+                continue;
             syncFds.emplace_back(std::move(fence));
+            continue;
+        }
+
+        // If sync_file export is unsupported, duplicate the dmabuf FD for fallback polling
+        // so slow clients still cannot stall the compositor GPU queue.
+        if (!isIntel) {
+            CFileDescriptor dupFd{fcntl(fd, F_DUPFD_CLOEXEC, 0)};
+            if (dupFd.isValid() && !dupFd.isReadable())
+                syncFds.emplace_back(std::move(dupFd));
+        }
     }
 
     return syncFds;

@@ -142,7 +142,7 @@ TEST_F(CDMABUFFormatTableTest, FilteringWithoutMonitorsRetainsRendererFormats) {
                   });
 }
 
-TEST_F(CDMABUFFormatTableTest, YUVIsOnlyAdvertisedForRendering) {
+TEST_F(CDMABUFFormatTableTest, YUVIsAdvertisedForBothRenderingAndScanout) {
     const SDMABUFTranche renderer{
         .device  = 1,
         .formats = {{DRM_FORMAT_NV12, {I915_FORMAT_MOD_X_TILED}}},
@@ -157,7 +157,11 @@ TEST_F(CDMABUFFormatTableTest, YUVIsOnlyAdvertisedForRendering) {
 
     const CDMABUFFormatTable table{renderer, monitors};
     expectFormats(table, table.m_rendererTranche, {{DRM_FORMAT_NV12, I915_FORMAT_MOD_X_TILED}});
-    expectFormats(table, table.m_monitorTranches.front().second, {{DRM_FORMAT_XRGB8888, I915_FORMAT_MOD_X_TILED}});
+    expectFormats(table, table.m_monitorTranches.front().second,
+                  {
+                      {DRM_FORMAT_NV12, I915_FORMAT_MOD_X_TILED},
+                      {DRM_FORMAT_XRGB8888, I915_FORMAT_MOD_X_TILED},
+                  });
 }
 
 class CDMABUFFeedbackOutput : public Aquamarine::IOutput {

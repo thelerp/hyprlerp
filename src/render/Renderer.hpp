@@ -81,6 +81,33 @@ namespace Pointer {
 namespace Render {
     using CScopeGuard = Hyprutils::Utils::CScopeGuard;
 
+    constexpr uint32_t CURSOR_ONLY_OUTPUT_PROPS =
+        Aquamarine::COutputState::AQ_OUTPUT_STATE_CURSOR_POS | Aquamarine::COutputState::AQ_OUTPUT_STATE_CURSOR_SHAPE;
+
+    struct SCursorOnlyCommitInput {
+        uint32_t committedProperties  = 0;
+        bool     hasDamage            = false;
+        int      forceFullFrames      = 0;
+        bool     deferInitialCommit   = false;
+        bool     softwareCursorLocked = false;
+        bool     shouldTear           = false;
+        bool     directScanoutActive  = false;
+        bool     pendingFrame         = false;
+        bool     hasActiveAnimation   = false;
+        bool     outputCaptured       = false;
+        bool     isMirror             = false;
+        bool     hasMirrors           = false;
+        bool     commit               = true;
+        bool     hasOutputBuffer      = true;
+        bool     pendingPageFlip      = false;
+        bool     drmBackend           = true;
+        bool     needsReconfig        = false;
+        bool     stateUpdatesPending  = false;
+    };
+
+    bool canUseCursorOnlyFastPath(const SCursorOnlyCommitInput& input);
+    bool canUseDamageLessFastPath(const SCursorOnlyCommitInput& input);
+
     class IElementRenderer;
     class CRenderPass;
     class CMonitorScene;
@@ -249,6 +276,7 @@ namespace Render {
         SP<ITexture> getBlurTexture(CRenderContext& ctx);
         SP<IFramebuffer>         getWorkBuffer(CRenderContext& ctx, std::optional<Vector2D> size = std::nullopt);
         void                     sendFrameEventsToWorkspace(PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now);
+        void                     sendFrameEventsToMonitor(PHLMONITOR pMonitor, const Time::steady_tp& now);
 
         void                     setProjectionType(CRenderContext& ctx, const Vector2D& fbSize);
         void                     setProjectionType(CRenderContext& ctx, eRenderProjectionType projectionType);
@@ -415,6 +443,8 @@ namespace Render {
             CHyprSignalListener configReloaded;
         } m_listeners;
 
+        bool             hasPendingFrameCallbacks(PHLMONITOR pMonitor);
+        void             answerNoDamageFrameCallbacks(PHLMONITOR pMonitor, const Time::steady_tp& now);
         bool             shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode);
         void             renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode);
         void             renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desktop::eFadeoutPlane plane, PHLWORKSPACE workspace, eSceneMode mode,

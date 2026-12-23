@@ -59,6 +59,7 @@
 #include "../../../protocols/ContentType.hpp"
 #include "../../../protocols/LayerShell.hpp"
 #include "../../../protocols/SessionManagement.hpp"
+#include "../../../protocols/SinglePixel.hpp"
 #include "../../../protocols/XDGActivation.hpp"
 #include "../../../helpers/Color.hpp"
 #include "../../../helpers/math/Expression.hpp"
@@ -1179,28 +1180,52 @@ SP<CWLSurfaceResource> CWindow::getSolitaryResource() const {
     if (res->m_subsurfaces.size() == 0)
         return res;
 
-    if (res->m_subsurfaces.size() >= 1) {
-        if (!res->hasVisibleSubsurface())
-            return res;
+    SP<CWLSubsurfaceResource> visibleSubsurf;
+    for (const auto& sub : res->m_subsurfaces) {
+        if (sub.expired() || sub->m_surface.expired())
+            continue;
 
-        if (res->m_subsurfaces.size() == 1) {
-            if (res->m_subsurfaces[0].expired() || res->m_subsurfaces[0]->m_surface.expired())
-                return nullptr;
+        const auto surf = sub->m_surface.lock();
+        if (surf->m_current.size.x <= 0 || surf->m_current.size.y <= 0)
+            continue;
 
-            auto subsurf = res->m_subsurfaces[0];
+        if (visibleSubsurf)
+            return nullptr;
 
-            // A subsurface under the main surface cannot result in a solitary resource
-            if (subsurf->m_zIndex < 0)
-                return nullptr;
+        visibleSubsurf = sub.lock();
+    }
 
-            auto surf = subsurf->m_surface.lock();
+    if (!visibleSubsurf)
+        return res;
 
-            // check if the subsurface covers the main surface
-            if (!surf || surf->m_subsurfaces.size() != 0 || surf->extends() != res->extends() || !surf->m_current.texture || !surf->m_current.texture->m_opaque)
-                return nullptr;
+    auto surf = visibleSubsurf->m_surface.lock();
+    if (!surf || surf->hasVisibleSubsurface() || !surf->m_current.texture || !surf->m_current.texture->m_opaque)
+        return nullptr;
 
+    const auto parentSinglePixel = res->m_current.buffer ? dynamicPointerCast<CSinglePixelBuffer>(res->m_current.buffer.m_buffer) : nullptr;
+    const auto parentExtents     = res->extends();
+    const auto subsurfExtents    = surf->extends();
+    const CBox subsurfBox{visibleSubsurf->m_position + subsurfExtents.pos(), subsurfExtents.size()};
+    const bool exactCoverage = subsurfBox == parentExtents;
+
+    if (visibleSubsurf->m_zIndex < 0) {
+        if (parentSinglePixel && parentSinglePixel->isTransparent() && exactCoverage)
             return surf;
-        }
+        return nullptr;
+    }
+
+    if (exactCoverage)
+        return surf;
+
+    if (parentSinglePixel && parentSinglePixel->isBlackOpaque()) {
+        const bool containedInParent = subsurfBox.x >= parentExtents.x && subsurfBox.y >= parentExtents.y &&
+            subsurfBox.x + subsurfBox.width <= parentExtents.x + parentExtents.width && subsurfBox.y + subsurfBox.height <= parentExtents.y + parentExtents.height;
+        const auto monitor        = m_monitor.lock();
+        const bool matchesMonitor = monitor &&
+            (surf->m_current.bufferSize == monitor->m_pixelSize || (subsurfBox.width >= monitor->m_size.x && subsurfBox.height >= monitor->m_size.y));
+
+        if (containedInParent && matchesMonitor)
+            return surf;
     }
 
     return nullptr;

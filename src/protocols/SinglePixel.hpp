@@ -8,7 +8,8 @@
 
 class CSinglePixelBuffer : public IHLBuffer {
   public:
-    CSinglePixelBuffer(uint32_t id, wl_client* client, CHyprColor col);
+    CSinglePixelBuffer(uint32_t id, wl_client* client, uint32_t r, uint32_t g, uint32_t b, uint32_t a);
+    CSinglePixelBuffer(uint32_t r, uint32_t g, uint32_t b, uint32_t a);
     virtual ~CSinglePixelBuffer();
 
     virtual Aquamarine::eBufferCapability          caps();
@@ -19,16 +20,24 @@ class CSinglePixelBuffer : public IHLBuffer {
     virtual std::tuple<uint8_t*, uint32_t, size_t> beginDataPtr(uint32_t flags);
     virtual void                                   endDataPtr();
     //
-    bool good();
-    bool m_success = false;
+    bool       good();
+    bool       isBlackOpaque() const;
+    bool       isTransparent() const;
+    CHyprColor color() const;
+    bool       m_success = false;
 
   private:
-    uint32_t m_color = 0x00000000;
+    uint32_t   m_r     = 0;
+    uint32_t   m_g     = 0;
+    uint32_t   m_b     = 0;
+    uint32_t   m_a     = 0;
+    CHyprColor m_hyprColor;
+    uint32_t   m_color = 0x00000000;
 };
 
 class CSinglePixelBufferResource {
   public:
-    CSinglePixelBufferResource(uint32_t id, wl_client* client, CHyprColor color);
+    CSinglePixelBufferResource(uint32_t id, wl_client* client, uint32_t r, uint32_t g, uint32_t b, uint32_t a);
     ~CSinglePixelBufferResource() = default;
 
     bool good();

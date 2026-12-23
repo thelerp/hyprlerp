@@ -6,6 +6,7 @@
 #include "../WaylandProtocol.hpp"
 #include "../../helpers/cm/ColorRepresentation.hpp"
 #include "./Buffer.hpp"
+#include <hyprutils/os/FileDescriptor.hpp>
 
 namespace Render {
     class ITexture;
@@ -43,6 +44,13 @@ inline eLockReason operator~(eLockReason a) {
 }
 
 struct SSurfaceState {
+    SSurfaceState() = default;
+    ~SSurfaceState();
+    SSurfaceState(const SSurfaceState& other);
+    SSurfaceState& operator=(const SSurfaceState& other);
+    SSurfaceState(SSurfaceState&&)            = default;
+    SSurfaceState& operator=(SSurfaceState&&) = default;
+
     union {
         uint32_t all = 0;
         struct {
@@ -114,10 +122,11 @@ struct SSurfaceState {
 
     uint64_t                               imageDescriptionId = 0;
 
-    // drm syncobj protocol surface state
-    CDRMSyncPointState             acquire;
-    WP<EventLoop::SReadableWaiter> acquireWaiter;
-    eLockReason                    lockMask = LOCK_REASON_NONE;
+    // drm syncobj and implicit dmabuf fence state
+    CDRMSyncPointState                          acquire;
+    WP<EventLoop::SReadableWaiter>              acquireWaiter;
+    std::vector<Hyprutils::OS::CFileDescriptor> syncFds;
+    eLockReason                                 lockMask = LOCK_REASON_NONE;
 
     // texture of surface content, used for rendering
     SP<Render::ITexture> texture;
@@ -144,4 +153,5 @@ struct SSurfaceState {
     bool    fenceSignaled() const;
     void    mergeFrom(SSurfaceState& ref);
     void    cancelFenceWaiter();
+    void    cancelCommitTimer();
 };

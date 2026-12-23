@@ -35,7 +35,6 @@ class IHLBuffer : public Aquamarine::IBuffer {
     bool                                        m_opaque = false;
     SP<CWLBufferResource>                       m_resource;
     std::vector<UP<CSyncReleaser>>              m_syncReleasers;
-    std::vector<Hyprutils::OS::CFileDescriptor> m_syncFds;
 
     struct {
         CHyprSignalListener backendRelease;

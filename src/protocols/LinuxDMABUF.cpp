@@ -14,6 +14,7 @@
 #include "types/WLBuffer.hpp"
 #include "../render/OpenGL.hpp"
 #include "../Compositor.hpp"
+#include "../desktop/view/Subsurface.hpp"
 #include "../event/EventBus.hpp"
 #include "../state/MonitorState.hpp"
 
@@ -24,6 +25,17 @@ static std::optional<dev_t> devIDFromFD(int fd) {
     if (fstat(fd, &stat) != 0)
         return {};
     return stat.st_rdev;
+}
+
+static dev_t monitorScanoutDevice(const PHLMONITOR& mon, dev_t fallback) {
+    if (mon && mon->m_output && mon->m_output->getBackend()) {
+        const int drmFD = mon->m_output->getBackend()->drmFD();
+        if (drmFD >= 0) {
+            if (const auto dev = devIDFromFD(drmFD); dev.has_value())
+                return *dev;
+        }
+    }
+    return fallback;
 }
 
 CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> tranches_) :
@@ -71,16 +83,14 @@ CDMABUFFormatTable::CDMABUFFormatTable(SDMABUFTranche _rendererTranche, std::vec
     for (auto& [monitor, tranche] : m_monitorTranches) {
         tranche.indices.clear();
         for (auto const& fmt : tranche.formats) {
-            // YUV is never scanned out, see CMonitor::isDSBlocked
-            if (NFormatUtils::isFormatYUV(fmt.drmFormat))
-                continue;
+            const bool hasNonLinear = std::ranges::any_of(fmt.modifiers, [](uint64_t mod) { return mod != DRM_FORMAT_MOD_INVALID && mod != DRM_FORMAT_MOD_LINEAR; });
 
             for (auto const& mod : fmt.modifiers) {
                 LOG(Log::TRACE, "[DMA] Monitor format 0x{:x} ({}) with mod 0x{:x} ({})", fmt.drmFormat, NFormatUtils::drmFormatName(fmt.drmFormat), mod,
                     NFormatUtils::drmModifierName(mod));
-                // FIXME: recheck this. DRM_FORMAT_MOD_INVALID is allowed by the proto "For legacy support". DRM_FORMAT_MOD_LINEAR should be the most compatible mod
-                // apparently these can implode on planes, so don't use them
-                if (mod == DRM_FORMAT_MOD_INVALID || mod == DRM_FORMAT_MOD_LINEAR)
+                if (mod == DRM_FORMAT_MOD_INVALID)
+                    continue;
+                if (mod == DRM_FORMAT_MOD_LINEAR && hasNonLinear)
                     continue;
                 auto [_, inserted] = formats.emplace(fmt.drmFormat, mod);
                 if (inserted) {
@@ -489,12 +499,9 @@ CLinuxDMABufV1Protocol::CLinuxDMABufV1Protocol(const wl_interface* iface, const 
         std::vector<std::pair<PHLMONITORREF, SDMABUFTranche>> tches;
 
         if (Core::compositor()->m_aqBackend->hasSession()) {
-            // this assumes there's only 1 device used for both scanout and rendering
-            // also that each monitor never changes its primary plane
-
             for (auto const& mon : State::monitorState()->monitors()) {
                 auto tranche = SDMABUFTranche{
-                    .device  = m_mainDevice,
+                    .device  = monitorScanoutDevice(mon, m_mainDevice),
                     .flags   = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT,
                     .formats = mon->m_output->getRenderFormats(),
                 };
@@ -503,7 +510,7 @@ CLinuxDMABufV1Protocol::CLinuxDMABufV1Protocol(const wl_interface* iface, const 
 
             m_listeners.monitorAdded = Event::bus()->m_events.monitor.added.listen([this](PHLMONITOR mon) {
                 auto tranche = SDMABUFTranche{
-                    .device  = m_mainDevice,
+                    .device  = monitorScanoutDevice(mon, m_mainDevice),
                     .flags   = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT,
                     .formats = mon->m_output->getRenderFormats(),
                 };
@@ -577,9 +584,16 @@ void CLinuxDMABufV1Protocol::resetFormatTable() {
                 feedback->sendDefaultFeedback();
                 continue;
             }
-            if (auto w = Desktop::View::CWindow::fromView(HLSurface->view()); w)
+            if (auto w = Desktop::View::CWindow::fromView(HLSurface->view()); w) {
                 if (auto m = w->m_monitor.lock(); m)
                     mon = m->m_self.lock();
+            } else if (auto sub = Desktop::View::CSubsurface::fromView(HLSurface->view()); sub) {
+                if (auto owner = sub->windowOwner(); owner)
+                    if (auto m = owner->m_monitor.lock(); m)
+                        mon = m->m_self.lock();
+            }
+            if (!mon)
+                mon = feedback->m_lastScanoutMonitor.lock();
 
             if (!mon) {
                 feedback->sendDefaultFeedback(true);

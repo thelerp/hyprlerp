@@ -49,6 +49,20 @@ extern "C" {
 #include <xf86drm.h>
 }
 
+namespace {
+    constexpr auto RESET_STATUS_CHECK_INTERVAL = std::chrono::seconds(2);
+
+    void maybeCheckResetStatus(bool force) {
+        static Time::steady_tp lastCheck{};
+        const auto             now = Time::steadyNow();
+        if (!force && lastCheck != Time::steady_tp{} && (now - lastCheck) < RESET_STATUS_CHECK_INTERVAL)
+            return;
+
+        lastCheck = now;
+        Render::GL::gl()->checkResetStatus();
+    }
+}
+
 CHyprGLRenderer::CHyprGLRenderer() : IHyprRenderer(), m_elementRenderer(makeUnique<CGLElementRenderer>()) {
     // KMS can be display-only; classify the active GL renderer instead of the DRM driver.
     Render::GL::gl()->makeEGLCurrent();
@@ -171,7 +185,7 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
         LOG(Log::TRACE, "renderer: Explicit sync unsupported, falling back to implicit in endRender");
 
         submitImplicitSync();
-        Render::GL::gl()->checkResetStatus();
+        maybeCheckResetStatus(false);
 
         uses.clear(); // release all buffer refs and hope implicit sync works
         if (renderingDoneCallback)
@@ -181,9 +195,9 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
     }
 
     auto eglSync = createSyncFDManager();
-    Render::GL::gl()->checkResetStatus();
 
     if LIKELY (eglSync && eglSync->isValid()) {
+        maybeCheckResetStatus(false);
         const bool                     asyncReleaseReady = attachSurfaceBufferReleaseFences(uses, eglSync->fd());
         const bool                     notifyScheduler   = inFenceMonitor && inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->usesFenceTiming();
         const bool                     needsAsyncRelease = !uses.empty() || static_cast<bool>(renderingDoneCallback) || notifyScheduler;
@@ -194,12 +208,10 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
             inFenceMonitor->m_inFence = eglSync->takeFd();
 #ifdef SYNC_IOC_SET_DEADLINE
             if (inFenceMonitor->m_inFence.isValid() && inFenceMonitor->m_refreshRate > 0.F) {
-                const auto now    = Time::steadyNow();
-                auto       target = (inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->targetVBlank().has_value()) ?
+                const auto        now        = Time::steadyNow();
+                const auto        target     = (inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->targetVBlank().has_value()) ?
                     *inFenceMonitor->m_frameScheduler->targetVBlank() :
                     inFenceMonitor->predictNextPresentTime(now);
-                if (inFenceMonitor->m_frameScheduler && inFenceMonitor->m_frameScheduler->isStagingThirdFrame())
-                    target += inFenceMonitor->refreshInterval();
                 const auto        interval   = inFenceMonitor->refreshInterval();
                 const auto        lead       = std::clamp(interval / 4, std::chrono::nanoseconds(1'500'000), std::chrono::nanoseconds(3'500'000));
                 const auto        deadline   = std::max(now, target - lead);
@@ -241,6 +253,7 @@ void CHyprGLRenderer::submitBufferUses(std::vector<SSurfaceBufferUse> uses, PHLM
         }
     } else {
         LOG(Log::ERR, "renderer: Explicit sync failed, waiting for GPU completion");
+        maybeCheckResetStatus(true);
 
         // Without a fence, explicit-sync clients need GPU completion before release.
         glFinish();

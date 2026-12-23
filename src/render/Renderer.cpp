@@ -2913,6 +2913,34 @@ void IHyprRenderer::renderMirrored(CRenderContext& ctx) {
     addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 }
 
+bool Render::canUseCursorOnlyFastPath(const SCursorOnlyCommitInput& in) {
+    if (!in.commit || !in.drmBackend || !in.hasOutputBuffer || in.pendingPageFlip)
+        return false;
+
+    if (in.hasDamage || in.forceFullFrames > 0 || in.deferInitialCommit || in.softwareCursorLocked || in.shouldTear || in.directScanoutActive || in.pendingFrame ||
+        in.hasActiveAnimation || in.outputCaptured || in.isMirror || in.hasMirrors || in.needsReconfig || in.stateUpdatesPending)
+        return false;
+
+    if ((in.committedProperties & CURSOR_ONLY_OUTPUT_PROPS) == 0)
+        return false;
+
+    if ((in.committedProperties & ~CURSOR_ONLY_OUTPUT_PROPS) != 0)
+        return false;
+
+    return true;
+}
+
+bool Render::canUseDamageLessFastPath(const SCursorOnlyCommitInput& in) {
+    if (in.committedProperties != 0)
+        return false;
+
+    if (in.hasDamage || in.forceFullFrames > 0 || in.deferInitialCommit || in.shouldTear || in.directScanoutActive || in.pendingFrame || in.hasActiveAnimation ||
+        in.outputCaptured || in.isMirror || in.hasMirrors || in.needsReconfig || in.stateUpdatesPending)
+        return false;
+
+    return true;
+}
+
 void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     if (m_renderingMonitor || m_context.active() || !pMonitor)
         return;
@@ -3004,12 +3032,61 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
             pMonitor->handleDSleave();
     }
 
-    Event::bus()->m_events.render.pre.emit(pMonitor);
-
     const auto NOW = Time::steadyNow();
 
     if (!shouldRenderMonitor(pMonitor) && damageBlinkCleanup == 0)
         return;
+
+    const auto& OUTPUT_STATE     = pMonitor->m_output->state->state();
+    const bool  OUTPUT_CAPTURED  = Screenshare::mgr() && Screenshare::mgr()->isOutputBeingCaptured(pMonitor);
+    const bool  HAS_ACTIVE_ANIM  = Animation::mgr() && Animation::mgr()->hasActiveAnimationFor(pMonitor, MISSION_ACTIVE);
+    const bool  ZOOM_ACTIVE      = pMonitor->m_cursorZoom->value() != 1.F || pMonitor->m_zoomAnimProgress->value() != 1.F || pMonitor->m_zoomController.m_softwareCursorLocked ||
+        pMonitor->m_zoomAnimFrameCounter < 5;
+    const bool  DPMS_ANIM_ACTIVE = pMonitor->m_dpmsBlackOpacity->value() != 0.F || pMonitor->m_pendingDpmsAnimation;
+    const bool  DEBUG_OR_FULL    = *PDEBUGOVERLAY == 1 || *PDAMAGEBLINK || damageBlinkCleanup > 0 || *PVFR == 0 || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE ||
+        *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || (pMonitor->m_solitaryClient && *PSOLDAMAGE);
+    const bool  STATE_PENDING    = pMonitor->m_ctmUpdated || pMonitor->m_needsHDRupdate || preBlurQueued(pMonitor) ||
+        (ErrorOverlay::overlay() && ErrorOverlay::overlay()->active()) || ZOOM_ACTIVE || DPMS_ANIM_ACTIVE || DEBUG_OR_FULL || MISSION_ACTIVE;
+
+    const SCursorOnlyCommitInput fastPathInput{
+        .committedProperties  = OUTPUT_STATE.committed,
+        .hasDamage            = pMonitor->m_damage.hasChanged(),
+        .forceFullFrames      = pMonitor->m_forceFullFrames,
+        .deferInitialCommit   = pMonitor->m_deferInitialCommit,
+        .softwareCursorLocked = Pointer::mgr() && (Pointer::mgr()->softwareLockedFor(pMonitor) || Pointer::mgr()->needsSoftwareCursorOn(pMonitor)),
+        .shouldTear           = shouldTear,
+        .directScanoutActive  = pMonitor->m_directScanoutIsActive || !pMonitor->m_lastScanout.expired(),
+        .pendingFrame         = pMonitor->m_pendingFrame,
+        .hasActiveAnimation   = HAS_ACTIVE_ANIM,
+        .outputCaptured       = OUTPUT_CAPTURED,
+        .isMirror             = pMonitor->isMirror(),
+        .hasMirrors           = !pMonitor->m_mirrors.empty(),
+        .commit               = commit,
+        .hasOutputBuffer      = OUTPUT_STATE.buffer != nullptr,
+        .pendingPageFlip      = pMonitor->m_output->pendingPageFlip(),
+        .drmBackend           = pMonitor->m_output->getBackend() && pMonitor->m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM,
+        .needsReconfig        = pMonitor->m_output->state->needsReconfig(),
+        .stateUpdatesPending  = STATE_PENDING,
+    };
+
+    if (canUseCursorOnlyFastPath(fastPathInput)) {
+        if (pMonitor->m_output->commit()) {
+            answerNoDamageFrameCallbacks(pMonitor, NOW);
+            return;
+        }
+        LOG(Log::TRACE, "renderMonitor: cursor-only commit failed on {}, falling back to normal render", pMonitor->m_name);
+    } else if (canUseDamageLessFastPath(fastPathInput)) {
+        pMonitor->m_output->needsFrame = false;
+        answerNoDamageFrameCallbacks(pMonitor, NOW);
+        return;
+    }
+
+    if (!canAttemptDirectScanout)
+        pMonitor->noteScanoutFeedbackMiss();
+
+    pMonitor->clearNoDamageFrameTimer();
+
+    Event::bus()->m_events.render.pre.emit(pMonitor);
 
     if (*PDAMAGETRACKINGMODE == -1) {
         LOG(Log::CRIT, "Damage tracking mode -1 ????");
@@ -3129,10 +3206,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
             }
         }
     } else if (!pMonitor->isMirror()) {
-        if (pMonitor->m_activeWorkspace)
-            sendFrameEventsToWorkspace(pMonitor, pMonitor->m_activeWorkspace, NOW);
-        if (pMonitor->m_activeSpecialWorkspace)
-            sendFrameEventsToWorkspace(pMonitor, pMonitor->m_activeSpecialWorkspace, NOW);
+        sendFrameEventsToMonitor(pMonitor, NOW);
     }
 
     renderCursor = renderCursor && shouldRenderCursor();
@@ -3630,6 +3704,141 @@ void IHyprRenderer::sendFrameEventsToWorkspace(PHLMONITOR pMonitor, PHLWORKSPACE
                 nullptr);
         }
     }
+}
+
+void IHyprRenderer::sendFrameEventsToMonitor(PHLMONITOR pMonitor, const Time::steady_tp& now) {
+    if (!pMonitor || pMonitor->isMirror())
+        return;
+
+    if (pMonitor->m_activeWorkspace)
+        sendFrameEventsToWorkspace(pMonitor, pMonitor->m_activeWorkspace, now);
+    if (pMonitor->m_activeSpecialWorkspace)
+        sendFrameEventsToWorkspace(pMonitor, pMonitor->m_activeSpecialWorkspace, now);
+
+    const bool DPMS_OFF        = !pMonitor->m_dpmsStatus;
+    const bool OUTPUT_CAPTURED = Screenshare::mgr() && Screenshare::mgr()->isOutputBeingCaptured(pMonitor);
+    if (DPMS_OFF && !OUTPUT_CAPTURED)
+        return;
+
+    auto sendSurfaceTreeFrames = [&now](const SP<CWLSurfaceResource>& root) {
+        if (!root)
+            return;
+        root->breadthfirst(
+            [&now](SP<CWLSurfaceResource> surf, const Vector2D&, void*) {
+                if (surf && surf->m_mapped)
+                    surf->frame(now);
+            },
+            nullptr);
+    };
+
+    for (const auto& layer : pMonitor->m_layerSurfaceLayers) {
+        for (const auto& lsRef : layer) {
+            const auto ls = lsRef.lock();
+            if (!ls || !ls->mapped() || !ls->alphaNonZero())
+                continue;
+            if (!OUTPUT_CAPTURED && ls->isHiddenByFullscreen(pMonitor))
+                continue;
+            if (ls->wlSurface() && ls->wlSurface()->resource())
+                sendSurfaceTreeFrames(ls->wlSurface()->resource());
+            if (ls->popupHead()) {
+                ls->popupHead()->breadthfirst(
+                    [&sendSurfaceTreeFrames](WP<Desktop::View::CPopup> popup, void*) {
+                        if (popup && popup->wlSurface() && popup->wlSurface()->resource())
+                            sendSurfaceTreeFrames(popup->wlSurface()->resource());
+                    },
+                    nullptr);
+            }
+        }
+    }
+}
+
+bool IHyprRenderer::hasPendingFrameCallbacks(PHLMONITOR pMonitor) {
+    if (!pMonitor || pMonitor->isMirror())
+        return false;
+
+    if (!pMonitor->m_deferredFrameCallbacks.empty())
+        return true;
+
+    auto treeHasCallbacks = [](const SP<CWLSurfaceResource>& root) -> bool {
+        if (!root)
+            return false;
+        bool found = false;
+        root->breadthfirst(
+            [&found](SP<CWLSurfaceResource> surf, const Vector2D&, void*) {
+                if (!found && surf && surf->m_mapped && !surf->m_current.callbacks.empty())
+                    found = true;
+            },
+            nullptr);
+        return found;
+    };
+
+    auto workspaceHasCallbacks = [&](const PHLWORKSPACE& ws) -> bool {
+        if (!ws)
+            return false;
+        for (const auto& view : Desktop::View::getViewsForWorkspace(ws)) {
+            if (!view->mapped() || !view->acceptsInput() || !view->resource())
+                continue;
+            if (view->wlSurface() && treeHasCallbacks(view->wlSurface()->resource()))
+                return true;
+            if (const auto window = Desktop::View::CWindow::fromView(view); window && window->popupHead()) {
+                bool popupFound = false;
+                window->popupHead()->breadthfirst(
+                    [&](WP<Desktop::View::CPopup> popup, void*) {
+                        if (!popupFound && popup && popup->wlSurface() && treeHasCallbacks(popup->wlSurface()->resource()))
+                            popupFound = true;
+                    },
+                    nullptr);
+                if (popupFound)
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    if (workspaceHasCallbacks(pMonitor->m_activeWorkspace) || workspaceHasCallbacks(pMonitor->m_activeSpecialWorkspace))
+        return true;
+
+    for (const auto& layer : pMonitor->m_layerSurfaceLayers) {
+        for (const auto& lsRef : layer) {
+            const auto ls = lsRef.lock();
+            if (!ls || !ls->mapped() || !ls->alphaNonZero())
+                continue;
+            if (ls->wlSurface() && treeHasCallbacks(ls->wlSurface()->resource()))
+                return true;
+            if (ls->popupHead()) {
+                bool popupFound = false;
+                ls->popupHead()->breadthfirst(
+                    [&](WP<Desktop::View::CPopup> popup, void*) {
+                        if (!popupFound && popup && popup->wlSurface() && treeHasCallbacks(popup->wlSurface()->resource()))
+                            popupFound = true;
+                    },
+                    nullptr);
+                if (popupFound)
+                    return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void IHyprRenderer::answerNoDamageFrameCallbacks(PHLMONITOR pMonitor, const Time::steady_tp& now) {
+    if (!pMonitor || !hasPendingFrameCallbacks(pMonitor))
+        return;
+
+    const auto INTERVAL  = pMonitor->refreshInterval();
+    const auto LAST_SENT = std::max(pMonitor->m_hasPresentTime ? pMonitor->m_lastPresentTime : Time::steady_tp{}, pMonitor->m_lastNoDamageFrameSent);
+
+    if (LAST_SENT == Time::steady_tp{} || (now - LAST_SENT) >= INTERVAL) {
+        pMonitor->m_lastNoDamageFrameSent = now;
+        pMonitor->clearNoDamageFrameTimer();
+        sendFrameEventsToMonitor(pMonitor, now);
+        pMonitor->flushDeferredFrameCallbacks(now);
+        return;
+    }
+
+    const auto REMAINING = std::max(INTERVAL - (now - LAST_SENT), std::chrono::nanoseconds(1'000'000));
+    pMonitor->scheduleNoDamageFrameTimer(REMAINING);
 }
 
 void IHyprRenderer::setSurfaceScanoutMode(SP<CWLSurfaceResource> surface, PHLMONITOR monitor) {

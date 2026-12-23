@@ -47,6 +47,8 @@ namespace Monitor {
     class CMonitorWindowTransaction;
     class CMonitor;
 
+    bool isScanoutFormatModifierSupported(std::span<const Aquamarine::SDRMFormat> formats, uint32_t drmFormat, uint64_t modifier);
+
     enum eWorkspaceChangeProps : uint8_t {
         WORKSPACE_CHANGE_UNKNOWN             = 0,
         WORKSPACE_CHANGE_INTERNAL            = 1 << 0,
@@ -136,6 +138,8 @@ namespace Monitor {
         bool                           m_ratsScheduled = false;
         CTimer                         m_lastPresentationTimer;
         Time::steady_tp                m_lastPresentTime{};
+        Time::steady_tp                m_lastNoDamageFrameSent{};
+        SP<EventLoop::CEventLoopTimer> m_noDamageFrameTimer;
         std::chrono::nanoseconds       m_refreshInterval{0};
         bool                           m_hasPresentTime = false;
 
@@ -170,9 +174,14 @@ namespace Monitor {
         PHLWINDOWREF m_solitaryClient;
 
         // for direct scanout
-        PHLWINDOWREF m_lastScanout;
-        bool m_directScanoutIsActive    = false; // for cleanup logic. m_lastScanout.expired() can become true before the DS cleanup if client crashes/exits while DS is active.
-        bool m_scanoutNeedsCursorUpdate = false;
+        static constexpr uint32_t SCANOUT_FEEDBACK_DEBOUNCE_FRAMES = 15;
+        PHLWINDOWREF              m_lastScanout;
+        WP<CWLSurfaceResource>    m_scanoutCandidateSurface;
+        WP<CWLSurfaceResource>    m_scanoutFeedbackSurface;
+        uint32_t                  m_scanoutCandidateFrames   = 0;
+        uint32_t                  m_scanoutMissFrames        = 0;
+        bool                      m_directScanoutIsActive    = false; // for cleanup logic. m_lastScanout.expired() can become true before the DS cleanup if client crashes/exits while DS is active.
+        bool                      m_scanoutNeedsCursorUpdate = false;
 
         // hyprlerp: VRR repaint driver timestamp & failed direct-scanout TEST_ONLY cache
         Time::steady_tp m_vrrLastDriverCommit;
@@ -321,7 +330,12 @@ namespace Monitor {
         uint16_t                 isDSBlocked(bool full = false);
         bool                     attemptDirectScanout();
         void                     handleDSleave();
+        void                     updateScanoutFeedbackCandidate(const SP<CWLSurfaceResource>& surface);
+        void                     noteScanoutFeedbackMiss();
+        void                     resetScanoutFeedback();
         bool                     canAttemptDirectScanoutFast() const;
+        void                     scheduleNoDamageFrameTimer(std::chrono::nanoseconds delay);
+        void                     clearNoDamageFrameTimer();
         bool                     isMultiGPU();
         void                     setCTM(const Mat3x3& ctm);
         void                     onCursorMovedOnMonitor();
@@ -439,6 +453,7 @@ namespace Monitor {
 
         void                           setSpecialWorkspaceVisualState(bool active);
         void                           commitDPMSState(bool state);
+        void                           clearDpmsRetry();
         void                           scheduleModeRetry();
         void                           clearModeRetry();
         void                           updateVCGTRamps();

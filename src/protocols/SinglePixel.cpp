@@ -3,12 +3,23 @@
 #include <limits>
 #include "render/Renderer.hpp"
 
-CSinglePixelBuffer::CSinglePixelBuffer(uint32_t id, wl_client* client, CHyprColor col_) {
-    LOG(Log::DEBUG, "New single-pixel buffer with color 0x{:x}", col_.getAsHex());
+static CHyprColor colorFromU32Channels(uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    constexpr double MAX_U32 = sc<double>(std::numeric_limits<uint32_t>::max());
+    return CHyprColor{sc<float>(r / MAX_U32), sc<float>(g / MAX_U32), sc<float>(b / MAX_U32), sc<float>(a / MAX_U32)};
+}
 
-    m_color = col_.getAsHex();
+CSinglePixelBuffer::CSinglePixelBuffer(uint32_t r, uint32_t g, uint32_t b, uint32_t a) :
+    m_r(r), m_g(g), m_b(b), m_a(a), m_hyprColor(colorFromU32Channels(r, g, b, a)), m_color(m_hyprColor.getAsHex()) {
+    m_opaque  = m_a == std::numeric_limits<uint32_t>::max();
+    m_success = true;
+    size      = {1, 1};
+}
 
-    m_opaque = col_.a >= 1.F;
+CSinglePixelBuffer::CSinglePixelBuffer(uint32_t id, wl_client* client, uint32_t r, uint32_t g, uint32_t b, uint32_t a) :
+    m_r(r), m_g(g), m_b(b), m_a(a), m_hyprColor(colorFromU32Channels(r, g, b, a)), m_color(m_hyprColor.getAsHex()) {
+    LOG(Log::DEBUG, "New single-pixel buffer with color 0x{:x}", m_color);
+
+    m_opaque = m_a == std::numeric_limits<uint32_t>::max();
 
     m_texture = Render::renderer()->createTexture(DRM_FORMAT_ARGB8888, rc<uint8_t*>(&m_color), 4, Vector2D{1, 1});
 
@@ -56,11 +67,23 @@ void CSinglePixelBuffer::endDataPtr() {
 }
 
 bool CSinglePixelBuffer::good() {
-    return m_resource->good();
+    return m_resource && m_resource->good();
 }
 
-CSinglePixelBufferResource::CSinglePixelBufferResource(uint32_t id, wl_client* client, CHyprColor color) {
-    m_buffer = makeShared<CSinglePixelBuffer>(id, client, color);
+bool CSinglePixelBuffer::isBlackOpaque() const {
+    return m_r == 0 && m_g == 0 && m_b == 0 && m_a == std::numeric_limits<uint32_t>::max();
+}
+
+bool CSinglePixelBuffer::isTransparent() const {
+    return m_a == 0;
+}
+
+CHyprColor CSinglePixelBuffer::color() const {
+    return m_hyprColor;
+}
+
+CSinglePixelBufferResource::CSinglePixelBufferResource(uint32_t id, wl_client* client, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    m_buffer = makeShared<CSinglePixelBuffer>(id, client, r, g, b, a);
 
     if UNLIKELY (!m_buffer->good())
         return;
@@ -85,9 +108,7 @@ CSinglePixelBufferManagerResource::CSinglePixelBufferManagerResource(UP<CWpSingl
     m_resource->setOnDestroy([this](CWpSinglePixelBufferManagerV1* r) { PROTO::singlePixel->destroyResource(this); });
 
     m_resource->setCreateU32RgbaBuffer([this](CWpSinglePixelBufferManagerV1* res, uint32_t id, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
-        CHyprColor  color{r / sc<float>(std::numeric_limits<uint32_t>::max()), g / sc<float>(std::numeric_limits<uint32_t>::max()),
-                          b / sc<float>(std::numeric_limits<uint32_t>::max()), a / sc<float>(std::numeric_limits<uint32_t>::max())};
-        const auto& RESOURCE = PROTO::singlePixel->m_buffers.emplace_back(makeUnique<CSinglePixelBufferResource>(id, m_resource->client(), color));
+        const auto& RESOURCE = PROTO::singlePixel->m_buffers.emplace_back(makeUnique<CSinglePixelBufferResource>(id, m_resource->client(), r, g, b, a));
 
         if UNLIKELY (!RESOURCE->good()) {
             res->noMemory();

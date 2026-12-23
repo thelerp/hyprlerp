@@ -101,6 +101,8 @@ CMonitor::CMonitor(SP<Aquamarine::IOutput> output_) : m_name(output_->name), m_s
 }
 
 CMonitor::~CMonitor() {
+    clearDpmsRetry();
+    clearNoDamageFrameTimer();
     m_events.destroy.emit();
     if (Render::renderer() && Render::renderer()->glBackend())
         Render::renderer()->glBackend()->destroyMonitorResources(m_self);
@@ -213,26 +215,23 @@ void CMonitor::onConnect(bool noRule) {
             });
         }
 
+        const auto PRESENT_TP = Time::fromTimespec(&ts);
+        m_lastPresentTime     = PRESENT_TP;
+        m_hasPresentTime      = true;
+        m_lastPresentationTimer.reset();
+        clearNoDamageFrameTimer();
+        if (event.refresh > 0)
+            m_refreshInterval = std::chrono::nanoseconds(event.refresh);
+        else if (m_refreshRate > 1.f)
+            m_refreshInterval = std::chrono::nanoseconds(sc<int64_t>(1'000'000'000.0 / m_refreshRate));
+
         // if the monitor has no pending frames, we wont hit the no damage send frame callback path in rendermonitor
         // this becomes really noticeable in new render scheduling. causing firefox to simply wait for a new frame callback.
         // when nothing is scheduling new frames.
         auto mon = m_self.lock();
         if (!isMirror() && !Render::renderer()->shouldRenderMonitor(mon)) {
-            auto const NOW = Time::steadyNow();
-            if (m_activeWorkspace)
-                Render::renderer()->sendFrameEventsToWorkspace(mon, m_activeWorkspace, NOW);
-            if (m_activeSpecialWorkspace)
-                Render::renderer()->sendFrameEventsToWorkspace(mon, m_activeSpecialWorkspace, NOW);
+            Render::renderer()->sendFrameEventsToMonitor(mon, PRESENT_TP);
         }
-
-        const auto PRESENT_TP = Time::fromTimespec(&ts);
-        m_lastPresentTime     = PRESENT_TP;
-        m_hasPresentTime      = true;
-        m_lastPresentationTimer.reset();
-        if (event.refresh > 0)
-            m_refreshInterval = std::chrono::nanoseconds(event.refresh);
-        else if (m_refreshRate > 1.f)
-            m_refreshInterval = std::chrono::nanoseconds(sc<int64_t>(1'000'000'000.0 / m_refreshRate));
 
         flushDeferredFrameCallbacks(PRESENT_TP);
         m_frameScheduler->onPresented(PRESENT_TP);
@@ -434,6 +433,9 @@ void CMonitor::onDisconnect(bool destroy) {
     m_deferInitialCommit         = false;
     m_pendingInitialCursorUpdate = false;
     clearModeRetry();
+    clearDpmsRetry();
+    clearNoDamageFrameTimer();
+    resetScanoutFeedback();
 
     if (!m_enabled || Core::compositor()->m_isShuttingDown)
         return;
@@ -2067,12 +2069,18 @@ uint16_t CMonitor::isDSBlocked(bool full) {
             return reasons;
     }
 
-    // we can't scanout shm buffers, nor yuv, as we don't set the plane's color encoding.
     const auto params = PSURFACE->m_current.buffer->dmabuf();
-    if (!params.success || !PSURFACE->m_current.texture->isDMA() /* dmabuf */ || NFormatUtils::isFormatYUV(params.format)) {
+    if (!params.success || !PSURFACE->m_current.texture->isDMA()) {
         reasons |= DS_BLOCK_DMA;
         if (!full)
             return reasons;
+    } else if (NFormatUtils::isFormatYUV(params.format)) {
+        const auto renderFormats = m_output ? m_output->getRenderFormats() : std::vector<Aquamarine::SDRMFormat>{};
+        if (!isScanoutFormatModifierSupported(renderFormats, params.format, DRM_FORMAT_MOD_INVALID)) {
+            reasons |= DS_BLOCK_DMA;
+            if (!full)
+                return reasons;
+        }
     }
 
     const auto& CM           = PSURFACE->m_colorManagement;
@@ -2092,17 +2100,84 @@ uint16_t CMonitor::isDSBlocked(bool full) {
     return reasons;
 }
 
+bool Monitor::isScanoutFormatModifierSupported(std::span<const Aquamarine::SDRMFormat> formats, uint32_t drmFormat, uint64_t modifier) {
+    for (const auto& fmt : formats) {
+        if (fmt.drmFormat != drmFormat)
+            continue;
+
+        if (modifier == DRM_FORMAT_MOD_INVALID)
+            return true;
+
+        if (std::ranges::contains(fmt.modifiers, modifier))
+            return true;
+    }
+
+    return false;
+}
+
+void CMonitor::updateScanoutFeedbackCandidate(const SP<CWLSurfaceResource>& surface) {
+    if (!surface) {
+        noteScanoutFeedbackMiss();
+        return;
+    }
+
+    const auto currentCandidate = m_scanoutCandidateSurface.lock();
+    if (currentCandidate == surface) {
+        m_scanoutMissFrames = 0;
+        if (m_scanoutCandidateFrames < SCANOUT_FEEDBACK_DEBOUNCE_FRAMES)
+            ++m_scanoutCandidateFrames;
+    } else {
+        if (const auto prevFeedback = m_scanoutFeedbackSurface.lock(); prevFeedback && prevFeedback != surface && Render::renderer())
+            Render::renderer()->setSurfaceScanoutMode(prevFeedback, nullptr);
+        m_scanoutFeedbackSurface.reset();
+        m_scanoutCandidateSurface = surface;
+        m_scanoutCandidateFrames  = 1;
+        m_scanoutMissFrames       = 0;
+    }
+
+    if (m_scanoutCandidateFrames >= SCANOUT_FEEDBACK_DEBOUNCE_FRAMES && m_scanoutFeedbackSurface.lock() != surface && Render::renderer()) {
+        Render::renderer()->setSurfaceScanoutMode(surface, m_self.lock());
+        m_scanoutFeedbackSurface = surface;
+    }
+}
+
+void CMonitor::noteScanoutFeedbackMiss() {
+    if (m_scanoutCandidateSurface.expired() && m_scanoutFeedbackSurface.expired()) {
+        m_scanoutCandidateFrames = 0;
+        m_scanoutMissFrames      = 0;
+        return;
+    }
+
+    ++m_scanoutMissFrames;
+    if (m_scanoutMissFrames >= SCANOUT_FEEDBACK_DEBOUNCE_FRAMES)
+        resetScanoutFeedback();
+}
+
+void CMonitor::resetScanoutFeedback() {
+    if (const auto feedbackSurf = m_scanoutFeedbackSurface.lock(); feedbackSurf && Render::renderer())
+        Render::renderer()->setSurfaceScanoutMode(feedbackSurf, nullptr);
+
+    m_scanoutFeedbackSurface.reset();
+    m_scanoutCandidateSurface.reset();
+    m_scanoutCandidateFrames = 0;
+    m_scanoutMissFrames      = 0;
+}
+
 bool CMonitor::attemptDirectScanout() {
     static const auto PSAME     = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer");
     static const auto PSAMEFIFO = CConfigValue<Config::BOOL>("debug:ds_handle_same_buffer_fifo");
 
     const auto        blockedReason = isDSBlocked();
-    if (blockedReason)
+    if (blockedReason) {
+        noteScanoutFeedbackMiss();
         return false;
+    }
 
     const auto PCANDIDATE = m_solitaryClient.lock();
     const auto PSURFACE   = PCANDIDATE->getSolitaryResource();
     auto       PBUFFER    = PSURFACE->m_current.buffer.m_buffer;
+
+    updateScanoutFeedbackCandidate(PSURFACE);
 
     // #TODO this entire bit needs figuring out, vrr goes down the drain without it
     if (PBUFFER == m_output->state->state().buffer && *PSAME) {
@@ -2144,12 +2219,23 @@ bool CMonitor::attemptDirectScanout() {
     if (m_failedScanout && m_failedScanout->matches(PSURFACE, params.format, params.modifier, params.size, m_tearingState.activelyTearing))
         return false;
 
+    const auto renderFormats = m_output ? m_output->getRenderFormats() : std::vector<Aquamarine::SDRMFormat>{};
+    if (!renderFormats.empty() && !isScanoutFormatModifierSupported(renderFormats, params.format, params.modifier)) {
+        LOG(Log::TRACE, "attemptDirectScanout: skipping unsupported format {} with modifier {}", NFormatUtils::drmFormatToString(params.format),
+            NFormatUtils::drmModifierName(params.modifier));
+        m_failedScanout = SFailedScanoutKey{
+            .surface  = PSURFACE,
+            .format   = params.format,
+            .modifier = params.modifier,
+            .size     = params.size,
+            .tearing  = m_tearingState.activelyTearing,
+        };
+        return false;
+    }
+
     LOG(Log::TRACE, "attemptDirectScanout: surface {:x} passed, will attempt, buffer {} fmt: {} -> {} (mod {})", rc<uintptr_t>(PSURFACE.get()),
         rc<uintptr_t>(PSURFACE->m_current.buffer.m_buffer.get()), NFormatUtils::drmFormatToString(m_drmFormat), NFormatUtils::drmFormatToString(params.format),
         NFormatUtils::drmModifierName(params.modifier));
-
-    // FIXME: make sure the buffer actually follows the available scanout dmabuf formats
-    // and comes from the appropriate device. This may implode on multi-gpu!!
 
     // entering into scanout, so save monitor format
     if (m_lastScanout.expired())
@@ -2351,6 +2437,8 @@ void CMonitor::setDPMS(bool on) {
     if (m_dpmsStatus == on)
         return;
 
+    clearDpmsRetry();
+
     m_dpmsStatus = on;
     m_events.dpmsChanged.emit();
 
@@ -2378,7 +2466,19 @@ void CMonitor::setDPMS(bool on) {
     }
 }
 
+void CMonitor::clearDpmsRetry() {
+    if (!m_dpmsRetryTimer)
+        return;
+
+    m_dpmsRetryTimer->cancel();
+    if (EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(m_dpmsRetryTimer);
+    m_dpmsRetryTimer.reset();
+}
+
 void CMonitor::commitDPMSState(bool state) {
+    clearDpmsRetry();
+
     m_output->state->resetExplicitFences();
     m_output->state->setEnabled(state);
 
@@ -2394,6 +2494,8 @@ void CMonitor::commitDPMSState(bool state) {
                 if (!self)
                     return;
 
+                clearDpmsRetry();
+
                 m_output->state->resetExplicitFences();
                 m_output->state->setEnabled(m_dpmsStatus);
 
@@ -2401,8 +2503,6 @@ void CMonitor::commitDPMSState(bool state) {
                     LOG(Log::ERR, "Couldn't retry committing output {} for DPMS = {}", m_name, m_dpmsStatus);
                     return;
                 }
-
-                m_dpmsRetryTimer.reset();
             },
             nullptr);
         EventLoop::mgr()->addTimer(m_dpmsRetryTimer);
@@ -2953,6 +3053,50 @@ void CMonitor::flushDeferredFrameCallbacks(const Time::steady_tp& when) {
         if (cb)
             cb->send(when);
     }
+}
+
+void CMonitor::scheduleNoDamageFrameTimer(std::chrono::nanoseconds delay) {
+    if (m_noDamageFrameTimer && m_noDamageFrameTimer->armed())
+        return;
+
+    clearNoDamageFrameTimer();
+
+    if (!EventLoop::mgr())
+        return;
+
+    m_noDamageFrameTimer = makeShared<EventLoop::CEventLoopTimer>(
+        delay,
+        [self = m_self](SP<EventLoop::CEventLoopTimer>, void*) {
+            const auto mon = self.lock();
+            if (!mon)
+                return;
+
+            mon->clearNoDamageFrameTimer();
+
+            if (!mon->m_enabled || !mon->m_output || !Core::compositor() || !Core::compositor()->m_sessionActive)
+                return;
+
+            if (mon->m_damage.hasChanged() || mon->m_output->pendingPageFlip())
+                return;
+
+            const auto now               = Time::steadyNow();
+            mon->m_lastNoDamageFrameSent = now;
+            if (Render::renderer())
+                Render::renderer()->sendFrameEventsToMonitor(mon, now);
+            mon->flushDeferredFrameCallbacks(now);
+        },
+        nullptr);
+    EventLoop::mgr()->addTimer(m_noDamageFrameTimer);
+}
+
+void CMonitor::clearNoDamageFrameTimer() {
+    if (!m_noDamageFrameTimer)
+        return;
+
+    m_noDamageFrameTimer->cancel();
+    if (EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(m_noDamageFrameTimer);
+    m_noDamageFrameTimer.reset();
 }
 
 Time::steady_tp CMonitor::predictNextPresentTime(Time::steady_tp now) const {

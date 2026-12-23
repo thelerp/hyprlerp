@@ -6,6 +6,36 @@
 #include "render/Renderer.hpp"
 #include "render/Texture.hpp"
 
+SSurfaceState::~SSurfaceState() {
+    cancelCommitTimer();
+}
+
+SSurfaceState::SSurfaceState(const SSurfaceState& other) :
+    updated(other.updated), rejected(other.rejected), buffer(other.buffer), damage(other.damage), bufferDamage(other.bufferDamage), opaque(other.opaque), input(other.input),
+    inputIsInfinite(other.inputIsInfinite), transform(other.transform), scale(other.scale), size(other.size), bufferSize(other.bufferSize), offset(other.offset),
+    ackedSize(other.ackedSize), callbacks(other.callbacks), presentationFeedbacks(other.presentationFeedbacks), viewport(other.viewport),
+    colorRepresentation(other.colorRepresentation), imageDescriptionId(other.imageDescriptionId), acquire(other.acquire), lockMask(other.lockMask), texture(other.texture),
+    barrierSet(other.barrierSet), barrierWait(other.barrierWait), waitingOnPresentation(other.waitingOnPresentation), pendingTimeout(other.pendingTimeout),
+    commitTimingTarget(other.commitTimingTarget) {
+    if (!other.syncFds.empty()) {
+        syncFds.reserve(other.syncFds.size());
+        for (const auto& fd : other.syncFds) {
+            if (fd.isValid())
+                syncFds.emplace_back(fd.duplicate());
+        }
+    }
+}
+
+SSurfaceState& SSurfaceState::operator=(const SSurfaceState& other) {
+    if (this == &other)
+        return *this;
+
+    cancelCommitTimer();
+    SSurfaceState copy(other);
+    *this = std::move(copy);
+    return *this;
+}
+
 Vector2D SSurfaceState::sourceSize() {
     if UNLIKELY (!texture)
         return {};
@@ -77,6 +107,7 @@ void SSurfaceState::reset() {
 
     // applies only to the buffer that is attached to the surface
     acquire = {};
+    syncFds.clear();
 
     // wl_surface.commit assigns pending ... and clears pending damage.
     damage.clear();
@@ -92,7 +123,7 @@ void SSurfaceState::reset() {
 
     pendingTimeout.reset();
     commitTimingTarget.reset();
-    timer.reset(); // CEventLoopManager::nudgeTimers should handle it eventually
+    cancelCommitTimer();
 }
 
 bool SSurfaceState::isLocked() const {
@@ -100,11 +131,9 @@ bool SSurfaceState::isLocked() const {
 }
 
 bool SSurfaceState::fenceSignaled() const {
-    if (buffer) {
-        for (const auto& fd : buffer->m_syncFds) {
-            if (!fd.isReadable())
-                return false;
-        }
+    for (const auto& fd : syncFds) {
+        if (!fd.isReadable())
+            return false;
     }
 
     if (acquireWaiter && !acquireWaiter->fd.isReadable())
@@ -117,6 +146,16 @@ void SSurfaceState::cancelFenceWaiter() {
     if (acquireWaiter && EventLoop::mgr())
         EventLoop::mgr()->removeReadableWaiter(acquireWaiter);
     acquireWaiter.reset();
+}
+
+void SSurfaceState::cancelCommitTimer() {
+    if (!timer)
+        return;
+
+    timer->cancel();
+    if (EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(timer);
+    timer.reset();
 }
 
 void SSurfaceState::mergeFrom(SSurfaceState& ref) {
