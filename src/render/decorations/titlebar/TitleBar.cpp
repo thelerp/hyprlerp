@@ -232,7 +232,11 @@ eDecorationType CTitleBar::getDecorationType() {
     return DECORATION_CUSTOM;
 }
 
-void CTitleBar::updateWindow(PHLWINDOW) {
+void CTitleBar::updateWindow(PHLWINDOW window) {
+    if (!shown())
+        return;
+    if (window && Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target() && Layout::mgr()->dragController()->target()->window() == window)
+        return;
     damageEntire();
 }
 

@@ -32,6 +32,14 @@ std::string IHyprWindowDecoration::getDisplayName() {
     return "Unknown Decoration";
 }
 
+bool IHyprWindowDecoration::supportsSubtreeCache() const {
+    return false;
+}
+
+std::optional<uint64_t> IHyprWindowDecoration::subtreeCacheHash(PHLMONITOR, float) const {
+    return std::nullopt;
+}
+
 void IHyprWindowDecoration::initializeAnimations() {
     ;
 }

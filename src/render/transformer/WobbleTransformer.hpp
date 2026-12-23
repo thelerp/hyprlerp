@@ -20,8 +20,9 @@ namespace Render {
         virtual int                    priority() const;
         virtual bool                   active() const;
         virtual bool                   blocksDirectScanout() const;
-        virtual CBox                   transformedExtents(const CBox& currentBox) const;
-        virtual CBox                   sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
+        virtual CBox                       transformedExtents(const CBox& currentBox) const;
+        virtual CBox                       sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
+        virtual std::optional<SBoxExtents> inscribedOpaqueInset(const CBox& currentBox) const;
 
         void                           record(const CBox& previous, const CBox& current, std::optional<Vector2D> grabPoint = std::nullopt);
         void                           reset();

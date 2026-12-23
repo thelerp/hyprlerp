@@ -1,4 +1,5 @@
 #include "CHyprDropShadowDecoration.hpp"
+#include "titlebar/TitleBar.hpp"
 #include "../../desktop/view/window/WindowPresentation.hpp"
 
 #include <algorithm>
@@ -110,8 +111,12 @@ void CHyprDropShadowDecoration::damageEntire() {
 
     if (!*PSHADOWSHARP) {
         if (auto winBox = PWINDOW->surfaceLogicalBox(); winBox.has_value()) {
+            Math::SCornerRadii logicalRadii = PWINDOW->presentation().surfaceRounding();
+            const auto         pres         = PWINDOW->presentation().renderPresentation();
+            const float        effectiveA   = (PWINDOW->m_ruleApplicator->opaque().valueOrDefault() ? 1.F : pres.alpha) * pres.fadeAlpha;
+            TitleBarDecor::CTitleBar::expandOpaqueCutout(PWINDOW, effectiveA, *winBox, logicalRadii);
             applyOffset(*winBox);
-            const double inset = std::ceil(sc<double>(PWINDOW->presentation().surfaceRounding().max())) + 2.0;
+            const double inset = std::ceil(sc<double>(logicalRadii.max())) + 2.0;
             if (winBox->width > 2.0 * inset && winBox->height > 2.0 * inset)
                 shadowRegion.subtract(winBox->copy().expand(-inset));
         }

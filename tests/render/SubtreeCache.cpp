@@ -1,6 +1,14 @@
+#include <includes.hpp>
+#include <gtest/gtest.h>
+
+#define private public
+#include <desktop/view/window/Window.hpp>
+#undef private
+
 #include <Compositor.hpp>
 #include <animation/AnimationManager.hpp>
 #include <config/ConfigValue.hpp>
+#include <config/shared/complex/ComplexDataTypes.hpp>
 #include <config/lua/ConfigManager.hpp>
 #include <config/shared/animation/AnimationTree.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
@@ -16,7 +24,10 @@
 #include <render/Texture.hpp>
 #include <render/decorations/DecorationPositioner.hpp>
 #include <render/decorations/IHyprWindowDecoration.hpp>
+#include <render/decorations/titlebar/DecorStyle.hpp>
+#include <render/decorations/titlebar/TitleBar.hpp>
 #include <render/pass/TransformedWindowPassElement.hpp>
+#include <fullscreen/FullscreenController.hpp>
 #include <protocols/types/Buffer.hpp>
 
 #include <aquamarine/allocator/Swapchain.hpp>
@@ -28,6 +39,21 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+
+namespace TitleBarDecor {
+    struct STitleBarTestAccess {
+        static void settle(CTitleBar& bar, float roll, float hover, float focus, const CHyprColor& col) {
+            bar.m_sampleDue = false;
+            bar.m_appColor  = col;
+            bar.m_above     = roll > 0.F;
+            bar.m_roll->setValueAndWarp(roll);
+            bar.m_reveal->setValueAndWarp(0.F);
+            bar.m_hover->setValueAndWarp(hover);
+            bar.m_focus->setValueAndWarp(focus);
+            bar.m_color->setValueAndWarp(col);
+        }
+    };
+}
 
 namespace Render {
     namespace {
@@ -657,6 +683,177 @@ namespace Render {
         Config::animationTree() = std::move(prevAnimTree);
         Config::mgr()           = std::move(prevConfig);
         Config::watcher()       = std::move(prevWatcher);
+        if (Config::mgr())
+            CConfigValueBase::flushCaches();
+        Core::compositor() = std::move(prevCompositor);
+        Event::bus()       = std::move(prevBus);
+    }
+
+    TEST(SubtreeCache, TitleBarSubtreeCacheKeyHitsOnStaticStateAndInvalidatesOnChange) {
+        auto prevBus        = std::move(Event::bus());
+        auto prevCompositor = std::move(Core::compositor());
+        auto prevWatcher    = std::move(Config::watcher());
+        auto prevConfig     = std::move(Config::mgr());
+        auto prevAnimations = std::move(Animation::mgr());
+        auto prevAnimTree   = std::move(Config::animationTree());
+        auto prevCoreComp   = std::move(PROTO::compositor);
+        auto prevDecoPos    = std::move(Render::decorationPositioner());
+        auto prevFS         = std::move(Fullscreen::controller());
+
+        std::unique_ptr<wl_display, decltype(&wl_display_destroy)> display(wl_display_create(), wl_display_destroy);
+        ASSERT_TRUE(display);
+
+        std::array<int, 2> sockets = {-1, -1};
+        ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
+        Hyprutils::OS::CFileDescriptor serverFd{sockets[0]};
+        Hyprutils::OS::CFileDescriptor clientFd{sockets[1]};
+        wl_client*                     client = wl_client_create(display.get(), serverFd.get());
+        ASSERT_NE(client, nullptr);
+        (void)serverFd.take();
+
+        Event::bus()                      = makeUnique<Event::CEventBus>();
+        Core::compositor()                = makeUnique<Core::CCompositor>(true);
+        Core::compositor()->m_wlDisplay   = display.get();
+        Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(display.get());
+        Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()                     = makeUnique<Config::Lua::CConfigManager>();
+        CConfigValueBase::flushCaches();
+        Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
+        Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
+        PROTO::compositor              = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "subtree-titlebar-test");
+        Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
+        Fullscreen::controller()       = makeUnique<Fullscreen::CFullscreenController>();
+        TitleBarDecor::Style::init();
+
+        *CConfigValue<Config::BOOL>("decoration:lerp_titlebars:enabled").ptr()                           = true;
+        *sc<Config::CCornersData*>(CConfigValue<Config::IComplexConfigValue>("decoration:rounding").ptr()) = Config::CCornersData{12};
+        TitleBarDecor::Style::reloaded();
+
+        auto monitor     = makeShared<Monitor::CMonitor>(makeShared<CSubtreeStubOutput>());
+        monitor->m_self  = monitor;
+        monitor->m_scale = 1.0F;
+
+        auto resources = makeShared<CSceneResources>(PHLMONITORREF{monitor});
+        auto window    = Desktop::View::CWindow::create(makeUnique<Desktop::View::CWaylandBackend>(nullptr));
+        auto surf      = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(client, 6, 2));
+        surf->m_self   = surf;
+        window->wlSurface()->assign(surf, window);
+        window->m_monitor  = monitor;
+        window->m_isMapped = true;
+        window->setBox(CBox{100, 100, 600, 400});
+        window->finishAnimation();
+        const_cast<Desktop::View::CWindowMetadata&>(window->metadata()).updateTitle("Initial Title");
+
+        auto titleBar = makeShared<TitleBarDecor::CTitleBar>(window);
+        window->presentation().addDecoration(titleBar);
+
+        // CTitleBar opts into subtree caching in canCacheSubtree().
+        {
+            CRenderContext ctx;
+            ASSERT_TRUE(ctx.begin(resources));
+            auto pass = makeUnique<CRenderPass>();
+            pass->add(makeUnique<CBlurFlagPassElement>(false, false));
+            CTransformedWindowPassElement el{CTransformedWindowPassElement::SData{
+                .pass   = std::move(pass),
+                .window = window,
+            }};
+            EXPECT_TRUE(el.canCacheSubtree(ctx));
+            ctx.reset();
+        }
+
+        // Pending initial app-color sample bypasses cache so paint() runs sample().
+        EXPECT_FALSE(titleBar->subtreeCacheHash(monitor, 1.0F).has_value());
+
+        // Settled rolled-out bar produces a deterministic hash invariant to drag translation.
+        const CHyprColor opaqueBg{0.15F, 0.16F, 0.18F, 1.0F};
+        TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 1.0F, 0.0F, 1.0F, opaqueBg);
+        const auto hashBase = titleBar->subtreeCacheHash(monitor, 1.0F);
+        ASSERT_TRUE(hashBase.has_value());
+        EXPECT_EQ(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+
+        window->setBox(CBox{350, 240, 600, 400});
+        window->finishAnimation();
+        EXPECT_EQ(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+
+        // State mutations must invalidate the hash.
+        const_cast<Desktop::View::CWindowMetadata&>(window->metadata()).updateTitle("Updated Title");
+        const auto hashTitle = titleBar->subtreeCacheHash(monitor, 1.0F);
+        ASSERT_TRUE(hashTitle.has_value());
+        EXPECT_NE(*hashTitle, *hashBase);
+        const_cast<Desktop::View::CWindowMetadata&>(window->metadata()).updateTitle("Initial Title");
+
+        EXPECT_NE(titleBar->subtreeCacheHash(monitor, 0.85F), hashBase);
+
+        monitor->m_scale = 1.5F;
+        EXPECT_NE(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+        monitor->m_scale = 1.0F;
+
+        TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 1.0F, 0.5F, 1.0F, opaqueBg);
+        EXPECT_NE(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+
+        TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 1.0F, 0.0F, 0.2F, opaqueBg);
+        EXPECT_NE(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+
+        TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 0.5F, 0.0F, 1.0F, opaqueBg);
+        EXPECT_NE(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+
+        window->setBox(CBox{350, 240, 720, 400});
+        window->finishAnimation();
+        TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 1.0F, 0.0F, 1.0F, opaqueBg);
+        EXPECT_NE(titleBar->subtreeCacheHash(monitor, 1.0F), hashBase);
+
+        // Opaque rolled-out titlebar expands shadow cutout and restores uniform top radii.
+        {
+            CBox               cutoutBox{350, 240, 720, 400};
+            Math::SCornerRadii radii{0.F, 0.F, 12.F, 12.F};
+            EXPECT_TRUE(TitleBarDecor::CTitleBar::expandOpaqueCutout(window, 1.0F, cutoutBox, radii));
+            EXPECT_DOUBLE_EQ(cutoutBox.y, 240.0 - TitleBarDecor::Style::height());
+            EXPECT_DOUBLE_EQ(cutoutBox.height, 400.0 + TitleBarDecor::Style::height());
+            EXPECT_FLOAT_EQ(radii.topLeft, 12.F);
+            EXPECT_FLOAT_EQ(radii.topRight, 12.F);
+            EXPECT_FLOAT_EQ(radii.bottomRight, 12.F);
+            EXPECT_FLOAT_EQ(radii.bottomLeft, 12.F);
+        }
+
+        // Translucent window alpha or translucent titlebar color must NOT expand cutout.
+        {
+            CBox               cutoutBox{350, 240, 720, 400};
+            Math::SCornerRadii radii{0.F, 0.F, 12.F, 12.F};
+            EXPECT_FALSE(TitleBarDecor::CTitleBar::expandOpaqueCutout(window, 0.85F, cutoutBox, radii));
+            EXPECT_DOUBLE_EQ(cutoutBox.y, 240.0);
+            EXPECT_FLOAT_EQ(radii.topLeft, 0.F);
+        }
+        {
+            TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 1.0F, 0.0F, 1.0F, CHyprColor{0.15F, 0.16F, 0.18F, 0.7F});
+            CBox               cutoutBox{350, 240, 720, 400};
+            Math::SCornerRadii radii{0.F, 0.F, 12.F, 12.F};
+            EXPECT_FALSE(TitleBarDecor::CTitleBar::expandOpaqueCutout(window, 1.0F, cutoutBox, radii));
+        }
+        // Rolled-up titlebar (!above) must NOT expand cutout.
+        {
+            TitleBarDecor::STitleBarTestAccess::settle(*titleBar, 0.0F, 0.0F, 1.0F, opaqueBg);
+            CBox               cutoutBox{350, 240, 720, 400};
+            Math::SCornerRadii radii{0.F, 0.F, 12.F, 12.F};
+            EXPECT_FALSE(TitleBarDecor::CTitleBar::expandOpaqueCutout(window, 1.0F, cutoutBox, radii));
+        }
+
+        window->presentation().removeDecoration(titleBar.get());
+        titleBar.reset();
+        window->wlSurface()->unassign();
+        window.reset();
+        resources.reset();
+        monitor.reset();
+        surf.reset();
+        wl_display_destroy_clients(display.get());
+
+        TitleBarDecor::Style::exit();
+        Fullscreen::controller()       = std::move(prevFS);
+        Render::decorationPositioner() = std::move(prevDecoPos);
+        PROTO::compositor              = std::move(prevCoreComp);
+        Animation::mgr()               = std::move(prevAnimations);
+        Config::animationTree()        = std::move(prevAnimTree);
+        Config::mgr()                  = std::move(prevConfig);
+        Config::watcher()              = std::move(prevWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
         Core::compositor() = std::move(prevCompositor);

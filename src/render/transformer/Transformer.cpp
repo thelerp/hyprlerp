@@ -47,6 +47,10 @@ CBox IWindowTransformer::transformBoxForDamage(const CBox& currentBox) const {
     return transformedExtents(currentBox);
 }
 
+std::optional<SBoxExtents> IWindowTransformer::inscribedOpaqueInset(const CBox&) const {
+    return std::nullopt;
+}
+
 void IWindowTransformer::amendTransformedRenderData(CRenderContext& ctx, const CBox& currentBox, SMotionBlurData* pMotionBlurData,
                                                     const Render::SWindowRenderPresentation& presentation) {
     ;

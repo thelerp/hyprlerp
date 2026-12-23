@@ -16,14 +16,18 @@
 #include <vector>
 
 namespace TitleBarDecor {
+    struct STitleBarTestAccess;
+
     class CTitleBar : public IHyprWindowDecoration {
       public:
+        friend struct STitleBarTestAccess;
         explicit CTitleBar(PHLWINDOW window);
 
         static bool                wanted(PHLWINDOW window);
         static bool                hiddenFor(PHLWINDOW window);
         static bool                forcedFor(PHLWINDOW window);
         static CTitleBar*          of(PHLWINDOW window);
+        static bool                expandOpaqueCutout(PHLWINDOW window, float windowAlpha, CBox& box, Math::SCornerRadii& radii);
 
         SDecorationPositioningInfo getPositioningInfo() override;
         void                       onPositioningReply(const SDecorationPositioningReply& reply) override;
@@ -35,8 +39,11 @@ namespace TitleBarDecor {
         eDecorationLayer           getDecorationLayer() override;
         uint64_t                   getDecorationFlags() override;
         std::string                getDisplayName() override;
+        bool                       supportsSubtreeCache() const override;
+        std::optional<uint64_t>    subtreeCacheHash(PHLMONITOR monitor, float alpha) const override;
 
         bool                       above() const;
+        double                     opaqueBarHeight(float windowAlpha) const;
         bool                       onBar(const Vector2D& pos) const;
         bool                       revealsAt(const Vector2D& pos) const;
         int                        buttonAt(const Vector2D& pos) const;

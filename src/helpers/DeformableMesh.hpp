@@ -27,6 +27,7 @@ class CDeformableMesh {
     void                           advance(const Hyprutils::Animation::SSpringCurve& spring, std::chrono::duration<float> elapsed);
 
     bool                           stable(float positionEpsilon, float velocityEpsilon) const;
+    Vector2D                       maxAbsDisplacement() const;
     CBox                           transformedExtents(const CBox& box) const;
     CBox                           sourceBoxForOutput(const CBox& box, const CBox& outputBox) const;
     std::vector<SMeshRenderVertex> verticesForBox(const CBox& box, const CBox& outputBox, const Vector2D& textureSize, double displacementScale = 1.0,

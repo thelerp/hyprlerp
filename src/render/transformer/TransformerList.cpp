@@ -66,6 +66,25 @@ CBox CWindowTransformerList::transformBoxForDamage(const CBox& currentBox) const
     return box;
 }
 
+std::optional<SBoxExtents> CWindowTransformerList::inscribedOpaqueInset(const CBox& currentBox) const {
+    SBoxExtents total{};
+    for (auto const& transformer : m_transformers) {
+        if (!transformer->active())
+            continue;
+
+        const auto inset = transformer->inscribedOpaqueInset(currentBox);
+        if (!inset.has_value())
+            return std::nullopt;
+
+        total.topLeft.x += std::max(0.0, inset->topLeft.x);
+        total.topLeft.y += std::max(0.0, inset->topLeft.y);
+        total.bottomRight.x += std::max(0.0, inset->bottomRight.x);
+        total.bottomRight.y += std::max(0.0, inset->bottomRight.y);
+    }
+
+    return total;
+}
+
 void CWindowTransformerList::preWindowRender(CRenderContext& ctx, CSurfacePassElement::SRenderData* pRenderData) const {
     for (auto const& transformer : m_transformers) {
         if (transformer->active())

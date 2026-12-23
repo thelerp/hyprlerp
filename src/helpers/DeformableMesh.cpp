@@ -116,6 +116,15 @@ bool CDeformableMesh::stable(float positionEpsilon, float velocityEpsilon) const
     return true;
 }
 
+Vector2D CDeformableMesh::maxAbsDisplacement() const {
+    Vector2D maxDisplacement;
+    for (const auto& p : m_points) {
+        maxDisplacement.x = std::max(maxDisplacement.x, std::abs(p.displacement.x));
+        maxDisplacement.y = std::max(maxDisplacement.y, std::abs(p.displacement.y));
+    }
+    return maxDisplacement;
+}
+
 CBox CDeformableMesh::transformedExtents(const CBox& box) const {
     if (m_points.empty())
         return box;

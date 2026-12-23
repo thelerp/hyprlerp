@@ -226,10 +226,9 @@ namespace TitleBarDecor {
                     BAR->damageEntire();
             }),
             // Never call alterZOrder() here: its synthetic pointer move recurses into title-bar drags.
+            // Click focus is raised here; other hard focus reasons are already raised in FocusState.
             events.window.active.listen([](PHLWINDOW w, Desktop::eFocusReason reason) {
-                if (w &&
-                    ((static_cast<uint32_t>(reason) & static_cast<uint32_t>(Desktop::FOCUS_REASON_CLICK)) || reason == Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW ||
-                     reason == Desktop::FOCUS_REASON_KEYBIND || reason == Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD))
+                if (w && (static_cast<uint32_t>(reason) & static_cast<uint32_t>(Desktop::FOCUS_REASON_CLICK)))
                     Desktop::windowState()->raise(w);
                 animateWindow(g_state->active.lock());
                 animateWindow(w);

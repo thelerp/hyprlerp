@@ -1,6 +1,8 @@
 #include <render/transformer/TransformerList.hpp>
 #include <render/Context.hpp>
 #include <render/WindowRenderPresentation.hpp>
+#include <render/pass/TransformedWindowPassElement.hpp>
+#include <helpers/DeformableMesh.hpp>
 
 #include <gtest/gtest.h>
 
@@ -207,4 +209,170 @@ TEST(Render, transformerListPresentationIgnoresResolvedPresence) {
 
     EXPECT_EQ(ACTIVE->m_presentation, ABSENTCOPY);
     EXPECT_EQ(ACTIVE->m_amendCount, 2);
+}
+
+namespace {
+    class CTestConservativeInsetTransformer : public Render::IWindowTransformer {
+      public:
+        CTestConservativeInsetTransformer(int priority, std::optional<SBoxExtents> inset, bool active = true) :
+            m_priority(priority), m_inset(inset), m_active(active) {
+            ;
+        }
+
+        Render::SWindowTransformBuffer transform(Render::CRenderContext&, const Render::SWindowTransformBuffer& in, const Render::SWindowTransformContext&) override {
+            return in;
+        }
+        int priority() const override {
+            return m_priority;
+        }
+        bool active() const override {
+            return m_active;
+        }
+        std::optional<SBoxExtents> inscribedOpaqueInset(const CBox&) const override {
+            return m_inset;
+        }
+
+      private:
+        int                        m_priority = 0;
+        std::optional<SBoxExtents> m_inset;
+        bool                       m_active = true;
+    };
+
+    class COpaqueStubPassElement : public IPassElement {
+      public:
+        explicit COpaqueStubPassElement(CRegion region) : m_region(std::move(region)) {
+            ;
+        }
+        bool needsLiveBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        bool needsPrecomputeBlur(Render::CRenderContext&) override {
+            return false;
+        }
+        CRegion opaqueRegion(Render::CRenderContext&) override {
+            return m_region;
+        }
+        const char* passName() override {
+            return "COpaqueStubPassElement";
+        }
+        ePassElementType type() override {
+            return EK_CUSTOM;
+        }
+
+      private:
+        CRegion m_region;
+    };
+}
+
+TEST(Render, transformerListInscribedOpaqueInsetConservativeRules) {
+    // Empty list yields zero inset.
+    {
+        Render::CWindowTransformerList list;
+        const auto                     inset = list.inscribedOpaqueInset({0, 0, 400, 300});
+        ASSERT_TRUE(inset.has_value());
+        EXPECT_EQ(inset->topLeft, Vector2D(0, 0));
+        EXPECT_EQ(inset->bottomRight, Vector2D(0, 0));
+    }
+
+    // Active default/unknown transformer returns nullopt so nothing is ever over-culled.
+    {
+        Render::CWindowTransformerList list;
+        list.emplace<CTestRegionTransformer>(10, 5.0);
+        EXPECT_FALSE(list.inscribedOpaqueInset({0, 0, 400, 300}).has_value());
+    }
+
+    // Chained conservative transformers sum their per-edge insets; inactive ones are skipped.
+    {
+        Render::CWindowTransformerList list;
+        list.emplace<CTestConservativeInsetTransformer>(10, SBoxExtents{.topLeft = {12, 8}, .bottomRight = {12, 8}});
+        list.emplace<CTestConservativeInsetTransformer>(20, SBoxExtents{.topLeft = {0, 4}, .bottomRight = {15, 0}});
+        list.emplace<CTestConservativeInsetTransformer>(30, std::nullopt, false);
+
+        const auto inset = list.inscribedOpaqueInset({0, 0, 400, 300});
+        ASSERT_TRUE(inset.has_value());
+        EXPECT_DOUBLE_EQ(inset->topLeft.x, 12.0);
+        EXPECT_DOUBLE_EQ(inset->topLeft.y, 12.0);
+        EXPECT_DOUBLE_EQ(inset->bottomRight.x, 27.0);
+        EXPECT_DOUBLE_EQ(inset->bottomRight.y, 8.0);
+
+        // Adding an active unknown transformer invalidates the entire chain.
+        list.emplace<CTestConservativeInsetTransformer>(40, std::nullopt, true);
+        EXPECT_FALSE(list.inscribedOpaqueInset({0, 0, 400, 300}).has_value());
+    }
+}
+
+TEST(Render, deformableMeshMaxAbsDisplacementAndErodeOpaqueRegion) {
+    CDeformableMesh mesh(8);
+    EXPECT_EQ(mesh.maxAbsDisplacement(), Vector2D(0, 0));
+
+    mesh.onPositionUpdate(CBox{100, 100, 400, 300}, CBox{125, 110, 400, 300}, 1.0F);
+    const Vector2D disp = mesh.maxAbsDisplacement();
+    EXPECT_GT(disp.x, 0.0);
+    EXPECT_GT(disp.y, 0.0);
+
+    // Base opaque region with 12px corner notches (simulating rounded corners).
+    CRegion base{CBox{100, 100, 400, 300}};
+    base.subtract(CBox{100, 100, 12, 12});
+    base.subtract(CBox{488, 100, 12, 12});
+    base.subtract(CBox{100, 388, 12, 12});
+    base.subtract(CBox{488, 388, 12, 12});
+
+    const SBoxExtents inset{
+        .topLeft     = {std::ceil(disp.x) + 2.0, std::ceil(disp.y) + 2.0},
+        .bottomRight = {std::ceil(disp.x) + 2.0, std::ceil(disp.y) + 2.0},
+    };
+    const CRegion eroded = CTransformedWindowPassElement::erodeOpaqueRegion(base, inset);
+    EXPECT_FALSE(eroded.empty());
+
+    // Every point in eroded must be at least inset away from all 4 outer edges and all 4 corner cutouts.
+    const CBox ext = eroded.copy().getExtents();
+    EXPECT_GE(ext.x, 100.0 + inset.topLeft.x);
+    EXPECT_GE(ext.y, 100.0 + inset.topLeft.y);
+    EXPECT_LE(ext.x + ext.w, 500.0 - inset.bottomRight.x);
+    EXPECT_LE(ext.y + ext.h, 400.0 - inset.bottomRight.y);
+    EXPECT_TRUE(eroded.copy().intersect(CBox{100.0, 100.0, 12.0 + inset.topLeft.x, 12.0 + inset.topLeft.y}).empty());
+
+    // Collapsing inset yields an empty region.
+    const CRegion collapsed = CTransformedWindowPassElement::erodeOpaqueRegion(base, SBoxExtents{.topLeft = {250, 10}, .bottomRight = {250, 10}});
+    EXPECT_TRUE(collapsed.empty());
+}
+
+TEST(Render, transformedWindowOpaqueRegionRejectsTranslucentBlurredOrRotated) {
+    Render::CRenderContext ctx;
+
+    auto makePass = [] {
+        auto pass = makeUnique<Render::CRenderPass>();
+        pass->add(makeUnique<COpaqueStubPassElement>(CRegion{CBox{100, 100, 400, 300}}));
+        return pass;
+    };
+
+    // Rotated window must return empty opaque region.
+    {
+        CBox rotBox{100, 100, 400, 300};
+        rotBox.rot = 0.25F;
+        CTransformedWindowPassElement el{CTransformedWindowPassElement::SData{
+            .pass       = makePass(),
+            .currentBox = rotBox,
+        }};
+        EXPECT_TRUE(el.opaqueRegion(ctx).empty());
+    }
+
+    // Blurred or translucent window must return empty opaque region.
+    {
+        CTransformedWindowPassElement blurred{CTransformedWindowPassElement::SData{
+            .pass       = makePass(),
+            .currentBox = CBox{100, 100, 400, 300},
+            .blur       = true,
+        }};
+        EXPECT_TRUE(blurred.opaqueRegion(ctx).empty());
+
+        Render::SWindowRenderPresentation fading;
+        fading.fadeAlpha = 0.8F;
+        CTransformedWindowPassElement translucent{CTransformedWindowPassElement::SData{
+            .pass                  = makePass(),
+            .currentBox            = CBox{100, 100, 400, 300},
+            .workspacePresentation = fading,
+        }};
+        EXPECT_TRUE(translucent.opaqueRegion(ctx).empty());
+    }
 }

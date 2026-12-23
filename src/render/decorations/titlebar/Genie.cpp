@@ -152,7 +152,8 @@ namespace {
         return best;
     }
 
-    CBox appendMesh(std::vector<SMeshRenderVertex>& out, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target, const Vector2D& output) {
+    CBox appendMesh(std::vector<SMeshRenderVertex>& out, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target, const CBox& snapBox,
+                    const Vector2D& output) {
         if (!pose.visible())
             return {};
 
@@ -162,6 +163,7 @@ namespace {
         constexpr double SILHOUETTE_PAD = 2.0; // encloses max cosine-chord sagitta across 24 strips; clipped smoothly by genieEdgeA
         const double     INV_OX         = 1.0 / output.x;
         const double     INV_OY         = 1.0 / output.y;
+        const double     INV_SH         = 1.0 / std::max(1.0, snapBox.h);
         const double     colT0          = (source.x - frame.x) / frame.w;
         const double     colT1          = (source.x + source.w - frame.x) / frame.w;
 
@@ -176,7 +178,7 @@ namespace {
                 .x0   = std::lerp(E.left, E.right, colT0) - SILHOUETTE_PAD,
                 .x1   = std::lerp(E.left, E.right, colT1) + SILHOUETTE_PAD,
                 .yPos = E.screenY * INV_OY,
-                .vUv  = Y * INV_OY,
+                .vUv  = (Y - snapBox.y) * INV_SH,
             };
         }
 
@@ -209,33 +211,35 @@ namespace {
     }
 
     Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieWarpData computeGenieWarp(const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& target,
-                                                                                     const Vector2D& output) {
+                                                                                     const CBox& snapBox, const Vector2D& output) {
         const double invOx   = 1.0 / std::max(1.0, output.x);
         const double invSpan = 1.0 / std::max(1.0, pose.funnelSpan);
-        const double baseY   = pose.topFrameY - pose.frameY * pose.yScale;
-        const double sSlope  = (pose.downward ? 1.0 : -1.0) * (output.y * pose.yScale) * invSpan;
+        const double baseY   = pose.topFrameY + (snapBox.y - pose.frameY) * pose.yScale;
+        const double sSlope  = (pose.downward ? 1.0 : -1.0) * (snapBox.h * pose.yScale) * invSpan;
         const double sOffset = (pose.downward ? (baseY - pose.funnelOrigin) : (pose.funnelOrigin - baseY)) * invSpan;
         return {
-            .enabled  = true,
-            .sSlope   = sc<float>(sSlope),
-            .sOffset  = sc<float>(sOffset),
-            .bend     = sc<float>(pose.bend),
-            .frameX0  = sc<float>(frame.x * invOx),
-            .frameX1  = sc<float>((frame.x + frame.w) * invOx),
-            .targetX0 = sc<float>(target.x * invOx),
-            .targetX1 = sc<float>((target.x + target.w) * invOx),
-            .boundU0  = sc<float>(source.x * invOx),
-            .boundU1  = sc<float>((source.x + source.w) * invOx),
+            .enabled   = true,
+            .sSlope    = sc<float>(sSlope),
+            .sOffset   = sc<float>(sOffset),
+            .bend      = sc<float>(pose.bend),
+            .frameX0   = sc<float>(frame.x * invOx),
+            .frameX1   = sc<float>((frame.x + frame.w) * invOx),
+            .targetX0  = sc<float>(target.x * invOx),
+            .targetX1  = sc<float>((target.x + target.w) * invOx),
+            .boundU0   = sc<float>(source.x * invOx),
+            .boundU1   = sc<float>((source.x + source.w) * invOx),
+            .snapU0    = sc<float>(snapBox.x * invOx),
+            .snapUInvW = sc<float>(output.x / std::max(1.0, snapBox.w)),
         };
     }
 
-    CRegion computeGenieOpaqueRegion(const SGeniePose& pose, const CBox& opaqueBox, const CBox& frame, const CBox& target, const Vector2D& output,
+    CRegion computeGenieOpaqueRegion(const SGeniePose& pose, const CBox& opaqueBox, const CBox& frame, const CBox& target, const CBox& snapBox, const Vector2D& output,
                                      const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur) {
         if (opaqueBox.empty() || !pose.visible() || pose.yScale <= 0.05 || frame.w <= 1.0)
             return {};
 
-        const double padX = genieBlur.enabled ? (0.55 * (std::abs(genieBlur.velX) + std::abs(genieBlur.velXPinch)) * output.x + 8.0) : 4.0;
-        const double padY = genieBlur.enabled ? (0.55 * std::abs(genieBlur.velY) * output.y + 8.0) : 4.0;
+        const double padX = genieBlur.enabled ? (0.55 * (std::abs(genieBlur.velX) + std::abs(genieBlur.velXPinch)) * snapBox.w + 8.0) : 4.0;
+        const double padY = genieBlur.enabled ? (0.55 * std::abs(genieBlur.velY) * snapBox.h + 8.0) : 4.0;
         const double sx0  = opaqueBox.x + padX;
         const double sx1  = opaqueBox.x + opaqueBox.w - padX;
         const double sy0  = std::max(pose.visY0 + 2.0, opaqueBox.y + padY);
@@ -276,11 +280,11 @@ namespace {
     class CGeniePass : public IPassElement {
       public:
         CGeniePass(SP<Render::IFramebuffer> snapshot, SP<bool> mipsReady, const SGeniePose& pose, const CBox& source, const CBox& frame, const CBox& opaqueBox, const CBox& target,
-                   const Vector2D& output, const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
-            m_snapshot(std::move(snapshot)), m_mipsReady(std::move(mipsReady)), m_genieBlur(genieBlur), m_genieWarp(computeGenieWarp(pose, source, frame, target, output)),
+                   const CBox& snapBox, const Vector2D& output, const Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData& genieBlur, bool privateContent) :
+            m_snapshot(std::move(snapshot)), m_mipsReady(std::move(mipsReady)), m_genieBlur(genieBlur), m_genieWarp(computeGenieWarp(pose, source, frame, target, snapBox, output)),
             m_private(privateContent) {
-            m_bounds       = appendMesh(m_vertices, pose, source, frame, target, output).intersection({0, 0, output.x, output.y});
-            m_opaqueRegion = computeGenieOpaqueRegion(pose, opaqueBox, frame, target, output, genieBlur);
+            m_bounds       = appendMesh(m_vertices, pose, source, frame, target, snapBox, output).intersection({0, 0, output.x, output.y});
+            m_opaqueRegion = computeGenieOpaqueRegion(pose, opaqueBox, frame, target, snapBox, output, genieBlur);
         }
 
         std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
@@ -443,9 +447,12 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
     if (!curPose.visible())
         return;
 
-    const auto                                                      W = m_window.lock();
+    const auto W       = m_window.lock();
+    const CBox SNAPBOX = (m_snapshot && m_snapshot->m_snapshotLogicalBox && m_snapshot->m_snapshotLogicalBox->w > 0.0 && m_snapshot->m_snapshotLogicalBox->h > 0.0) ?
+        *m_snapshot->m_snapshotLogicalBox :
+        CBox{0.0, 0.0, MONITOR->m_size.x, MONITOR->m_size.y};
     Render::GL::CHyprOpenGLImpl::STextureRenderData::SGenieBlurData genieBlur;
-    if (m_config && Style::minimizeExposure() > 0 && MONITOR->m_size.x > 0.0 && MONITOR->m_size.y > 0.0) {
+    if (m_config && Style::minimizeExposure() > 0 && MONITOR->m_size.x > 0.0 && MONITOR->m_size.y > 0.0 && SNAPBOX.w > 0.0 && SNAPBOX.h > 0.0) {
         const auto  CURVE   = Animation::mgr()->getBezier(m_progress->getBezierName());
         const float DUR_MS  = std::max(1.F, m_config->internalSpeed * 100.F);
         const float PHASE   = std::clamp(m_progress->getPercent() + Animation::mgr()->presentationLeadMsFor(MONITOR) / DUR_MS, 0.F, 1.F);
@@ -460,30 +467,29 @@ void CGenie::paint(Render::CRenderContext& ctx) const {
         const auto   earPose  = computePose(m_source, m_frame, m_target, EARLIEST);
         const double TRAIL_PX = maxCornerTravelPx(curPose, earPose, m_source, m_frame, m_target, MONITOR->m_scale);
         if (TRAIL_PX >= 3.0) {
-            const Vector2D OUT       = MONITOR->m_size;
-            const double   maxY      = 56.0 / OUT.y;
-            const double   maxX      = 40.0 / OUT.x;
-            const double   sampleY   = std::lerp(curPose.visY0, curPose.visY1, curPose.downward ? 0.85 : 0.15);
-            const auto     rowCur    = rowEdges(curPose, m_frame, m_target, sampleY);
-            const auto     rowEar    = rowEdges(earPose, m_frame, m_target, sampleY);
-            const double   velY      = std::clamp((rowCur.screenY - rowEar.screenY) / OUT.y, -maxY, maxY);
-            const double   midCur    = 0.5 * (rowCur.left + rowCur.right);
-            const double   midEar    = 0.5 * (rowEar.left + rowEar.right);
-            const double   halfCur   = std::max(8.0, 0.5 * (rowCur.right - rowCur.left));
-            const double   halfEar   = std::max(8.0, 0.5 * (rowEar.right - rowEar.left));
-            const double   xScale    = std::clamp(m_frame.w / (2.0 * halfCur), 1.0, 3.0);
-            const double   velX      = std::clamp((midCur - midEar) * xScale / OUT.x, -maxX, maxX);
-            const double   velXPinch = std::clamp((halfCur - halfEar) * xScale / OUT.x, -maxX, maxX);
+            const double maxY      = 56.0 / SNAPBOX.h;
+            const double maxX      = 40.0 / SNAPBOX.w;
+            const double sampleY   = std::lerp(curPose.visY0, curPose.visY1, curPose.downward ? 0.85 : 0.15);
+            const auto   rowCur    = rowEdges(curPose, m_frame, m_target, sampleY);
+            const auto   rowEar    = rowEdges(earPose, m_frame, m_target, sampleY);
+            const double velY      = std::clamp((rowCur.screenY - rowEar.screenY) / SNAPBOX.h, -maxY, maxY);
+            const double midCur    = 0.5 * (rowCur.left + rowCur.right);
+            const double midEar    = 0.5 * (rowEar.left + rowEar.right);
+            const double halfCur   = std::max(8.0, 0.5 * (rowCur.right - rowCur.left));
+            const double halfEar   = std::max(8.0, 0.5 * (rowEar.right - rowEar.left));
+            const double xScale    = std::clamp(m_frame.w / (2.0 * halfCur), 1.0, 3.0);
+            const double velX      = std::clamp((midCur - midEar) * xScale / SNAPBOX.w, -maxX, maxX);
+            const double velXPinch = std::clamp((halfCur - halfEar) * xScale / SNAPBOX.w, -maxX, maxX);
 
             genieBlur.enabled   = true;
-            genieBlur.uvRect    = {m_source.x / OUT.x, m_source.y / OUT.y, m_source.w / OUT.x, m_source.h / OUT.y};
+            genieBlur.uvRect    = {(m_source.x - SNAPBOX.x) / SNAPBOX.w, (m_source.y - SNAPBOX.y) / SNAPBOX.h, m_source.w / SNAPBOX.w, m_source.h / SNAPBOX.h};
             genieBlur.velY      = sc<float>(velY);
             genieBlur.velX      = sc<float>(velX);
             genieBlur.velXPinch = sc<float>(velXPinch);
         }
     }
     Render::IHyprRenderer::addPassElement(ctx,
-                                          makeUnique<CGeniePass>(m_snapshot, m_mipsReady, curPose, m_source, m_frame, m_opaqueBox, m_target, MONITOR->m_size, genieBlur,
+                                          makeUnique<CGeniePass>(m_snapshot, m_mipsReady, curPose, m_source, m_frame, m_opaqueBox, m_target, SNAPBOX, MONITOR->m_size, genieBlur,
                                                                  m_private || (W && W->m_ruleApplicator->noScreenShare().valueOrDefault())));
 }
 

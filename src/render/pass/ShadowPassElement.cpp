@@ -1,6 +1,7 @@
 #include "ShadowPassElement.hpp"
 #include "../Context.hpp"
 #include "../decorations/CHyprDropShadowDecoration.hpp"
+#include "../decorations/titlebar/TitleBar.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/view/window/Window.hpp"
 #include "../../desktop/view/window/WindowPresentation.hpp"
@@ -43,10 +44,12 @@ std::optional<CBox> CShadowPassElement::hollowInterior(Render::CRenderContext& c
     if (!WINDOWBOX.has_value())
         return std::nullopt;
 
-    CBox innerBox = WINDOWBOX.value();
+    CBox               innerBox     = WINDOWBOX.value();
+    Math::SCornerRadii logicalRadii = PWINDOW->presentation().surfaceRounding();
+    TitleBarDecor::CTitleBar::expandOpaqueCutout(PWINDOW, m_data.a, innerBox, logicalRadii);
     innerBox.translate(m_data.presentation.workspaceOffset + m_data.presentation.floatingOffset - ctx.m_data.pMonitor->m_position);
 
-    const double inset = std::ceil(sc<double>(PWINDOW->presentation().surfaceRounding().max())) + 2.0;
+    const double inset = std::ceil(sc<double>(logicalRadii.max())) + 2.0;
     if (innerBox.width <= 2.0 * inset || innerBox.height <= 2.0 * inset)
         return std::nullopt;
 

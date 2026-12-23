@@ -6,6 +6,7 @@ namespace Render {
 }
 
 #include <any>
+#include <optional>
 #include "../../defines.hpp"
 #include "../../helpers/math/Math.hpp"
 #include "DecorationPositioner.hpp"
@@ -65,6 +66,9 @@ class IHyprWindowDecoration {
     virtual uint64_t                   getDecorationFlags();
 
     virtual std::string                getDisplayName();
+
+    virtual bool                       supportsSubtreeCache() const;
+    virtual std::optional<uint64_t>    subtreeCacheHash(PHLMONITOR monitor, float alpha) const;
 
     virtual void                       initializeAnimations();
     virtual void                       updateState();

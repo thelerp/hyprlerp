@@ -16,6 +16,7 @@
 #include "../../../protocols/core/Compositor.hpp"
 #include "../../../protocols/core/Subcompositor.hpp"
 #include "../../../workspace/HLWorkspace.hpp"
+#include "../../BackdropHash.hpp"
 #include "../../Renderer.hpp"
 #include "../../pass/RectPassElement.hpp"
 #include "../../pass/TexPassElement.hpp"
@@ -424,6 +425,117 @@ bool CTitleBar::overFullscreen(PHLMONITOR monitor) const {
     const auto w = m_window.lock();
     return validMapped(w) && Fullscreen::controller()->getFullscreenModes(w).internal == Fullscreen::FSMODE_FULLSCREEN && w->m_monitor == monitor && w->m_workspace &&
         w->m_workspace->visible() && (m_reveal->value() > 0 || m_reveal->goal() > 0);
+}
+
+bool CTitleBar::supportsSubtreeCache() const {
+    return true;
+}
+
+double CTitleBar::opaqueBarHeight(float windowAlpha) const {
+    if (!Style::bars() || !above() || !decorated())
+        return 0.0;
+    const auto w = m_window.lock();
+    if (!w || (Fullscreen::controller() && Fullscreen::controller()->getFullscreenModes(w).internal == Fullscreen::FSMODE_FULLSCREEN))
+        return 0.0;
+    const auto color = m_color ? m_color->value() : Style::system();
+    if (color.a * windowAlpha < 0.999F)
+        return 0.0;
+    const double h = Style::height() * m_roll->value();
+    return h > 0.0 ? h : 0.0;
+}
+
+bool CTitleBar::expandOpaqueCutout(PHLWINDOW window, float windowAlpha, CBox& box, Math::SCornerRadii& radii) {
+    const auto bar = of(window);
+    if (!bar)
+        return false;
+    const double barH = bar->opaqueBarHeight(windowAlpha);
+    if (barH <= 0.0)
+        return false;
+    const auto fullRadii = window->presentation().rounding();
+    if (barH < std::max(fullRadii.topLeft, fullRadii.topRight))
+        return false;
+    box.y -= barH;
+    box.height += barH;
+    radii.topLeft  = fullRadii.topLeft;
+    radii.topRight = fullRadii.topRight;
+    return true;
+}
+
+std::optional<uint64_t> CTitleBar::subtreeCacheHash(PHLMONITOR monitor, float a) const {
+    namespace BH = Render::BackdropHash;
+
+    if (!monitor)
+        return std::nullopt;
+
+    const auto w = m_window.lock();
+    if (!validMapped(w))
+        return std::nullopt;
+
+    const bool barsEnabled = Style::bars();
+    const bool isDeco      = decorated();
+    const bool isFS        = Fullscreen::controller() && Fullscreen::controller()->getFullscreenModes(w).internal == Fullscreen::FSMODE_FULLSCREEN;
+
+    uint64_t   h = 0x5449544c45424152ULL;
+    BH::mix(h, (barsEnabled ? 1ULL : 0ULL) | (isDeco ? 2ULL : 0ULL) | (isFS ? 4ULL : 0ULL));
+
+    if (!barsEnabled || !isDeco || isFS)
+        return h;
+
+    // Bypass cache whenever an app-color sample is pending so paint() runs sample() and schedules cooldown retries.
+    if (m_sampleDue)
+        return std::nullopt;
+
+    const auto targetColor = m_appColor.value_or(Style::system());
+    if (m_color && !(m_color->goal() == targetColor))
+        return std::nullopt;
+
+    const bool  isAbove = above();
+    const float reveal  = m_reveal ? m_reveal->value() : 0.F;
+    const bool  away    = !isAbove && reveal <= 0.F;
+    BH::mix(h, (isAbove ? 1ULL : 0ULL) | (away ? 2ULL : 0ULL));
+    if (away)
+        return h;
+
+    BH::mixFloat(h, m_roll ? m_roll->value() : 0.F);
+    BH::mixFloat(h, reveal);
+    BH::mixFloat(h, m_hover ? m_hover->value() : 0.F);
+    BH::mixFloat(h, m_focus ? m_focus->value() : 0.F);
+    BH::mixColor(h, m_color ? m_color->value() : targetColor);
+    BH::mixColor(h, targetColor);
+    BH::mixFloat(h, a);
+    BH::mixFloat(h, monitor->m_scale);
+
+    const auto bar = barBox();
+    BH::mixDouble(h, bar.w);
+    BH::mixDouble(h, bar.h);
+
+    const auto radii = w->presentation().rounding();
+    BH::mixFloat(h, radii.topLeft);
+    BH::mixFloat(h, radii.topRight);
+    BH::mixFloat(h, w->presentation().roundingPower());
+
+    BH::mixDouble(h, Style::height());
+    BH::mix(h, sc<uint64_t>(Style::buttons()));
+    BH::mix(h, Style::buttonsRight() ? 1ULL : 0ULL);
+    BH::mixDouble(h, Style::button());
+    BH::mixDouble(h, Style::glyphScale());
+    BH::mixDouble(h, Style::gap());
+    BH::mixDouble(h, Style::inset());
+
+    const auto ink = Style::inkOn(targetColor);
+    BH::mixColor(h, ink.text);
+    for (const auto& btnColor : ink.buttons)
+        BH::mixColor(h, btnColor);
+
+    BH::mixString(h, w->metadata().title());
+    const auto font = Style::font();
+    BH::mixString(h, font.family);
+    BH::mix(h, sc<uint64_t>(font.points));
+    BH::mix(h, sc<uint64_t>(font.weight));
+    const bool animatingW = w->sizeAnimation() && w->sizeAnimation()->isBeingAnimated();
+    BH::mix(h, animatingW ? 1ULL : 0ULL);
+
+    return h;
 }
 
 void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, const Render::SWindowRenderPresentation& presentation) {

@@ -69,6 +69,24 @@ CBox CMotionBlurTransformer::transformBoxForDamage(const CBox& currentBox) const
     return damaged;
 }
 
+std::optional<SBoxExtents> CMotionBlurTransformer::inscribedOpaqueInset(const CBox&) const {
+    const auto STATE = state(false);
+    if (!STATE)
+        return SBoxExtents{};
+
+    if (std::abs(STATE->previous.w - STATE->current.w) > 1e-3 || std::abs(STATE->previous.h - STATE->current.h) > 1e-3)
+        return std::nullopt;
+
+    const Vector2D delta = STATE->current.pos() - STATE->previous.pos();
+    if (std::abs(delta.x) < 1e-3 && std::abs(delta.y) < 1e-3)
+        return SBoxExtents{};
+
+    return SBoxExtents{
+        .topLeft     = {std::ceil(std::max(0.0, -delta.x)) + 2.0, std::ceil(std::max(0.0, -delta.y)) + 2.0},
+        .bottomRight = {std::ceil(std::max(0.0, delta.x)) + 2.0, std::ceil(std::max(0.0, delta.y)) + 2.0},
+    };
+}
+
 void CMotionBlurTransformer::amendTransformedRenderData(CRenderContext& ctx, const CBox& currentBox, SMotionBlurData* pMotionBlurData,
                                                         const Render::SWindowRenderPresentation& presentation) {
     if (!pMotionBlurData)

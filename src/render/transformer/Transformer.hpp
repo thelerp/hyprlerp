@@ -5,6 +5,7 @@
 #include "../Framebuffer.hpp"
 #include "../pass/SurfacePassElement.hpp"
 
+#include <optional>
 #include <vector>
 
 namespace EventLoop {
@@ -64,7 +65,8 @@ namespace Render {
         virtual bool                   allocatesOutputBuffer() const;
         virtual CBox                   transformedExtents(const CBox& currentBox) const;
         virtual CBox                   sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
-        virtual CBox                   transformBoxForDamage(const CBox& currentBox) const;
+        virtual CBox                       transformBoxForDamage(const CBox& currentBox) const;
+        virtual std::optional<SBoxExtents> inscribedOpaqueInset(const CBox& currentBox) const;
 
         // called by Hyprland before a window main pass is started.
         virtual void preWindowRender(CRenderContext& ctx, CSurfacePassElement::SRenderData* pRenderData);

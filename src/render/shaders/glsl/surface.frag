@@ -76,7 +76,7 @@ uniform int   motionSamples;
 #if USE_GENIE_WARP
 uniform vec3 genieWarpFunnel;
 uniform vec4 genieWarpEdges;
-uniform vec2 genieWarpBounds;
+uniform vec4 genieWarpBounds;
 #endif
 
 #if USE_GENIE_BLUR
@@ -130,7 +130,8 @@ void main() {
     float genieFw    = max(fwidth(genieRawU), 1e-5);
     float genieEdgeA = smoothstep(genieWarpBounds.x - genieFw * 0.5, genieWarpBounds.x + genieFw * 0.5, genieRawU) *
         (1.0 - smoothstep(genieWarpBounds.y - genieFw * 0.5, genieWarpBounds.y + genieFw * 0.5, genieRawU));
-    vec2  texUV = vec2(clamp(genieRawU, genieWarpBounds.x, genieWarpBounds.y), v_texcoord.y);
+    float genieTexU = (clamp(genieRawU, genieWarpBounds.x, genieWarpBounds.y) - genieWarpBounds.z) * genieWarpBounds.w;
+    vec2  texUV     = vec2(clamp(genieTexU, 0.0, 1.0), v_texcoord.y);
 #else
     vec2  texUV = v_texcoord;
 #endif
@@ -256,7 +257,23 @@ void main() {
     vec2 blurUV = v_texcoord * uvSize + uvOffset;
 #endif
     bool  hasBlurShapes = blurShapeCount > 0;
-    float shapeCoverage = hasBlurShapes ? blurShapeCoverage(gl_FragCoord.xy) : 1.0;
+    int   bestShapeIdx  = -1;
+    float minShapeSd    = 1e9;
+    float shapeCoverage = 1.0;
+    bool  hasPreShape   = false;
+    if (hasBlurShapes) {
+#if !USE_MIRROR
+        if (pixColor.a < 0.9999) {
+            shapeCoverage = blurShapeCoverageAndBest(gl_FragCoord.xy, bestShapeIdx, minShapeSd);
+            hasPreShape   = true;
+        } else {
+            shapeCoverage = 0.0;
+        }
+#else
+        shapeCoverage = blurShapeCoverageAndBest(gl_FragCoord.xy, bestShapeIdx, minShapeSd);
+        hasPreShape   = true;
+#endif
+    }
 #if USE_LIQUID_FINISH
     float liquidScale = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     vec2  liquidUV    = blurUV * liquidScale;
@@ -322,7 +339,7 @@ void main() {
     float pixBlurBgAlpha  = (1.0 - pixColor.a) * pixBlurAlphaMask * blurredPixAlpha;
 #if USE_LIQUID_FINISH
     if (pixBlurBgAlpha > 1e-4) {
-        cachedLiquidCol = liquidEffect(blurredBG, liquidUV, liquidDx, liquidDy);
+        cachedLiquidCol = liquidEffectWithShape(blurredBG, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd);
         hasCachedLiquid = true;
         pixColor += cachedLiquidCol * pixBlurBgAlpha;
     }
@@ -404,7 +421,7 @@ void main() {
         float mirrorBlurBgAlpha  = (1.0 - mirrorColor.a) * mirrorBlurAlphaMask * blurredMirrorAlpha;
 #if USE_LIQUID_FINISH
         if (mirrorBlurBgAlpha > 1e-4) {
-            vec4 blurredMirrorColor = hasCachedLiquid ? cachedLiquidCol : liquidEffect(blurredBG, liquidUV, liquidDx, liquidDy);
+            vec4 blurredMirrorColor = hasCachedLiquid ? cachedLiquidCol : liquidEffectWithShape(blurredBG, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd);
             mirrorColor += blurredMirrorColor * mirrorBlurBgAlpha;
         }
 #else

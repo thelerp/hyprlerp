@@ -328,12 +328,13 @@ namespace {
     TEST_F(CPassOcclusionTest, PartialDamageOnUncachedLiveBlurExpandsToFullVisibleBlurRegion) {
         Render::CRenderContext ctx;
         initContext(ctx);
-        Render::CRenderPass pass;
 
+        Render::CRenderPass pass;
         auto                bgRec   = makeShared<SPassRecord>();
         auto                blurRec = makeShared<SPassRecord>();
 
-        // Partial damage on an uncached live-blurred strip must expand to the full visible blur region + halo.
+        // On cache miss, uncached live blur must expand to the full visible blur region + 1.5*R+8 halo
+        // so direct-composite buffers are never halo-contaminated across partial damage boundaries.
         pass.add(makeUnique<CRecordingPassElement>(CBox{0, 0, 1000, 1000}, CRegion{}, false, bgRec));
         pass.add(makeUnique<CRecordingPassElement>(CBox{100, 850, 800, 100}, CRegion{}, true, blurRec));
 
@@ -341,10 +342,42 @@ namespace {
 
         ASSERT_TRUE(bgRec->drawn);
         ASSERT_TRUE(blurRec->drawn);
-        CRegion expectedBg{CBox{85, 835, 830, 130}};
+        // blurRadius = 10 -> 1.5*10 + 8 = 23px halo around [100, 850, 800, 100] -> [77, 827, 846, 146]
+        CRegion expectedBg{CBox{77, 827, 846, 146}};
         CRegion expectedBlur{CBox{100, 850, 800, 100}};
         EXPECT_TRUE(expectedBg.subtract(bgRec->damage).empty());
         EXPECT_TRUE(expectedBlur.subtract(result).empty());
+        EXPECT_TRUE(expectedBlur.copy().subtract(ctx.m_data.finalDamage).empty());
+    }
+
+    TEST_F(CPassOcclusionTest, StackedUncachedLiveBlurExpandsFullVisibleRegionsWithoutContamination) {
+        m_monitor->m_size            = {1200, 1000};
+        m_monitor->m_transformedSize = {1200, 1000};
+
+        Render::CRenderContext ctx;
+        initContext(ctx);
+
+        Render::CRenderPass pass;
+        auto                bgRec    = makeShared<SPassRecord>();
+        auto                lowerRec = makeShared<SPassRecord>();
+        auto                upperRec = makeShared<SPassRecord>();
+
+        // Back-to-front: background -> lower blur [100, 100, 1000, 800] -> upper blur [200, 200, 800, 600].
+        // Small 20x20 input damage at center must expand both uncached blur layers to their full visible boxes.
+        pass.add(makeUnique<CRecordingPassElement>(CBox{0, 0, 1200, 1000}, CRegion{}, false, bgRec));
+        pass.add(makeUnique<CRecordingPassElement>(CBox{100, 100, 1000, 800}, CRegion{}, true, lowerRec));
+        pass.add(makeUnique<CRecordingPassElement>(CBox{200, 200, 800, 600}, CRegion{}, true, upperRec));
+
+        pass.render(ctx, CRegion{CBox{590, 490, 20, 20}});
+
+        ASSERT_TRUE(bgRec->drawn);
+        ASSERT_TRUE(lowerRec->drawn);
+        ASSERT_TRUE(upperRec->drawn);
+
+        EXPECT_TRUE((CRegion{CBox{100, 100, 1000, 800}}.subtract(ctx.m_data.finalDamage).empty()));
+        EXPECT_TRUE((CRegion{CBox{200, 200, 800, 600}}.subtract(upperRec->damage).empty()));
+        EXPECT_TRUE((CRegion{CBox{100, 100, 1000, 800}}.subtract(lowerRec->damage).empty()));
+        EXPECT_TRUE((CRegion{CBox{77, 77, 1046, 846}}.subtract(bgRec->damage).empty()));
     }
 
     TEST_F(CPassOcclusionTest, PartialDamageOnCachedLiveBlurStaysPartialAndBackdropHashIsInvariant) {

@@ -210,17 +210,33 @@ void TitleBarDecor::Pointer::move(const Vector2D& pos, Event::SCallbackInfo& inf
         return;
     }
 
-    if (const auto w = st.dragging.lock()) {
-        if (!std::ranges::contains(st.held, BTN_LEFT) || !validMapped(w)) {
-            st.dragging.reset();
-        } else if ((pos - st.dragStart).size() >= 4.0) {
-            if (!Fullscreen::controller()->isFullscreen(w) || w->isFloating()) {
-                if (const auto bar = CTitleBar::of(w))
-                    bar->placeUnderGrab(pos);
-                Layout::mgr()->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
+    const auto isDragging = [] { return Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target(); };
+
+    if (!isDragging()) {
+        if (const auto w = st.dragging.lock()) {
+            if (!std::ranges::contains(st.held, BTN_LEFT) || !validMapped(w)) {
+                st.dragging.reset();
+            } else if ((pos - st.dragStart).size() >= 4.0) {
+                if (!Fullscreen::controller()->isFullscreen(w) || w->isFloating()) {
+                    if (const auto bar = CTitleBar::of(w))
+                        bar->placeUnderGrab(pos);
+                    Layout::mgr()->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
+                }
+                st.dragging.reset();
             }
-            st.dragging.reset();
         }
+    }
+
+    if (isDragging()) {
+        if (st.hovered.lock() || st.overButtons) {
+            st.hover(nullptr, false);
+            settle();
+        }
+        if (st.waiting.lock())
+            wait(nullptr);
+        st.armed = -1;
+        st.dragging.reset();
+        return;
     }
 
     const auto window  = windowAt(pos);

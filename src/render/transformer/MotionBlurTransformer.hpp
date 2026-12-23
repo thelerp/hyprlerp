@@ -14,8 +14,9 @@ namespace Render {
         virtual int                       priority() const;
         virtual bool                      active() const;
         virtual bool                      allocatesOutputBuffer() const;
-        virtual CBox                      sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
-        virtual CBox                      transformBoxForDamage(const CBox& currentBox) const;
+        virtual CBox                       sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
+        virtual CBox                       transformBoxForDamage(const CBox& currentBox) const;
+        virtual std::optional<SBoxExtents> inscribedOpaqueInset(const CBox& currentBox) const;
         virtual void                      amendTransformedRenderData(CRenderContext& ctx, const CBox& currentBox, SMotionBlurData* pMotionBlurData,
                                                                      const Render::SWindowRenderPresentation& presentation);
 

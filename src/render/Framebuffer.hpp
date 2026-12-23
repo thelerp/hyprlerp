@@ -4,8 +4,10 @@
 #include "../helpers/Format.hpp"
 #include "Texture.hpp"
 #include "../helpers/cm/ColorManagement.hpp"
+#include <hyprutils/math/Box.hpp>
 #include <cstdint>
 #include <drm_fourcc.h>
+#include <optional>
 
 class CHLBufferReference;
 
@@ -37,8 +39,9 @@ namespace Render {
         }
         virtual void detachStencil() {}
 
-        Vector2D     m_size;
-        DRMFormat    m_drmFormat = DRM_FORMAT_INVALID;
+        Vector2D            m_size;
+        DRMFormat           m_drmFormat = DRM_FORMAT_INVALID;
+        std::optional<CBox> m_snapshotLogicalBox;
 
       protected:
         virtual bool                        internalAlloc(int w, int h, DRMFormat format = DRM_FORMAT_ARGB8888) = 0;

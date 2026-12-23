@@ -744,6 +744,122 @@ TEST(ShadowNinePatch, BuildsEightPerimeterQuadsWithZeroInteriorWhenCutout) {
     EXPECT_EQ(fullVerts, 54uz); // 9 quads * 6 verts
 }
 
+TEST(ShadowNinePatch, AsymmetricOffsetAndNonUniformCutoutMatchReferenceAndClipHollow) {
+    const float boxW          = 448.0F;
+    const float boxH          = 348.0F;
+    const float range         = 24.0F;
+    const float radius        = 12.0F;
+    const float roundingPower = 2.0F;
+    const int   shadowPower   = 3;
+
+    // Base texture key is purely a function of (range, radius, roundingPower, shadowPower)
+    // and stays identical regardless of shadow:offset or cutout asymmetry.
+    const Render::GL::SShadowNinePatchKey baseKey{
+        .rangeQ         = sc<int32_t>(std::lround(range * 16.0F)),
+        .radiusQ        = sc<int32_t>(std::lround(radius * 16.0F)),
+        .roundingPowerQ = sc<int32_t>(std::lround(roundingPower * 100.0F)),
+        .shadowPower    = shadowPower,
+        .hasCutout      = false,
+        .cutoutInsetQ   = 0,
+        .cutoutRadiusQ  = 0,
+    };
+
+    int                        tileSize = 0;
+    int                        texSize  = 0;
+    const std::vector<uint8_t> pixels   = Render::GL::rasterizeShadowNinePatch(baseKey, tileSize, texSize);
+    ASSERT_GT(tileSize, 0);
+    ASSERT_EQ(texSize, 2 * tileSize + 1);
+
+    const std::array<Render::GL::SShadowNinePatchCutout, 3> cases = {
+        // Non-zero vertical shadow:offset = (0, 12) with uniform radii
+        Render::GL::SShadowNinePatchCutout{
+            .enabled       = true,
+            .topLeft       = {24.0, 12.0},
+            .bottomRight   = {424.0, 312.0},
+            .radii         = {12.F, 12.F, 12.F, 12.F},
+            .roundingPower = roundingPower,
+        },
+        // Large offset = (8, 20) exposing part of the 9-patch center strip below the cutout
+        Render::GL::SShadowNinePatchCutout{
+            .enabled       = true,
+            .topLeft       = {16.0, 4.0},
+            .bottomRight   = {416.0, 304.0},
+            .radii         = {12.F, 12.F, 12.F, 12.F},
+            .roundingPower = roundingPower,
+        },
+        // Non-uniform cutout radii (e.g. rolled-up or translucent titlebar: top=0, bottom=12)
+        Render::GL::SShadowNinePatchCutout{
+            .enabled       = true,
+            .topLeft       = {24.0, 52.0},
+            .bottomRight   = {424.0, 324.0},
+            .radii         = {0.F, 0.F, 12.F, 12.F},
+            .roundingPower = roundingPower,
+        },
+    };
+
+    const float invS = 1.0F / sc<float>(texSize);
+    for (const auto& cutout : cases) {
+        const CBox hollow = Render::GL::computeShadowCutoutHollowBox(cutout);
+        EXPECT_GT(hollow.width, 0.0);
+        EXPECT_GT(hollow.height, 0.0);
+
+        std::array<Render::GL::SShadowNinePatchVertex, 216> verts{};
+        const size_t vertCount = Render::GL::buildShadowNinePatchQuadsWithHollow(boxW, boxH, tileSize, texSize, hollow, verts);
+        ASSERT_GT(vertCount, 0uz);
+        ASSERT_EQ(vertCount % 6uz, 0uz);
+
+        // No emitted quad may overlap the strict hollow interior.
+        for (size_t i = 0; i < vertCount; i += 6) {
+            float minX = boxW, maxX = 0.0F, minY = boxH, maxY = 0.0F;
+            for (size_t k = 0; k < 6; ++k) {
+                minX = std::min(minX, verts[i + k].x * boxW);
+                maxX = std::max(maxX, verts[i + k].x * boxW);
+                minY = std::min(minY, verts[i + k].y * boxH);
+                maxY = std::max(maxY, verts[i + k].y * boxH);
+            }
+            const bool overlapsHollow = (minX < sc<float>(hollow.x + hollow.width) - 1e-3F) && (maxX > sc<float>(hollow.x) + 1e-3F) &&
+                (minY < sc<float>(hollow.y + hollow.height) - 1e-3F) && (maxY > sc<float>(hollow.y) + 1e-3F);
+            EXPECT_FALSE(overlapsHollow) << "quad " << (i / 6) << " overlaps hollow interior";
+        }
+
+        // Sample across the entire shadow box and verify every pixel matches analytical evaluation.
+        auto sampleQuadAt = [&](float px, float py, float& outU, float& outV) -> bool {
+            for (size_t i = 0; i < vertCount; i += 6) {
+                const float x0 = verts[i + 0].x * boxW;
+                const float y0 = verts[i + 0].y * boxH;
+                const float x1 = verts[i + 5].x * boxW;
+                const float y1 = verts[i + 5].y * boxH;
+                if (px >= x0 && px <= x1 && py >= y0 && py <= y1 && x1 > x0 && y1 > y0) {
+                    const float tx = (px - x0) / (x1 - x0);
+                    const float ty = (py - y0) / (y1 - y0);
+                    outU           = verts[i + 0].u + (verts[i + 5].u - verts[i + 0].u) * tx;
+                    outV           = verts[i + 0].v + (verts[i + 5].v - verts[i + 0].v) * ty;
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        for (int y = 0; y < sc<int>(boxH); y += 7) {
+            for (int x = 0; x < sc<int>(boxW); x += 7) {
+                const float px        = sc<float>(x) + 0.5F;
+                const float py        = sc<float>(y) + 0.5F;
+                const float expected  = Render::GL::evaluateShadowNinePatchWithCutout(px, py, boxW, boxH, range, radius, roundingPower, shadowPower, cutout);
+                float       u         = 0.0F;
+                float       v         = 0.0F;
+                const bool  covered   = sampleQuadAt(px, py, u, v);
+                if (!covered) {
+                    EXPECT_FLOAT_EQ(expected, 0.0F) << "uncovered pixel (" << px << "," << py << ") had non-zero shadow";
+                    continue;
+                }
+                const float sampled = Render::GL::pointInShadowCutout(px, py, cutout) ? 0.0F : sampleNinePatchBilinear(pixels, texSize, u, v);
+                EXPECT_NEAR(sampled, expected, 1.0F / 255.0F + 1e-4F) << "mismatch at (" << px << "," << py << ")";
+            }
+        }
+    }
+    (void)invS;
+}
+
 TEST(ShaderSpecialization, ShadowSurfaceAndInnerGlowCompileCleanly) {
     glslang_initialize_process();
 

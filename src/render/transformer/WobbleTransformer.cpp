@@ -146,6 +146,16 @@ CBox CWobbleTransformer::sourceBoxForOutput(const CBox& outputBox, const CBox& i
     return m_mesh.sourceBoxForOutput(inputBox, outputBox).expand(WOBBLE_EXTENTS_PADDING).intersection(inputBox);
 }
 
+std::optional<SBoxExtents> CWobbleTransformer::inscribedOpaqueInset(const CBox&) const {
+    if (!active())
+        return SBoxExtents{};
+
+    const Vector2D maxDisp = m_mesh.maxAbsDisplacement();
+    const double   padX    = std::ceil(maxDisp.x) + 2.0;
+    const double   padY    = std::ceil(maxDisp.y) + 2.0;
+    return SBoxExtents{.topLeft = {padX, padY}, .bottomRight = {padX, padY}};
+}
+
 void CWobbleTransformer::record(const CBox& previous, const CBox& current, std::optional<Vector2D> grabPoint) {
     const auto PWINDOW = m_window.lock();
     if (!shouldEnable(PWINDOW)) {

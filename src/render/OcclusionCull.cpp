@@ -8,6 +8,7 @@
 #include "../overview/MissionControl.hpp"
 #include "../output/Monitor.hpp"
 #include "../workspace/HLWorkspace.hpp"
+#include "decorations/titlebar/TitleBar.hpp"
 
 #include <cmath>
 
@@ -15,7 +16,8 @@ using namespace Desktop::View;
 
 namespace {
     bool isWorkspaceFullscreenWindow(const PHLWINDOW& w) {
-        return Fullscreen::controller()->isFullscreen(w) && !(w->isFloating() && Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
+        return Fullscreen::controller() && Fullscreen::controller()->isFullscreen(w) &&
+            !(w->isFloating() && Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_MAXIMIZED));
     }
 }
 
@@ -99,7 +101,9 @@ void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& 
         if (!pres.opaque() && !above->m_ruleApplicator->RGBX().valueOrDefault())
             continue;
 
-        CBox aboveBox = above->getWindowMainSurfaceBox();
+        CBox               aboveBox     = above->getWindowMainSurfaceBox();
+        Math::SCornerRadii logicalRadii = pres.surfaceRounding();
+        TitleBarDecor::CTitleBar::expandOpaqueCutout(above, 1.F, aboveBox, logicalRadii);
         aboveBox.translate(wsOffset - m->m_position).scale(m->m_scale).round();
         if (wsSliding)
             aboveBox.expand(-1.0);
@@ -107,7 +111,7 @@ void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& 
             continue;
 
         CRegion    opaqueAbove{aboveBox};
-        const auto r = (pres.surfaceRounding() * m->m_scale).clamped(aboveBox.size());
+        const auto r = (logicalRadii * m->m_scale).clamped(aboveBox.size());
         subtractRoundedCorners(opaqueAbove, aboveBox, r);
 
         pixelDamage.subtract(opaqueAbove);
