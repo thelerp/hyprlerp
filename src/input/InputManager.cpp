@@ -57,6 +57,7 @@
 #include "../layout/LayoutManager.hpp"
 
 #include "../event/EventBus.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 
 #include "../render/Renderer.hpp"
 #include "trackpad/TrackpadGestures.hpp"
@@ -127,6 +128,12 @@ CInputManager::CInputManager() {
 }
 
 CInputManager::~CInputManager() {
+    if (m_pendingMotion.flushSeq != 0 && EventLoop::mgr()) {
+        EventLoop::mgr()->removeDoLater(m_pendingMotion.flushSeq);
+        m_pendingMotion.flushSeq = 0;
+    }
+    m_pendingMotion = {};
+
     m_constraints.clear();
     m_keyboards.clear();
     m_pointers.clear();
@@ -139,10 +146,8 @@ CInputManager::~CInputManager() {
 }
 
 void CInputManager::onMouseMoved(IPointer::SMotionEvent e) {
-    static auto PNOACCEL = CConfigValue<Config::BOOL>("input:force_no_accel");
-
-    Vector2D    delta   = e.delta;
-    Vector2D    unaccel = e.unaccel;
+    Vector2D delta   = e.delta;
+    Vector2D unaccel = e.unaccel;
 
     if (e.device) {
         if (e.device->m_isTouchpad) {
@@ -157,42 +162,88 @@ void CInputManager::onMouseMoved(IPointer::SMotionEvent e) {
         }
     }
 
-    const auto DELTA = *PNOACCEL == 1 ? unaccel : delta;
-
-    if (e.mouse)
-        recheckMouseWarpOnMouseInput();
-
     // an interactive move or resize is an exclusive grab, so don't feed relative motion to the window being
     // dragged. a pointer-locked game would otherwise pan its camera from the drag itself.
-    if (!Layout::mgr()->dragController()->target())
+    const bool dragging = Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target();
+    if (!dragging && PROTO::relativePointer)
         PROTO::relativePointer->sendRelativeMotion(sc<uint64_t>(e.timeMs) * 1000, delta, unaccel);
-    Pointer::mgr()->move(DELTA);
 
-    if (PROTO::inputCapture->isCaptured())
+    if (!m_pendingMotion.pending) {
+        m_pendingMotion.pending      = true;
+        m_pendingMotion.delta        = delta;
+        m_pendingMotion.unaccel      = unaccel;
+        m_pendingMotion.latestTimeMs = e.timeMs;
+        m_pendingMotion.mouse        = e.mouse;
+        m_pendingMotion.device       = e.device;
+    } else {
+        m_pendingMotion.delta += delta;
+        m_pendingMotion.unaccel += unaccel;
+        m_pendingMotion.latestTimeMs = e.timeMs;
+        m_pendingMotion.mouse        = m_pendingMotion.mouse || e.mouse;
+        if (e.device)
+            m_pendingMotion.device = e.device;
+    }
+
+    if (m_pendingMotion.flushSeq == 0) {
+        if (EventLoop::mgr()) {
+            m_pendingMotion.flushSeq = EventLoop::mgr()->doLater([this] {
+                m_pendingMotion.flushSeq = 0;
+                flushPendingMotion();
+            });
+        } else {
+            flushPendingMotion();
+        }
+    }
+}
+
+void CInputManager::flushPendingMotion() {
+    if (m_pendingMotion.flushSeq != 0) {
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeDoLater(m_pendingMotion.flushSeq);
+        m_pendingMotion.flushSeq = 0;
+    }
+
+    if (!m_pendingMotion.pending)
         return;
 
-    const auto prevCursorFloored = m_lastCursorPosFloored;
-    mouseMoveUnified(e.timeMs, false, e.mouse);
+    const auto pending = std::exchange(m_pendingMotion, {});
+
+    static auto PNOACCEL = CConfigValue<Config::BOOL>("input:force_no_accel");
+    const auto  DELTA    = *PNOACCEL == 1 ? pending.unaccel : pending.delta;
+
+    if (pending.mouse)
+        recheckMouseWarpOnMouseInput();
+
+    Pointer::mgr()->move(DELTA);
+    Pointer::mgr()->flushPendingCursorMoves();
+
+    if (PROTO::inputCapture && PROTO::inputCapture->isCaptured())
+        return;
+
+    const auto prevCursorFixed = m_lastCursorPosFixed;
+    mouseMoveUnified(pending.latestTimeMs, false, pending.mouse);
 
     m_lastCursorMovement.reset();
 
     m_lastInputTouch  = false;
     m_lastInputTablet = false;
 
-    if (e.mouse)
+    if (pending.mouse)
         m_lastMousePos = Pointer::mgr()->untransformedPosition();
 
-    if (m_lastCursorPosFloored != prevCursorFloored)
+    if (m_lastCursorPosFixed != prevCursorFixed)
         Seat::mgr()->sendPointerFrame();
 }
 
 void CInputManager::onMouseWarp(IPointer::SMotionAbsoluteEvent e) {
+    flushPendingMotion();
+
     if (e.mouse)
         recheckMouseWarpOnMouseInput();
 
     Pointer::mgr()->warpAbsolute(e.absolute, e.device, e.output);
 
-    const auto prevCursorFloored = m_lastCursorPosFloored;
+    const auto prevCursorFixed = m_lastCursorPosFixed;
     mouseMoveUnified(e.timeMs, false, e.mouse);
 
     m_lastCursorMovement.reset();
@@ -203,16 +254,21 @@ void CInputManager::onMouseWarp(IPointer::SMotionAbsoluteEvent e) {
     if (e.mouse)
         m_lastMousePos = Pointer::mgr()->untransformedPosition();
 
-    if (m_lastCursorPosFloored != prevCursorFloored)
+    if (m_lastCursorPosFixed != prevCursorFixed)
         Seat::mgr()->sendPointerFrame();
 }
 
 void CInputManager::simulateMouseMovement() {
+    flushPendingMotion();
     m_lastCursorPosFloored = m_lastCursorPosFloored - Vector2D(1, 1); // hack: force the mouseMoveUnified to report without making this a refocus.
+    m_lastCursorPosFixed.x -= 256;
+    m_lastCursorPosFixed.y -= 256;
     mouseMoveUnified(Time::millis(Time::steadyNow()));
 }
 
 void CInputManager::sendMotionEventsToFocused() {
+    flushPendingMotion();
+
     if (!Desktop::focusState()->surface() || isConstrained())
         return;
 
@@ -271,17 +327,19 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     if (Core::compositor()->m_isShuttingDown)
         return;
 
-    Vector2D const mouseCoords        = overridePos.value_or(getMouseCoordsInternal());
-    auto const     MOUSECOORDSFLOORED = mouseCoords.floor();
+    Vector2D const    mouseCoords        = overridePos.value_or(getMouseCoordsInternal());
+    auto const        MOUSECOORDSFLOORED = mouseCoords.floor();
+    SWlFixedPos const mouseCoordsFixed   = {.x = wl_fixed_from_double(mouseCoords.x), .y = wl_fixed_from_double(mouseCoords.y)};
 
     if (g_pMissionControl && g_pMissionControl->handlesInput() && !g_pMissionControl->isPointOnDock(mouseCoords)) {
         m_lastCursorPosFloored = MOUSECOORDSFLOORED;
+        m_lastCursorPosFixed   = mouseCoordsFixed;
         Seat::mgr()->setPointerFocus(nullptr, {});
         g_pMissionControl->onPointerMove(mouseCoords);
         return;
     }
 
-    if (MOUSECOORDSFLOORED == m_lastCursorPosFloored && !refocus && !pointerOnly)
+    if (mouseCoordsFixed == m_lastCursorPosFixed && !refocus && !pointerOnly)
         return;
 
     static auto PFOLLOWMOUSE          = CConfigValue<Config::INTEGER>("input:follow_mouse");
@@ -320,6 +378,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             return;
 
         m_lastCursorPosFloored = MOUSECOORDSFLOORED;
+        m_lastCursorPosFixed   = mouseCoordsFixed;
     }
 
     // use mouseCoords specifically in case touch sent overridePos, otherwise touch doesn't work on non-focused monitor
@@ -602,9 +661,6 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         foundSurface =
             Desktop::viewState()->hitTest().layerSurfaceAt(mouseCoords, &PMONITOR->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND], &surfaceCoords, &pFoundLayerSurface);
 
-    if (CURSOR_MONITOR && Pointer::mgr()->softwareLockedFor(CURSOR_MONITOR_REF) > 0 && !SKIP_CURSOR_FRAME_SCHEDULE)
-        CURSOR_MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_CURSOR_MOVE);
-
     // FIXME: This will be disabled during DnD operations because we do not exactly follow the spec
     // xdg-popup grabs should be keyboard-only, while they are absolute in our case...
     if (Seat::mgr()->m_seatGrab && !Seat::mgr()->m_seatGrab->accepts(foundSurface) && !PROTO::data->dndActive()) {
@@ -715,19 +771,17 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
         }
 
         if (FOLLOWMOUSE != 1 && !refocus) {
+            bool shouldSetPointerFocus = (FOLLOWMOUSE != 0) || (pFoundWindow == Desktop::focusState()->window());
+
             if (pFoundWindow != Desktop::focusState()->window() && Desktop::focusState()->window() &&
                 ((pFoundWindow->isFloating() && *PFLOATBEHAVIOR == 2) || (Desktop::focusState()->window()->isFloating() != pFoundWindow->isFloating() && *PFLOATBEHAVIOR != 0))) {
                 // enter if change floating style
                 if (FOLLOWMOUSE != 3 && allowKeyboardRefocus)
                     Desktop::focusState()->rawWindowFocus(pFoundWindow, FOCUS_REASON, foundSurface);
-                Seat::mgr()->setPointerFocus(foundSurface, surfaceLocal);
-            } else if (FOLLOWMOUSE == 2 || FOLLOWMOUSE == 3)
-                Seat::mgr()->setPointerFocus(foundSurface, surfaceLocal);
+                shouldSetPointerFocus = true;
+            }
 
-            if (pFoundWindow == Desktop::focusState()->window())
-                Seat::mgr()->setPointerFocus(foundSurface, surfaceLocal);
-
-            if (FOLLOWMOUSE != 0 || pFoundWindow == Desktop::focusState()->window())
+            if (shouldSetPointerFocus)
                 Seat::mgr()->setPointerFocus(foundSurface, surfaceLocal);
 
             if (Seat::mgr()->m_state.pointerFocus == foundSurface && !m_pointerConstraints.apply(time, mouseCoords))
@@ -785,6 +839,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 }
 
 void CInputManager::onMouseButton(IPointer::SButtonEvent e, SP<IPointer> mouse) {
+    flushPendingMotion();
+
     Event::SCallbackInfo info;
     Event::bus()->m_events.input.mouse.button.emit(e, info);
     if (info.cancelled)
@@ -924,6 +980,8 @@ eClickBehaviorMode CInputManager::getClickMode() {
 }
 
 void CInputManager::setClickMode(eClickBehaviorMode mode) {
+    flushPendingMotion();
+
     switch (mode) {
         case CLICKMODE_DEFAULT:
             LOG(Log::DEBUG, "SetClickMode: DEFAULT");
@@ -1080,6 +1138,8 @@ void CInputManager::processMouseDownKill(const IPointer::SButtonEvent& e) {
 }
 
 void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
+    flushPendingMotion();
+
     static auto POFFWINDOWAXIS        = CConfigValue<Config::INTEGER>("input:off_window_axis_events");
     static auto PINPUTSCROLLFACTOR    = CConfigValue<Config::FLOAT>("input:scroll_factor");
     static auto PTOUCHPADSCROLLFACTOR = CConfigValue<Config::FLOAT>("input:touchpad:scroll_factor");
@@ -1760,6 +1820,8 @@ void CInputManager::destroyKeyboard(SP<IKeyboard> pKeyboard) {
 }
 
 void CInputManager::destroyPointer(SP<IPointer> mouse) {
+    flushPendingMotion();
+
     LOG(Log::DEBUG, "Pointer at {:x} removed", rc<uintptr_t>(mouse.get()));
 
     Keybinds::mgr()->onDeviceRemoved(mouse);
@@ -1923,6 +1985,8 @@ void CInputManager::cancelActiveTouchAndTablet() {
 }
 
 void CInputManager::onKeyboardKey(const IKeyboard::SKeyEvent& event, SP<IKeyboard> pKeyboard) {
+    flushPendingMotion();
+
     if (!pKeyboard->m_enabled || !pKeyboard->m_allowed)
         return;
 
@@ -2074,10 +2138,13 @@ bool CInputManager::shouldIgnoreVirtualKeyboard(SP<IKeyboard> pKeyboard) {
 }
 
 void CInputManager::refocus(std::optional<Vector2D> overridePos) {
+    flushPendingMotion();
     mouseMoveUnified(0, true, false, overridePos);
 }
 
 void CInputManager::refocusPointer() {
+    flushPendingMotion();
+
     if (!anyHidHasCap(HID_INPUT_CAPABILITY_POINTER))
         return;
 
@@ -2085,6 +2152,8 @@ void CInputManager::refocusPointer() {
 }
 
 bool CInputManager::refocusLastWindow(PHLMONITOR pMonitor) {
+    flushPendingMotion();
+
     if (!m_exclusiveKeyboardLSes.empty()) {
         LOG(Log::DEBUG, "CInputManager::refocusLastWindow: ignoring, exclusive LS present.");
         return false;
@@ -2138,6 +2207,7 @@ bool CInputManager::refocusLastWindow(PHLMONITOR pMonitor) {
 }
 
 void CInputManager::unconstrainMouse() {
+    flushPendingMotion();
     m_pointerConstraints.release();
 }
 
@@ -2511,6 +2581,8 @@ bool CInputManager::cancelGestureIfLocked(uint32_t timeMs) {
 }
 
 void CInputManager::onSwipeBegin(IPointer::SSwipeBeginEvent e) {
+    flushPendingMotion();
+
     if (cancelGestureIfLocked(e.timeMs))
         return;
 
@@ -2598,6 +2670,8 @@ void CInputManager::onSwipeEnd(IPointer::SSwipeEndEvent e) {
 }
 
 void CInputManager::onPinchBegin(IPointer::SPinchBeginEvent e) {
+    flushPendingMotion();
+
     if (cancelGestureIfLocked(e.timeMs))
         return;
 
@@ -2685,6 +2759,8 @@ void CInputManager::onPinchEnd(IPointer::SPinchEndEvent e) {
 }
 
 void CInputManager::onHoldBegin(IPointer::SHoldBeginEvent e) {
+    flushPendingMotion();
+
     if (cancelGestureIfLocked(e.timeMs))
         return;
 

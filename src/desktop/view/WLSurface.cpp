@@ -221,7 +221,8 @@ void CWLSurface::sendScale(float scale) const {
         return;
 
     m_resource->sendPreferredScale(sc<uint32_t>(std::ceil(scale)));
-    PROTO::fractional->sendScale(m_resource.lock(), scale);
+    if (PROTO::fractional)
+        PROTO::fractional->sendScale(m_resource.lock(), scale);
 }
 
 void CWLSurface::sendTransform(wl_output_transform xform) const {

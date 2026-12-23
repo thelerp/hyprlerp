@@ -45,6 +45,7 @@ namespace Pointer {
     class CPointerManager : public Core::Manager<Event::CEventBus> {
       public:
         CPointerManager();
+        ~CPointerManager();
 
         void attachPointer(SP<IPointer> pointer);
         void attachTouch(SP<ITouch> touch);
@@ -58,6 +59,7 @@ namespace Pointer {
         void warpTo(const Vector2D& logical);
         void move(const Vector2D& deltaLogical);
         void warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IOutput> output = {});
+        void flushPendingCursorMoves();
 
         void setCursorBuffer(SP<Aquamarine::IBuffer> buf, const Vector2D& hotspot, const float& scale);
         void setCursorSurface(SP<Desktop::View::CWLSurface> buf, const Vector2D& hotspot);
@@ -131,6 +133,8 @@ namespace Pointer {
         void onMonitorDisconnect();
         void updateCursorBackend();
         void onCursorMoved();
+        void updateMonitorsAfterMove(const Vector2D& oldPos, bool updateOutputs);
+        void scheduleMoveCursorFlush();
         void applyPendingTransformerMutations();
         bool hasCursor();
         void damageIfSoftware();
@@ -218,11 +222,13 @@ namespace Pointer {
             bool                    initialPlaneCleared = false;
             bool                    swRendered          = false;
             CBox                    swRenderedBox; // logical, monitor local. valid only when swRendered
+            bool                    hwCursorMovePending = false;
 
             SP<Aquamarine::IBuffer> cursorFrontBuffer;
         };
 
         std::vector<SP<SMonitorPointerState>> m_monitorStates;
+        uint64_t                              m_moveCursorFlushSeq = 0;
         SP<SMonitorPointerState>              stateFor(PHLMONITOR mon);
         bool                                  isCursorOn(const SP<SMonitorPointerState>& state);
         bool                                  attemptHardwareCursor(SP<SMonitorPointerState> state);

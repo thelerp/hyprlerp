@@ -112,6 +112,7 @@ namespace Input {
         ~CInputManager();
 
         void               onMouseMoved(IPointer::SMotionEvent);
+        void               flushPendingMotion();
         void               onMouseWarp(IPointer::SMotionAbsoluteEvent);
         void               onMouseButton(IPointer::SButtonEvent, SP<IPointer>);
         void               onMouseWheel(IPointer::SAxisEvent, SP<IPointer> pointer = nullptr);
@@ -275,6 +276,24 @@ namespace Input {
         // for click behavior override
         eClickBehaviorMode m_clickBehavior        = CLICKMODE_DEFAULT;
         Vector2D           m_lastCursorPosFloored = Vector2D();
+
+        struct SWlFixedPos {
+            wl_fixed_t x = 0;
+            wl_fixed_t y = 0;
+
+            bool       operator==(const SWlFixedPos&) const = default;
+        };
+        SWlFixedPos m_lastCursorPosFixed = {};
+
+        struct SPendingPointerMotion {
+            bool         pending      = false;
+            Vector2D     delta;
+            Vector2D     unaccel;
+            uint32_t     latestTimeMs = 0;
+            bool         mouse        = false;
+            WP<IPointer> device;
+            uint64_t     flushSeq     = 0;
+        } m_pendingMotion;
 
         void               setupKeyboard(SP<IKeyboard> keeb);
         void               setupMouse(SP<IPointer> mauz);

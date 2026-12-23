@@ -596,7 +596,7 @@ SBindResult CKeybindManager::processEvent(const SBindEventContext& context, cons
     if (!repeatHits.empty())
         scheduleRepeat(repeatHits, context, keyboard, pressedInput != nullptr);
 
-    if (!PROTO::inputCapture->isCaptured() && !Layout::mgr()->dragController()->target())
+    if ((!PROTO::inputCapture || !PROTO::inputCapture->isCaptured()) && !Layout::mgr()->dragController()->target())
         Layout::mgr()->dragController()->resetDragThresholdReached();
     aggregate.passEvent = !claimed;
     if (!claimed && INHIBITED) {

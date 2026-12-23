@@ -111,6 +111,13 @@ CPointerManager::CPointerManager() {
     });
 }
 
+CPointerManager::~CPointerManager() {
+    if (m_moveCursorFlushSeq != 0 && EventLoop::mgr()) {
+        EventLoop::mgr()->removeDoLater(m_moveCursorFlushSeq);
+        m_moveCursorFlushSeq = 0;
+    }
+}
+
 void CPointerManager::lockSoftwareAll() {
     for (auto const& state : m_monitorStates)
         state->softwareLocks++;
@@ -348,11 +355,12 @@ void CPointerManager::recheckEnteredOutputs() {
             m_currentCursorImage.surface->resource()->enter(s->monitor.lock());
             m_currentCursorImage.surface->sendScale(s->monitor->m_scale);
         } else if (s->entered && !overlaps) {
-            s->entered = false;
+            s->entered             = false;
+            s->hwCursorMovePending = false;
 
             // if we are using hw cursors, prevent
             // the cursor from being stuck at the last point.
-            if (!s->hardwareFailed &&
+            if (!s->hardwareFailed && s->monitor->m_output && s->monitor->m_output->getBackend() &&
                 (s->monitor->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER))
                 setHWCursorBuffer(s, nullptr);
 
@@ -389,6 +397,7 @@ void CPointerManager::resetCursorImage(bool apply) {
     m_currentCursorImage.size    = {};
 
     for (auto const& s : m_monitorStates) {
+        s->hwCursorMovePending = false;
         if (s->monitor.expired() || s->monitor->isMirror() || !s->monitor->m_enabled)
             continue;
 
@@ -425,7 +434,8 @@ void CPointerManager::updateCursorBackend() {
     };
 
     const auto clearHWCursorPlane = [this](const SP<SMonitorPointerState>& state, const PHLMONITOR& m) {
-        const bool hasPointerCap = m->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER;
+        const auto backend       = m->m_output ? m->m_output->getBackend() : nullptr;
+        const bool hasPointerCap = backend && (backend->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER);
         if (!hasPointerCap || setHWCursorBuffer(state, nullptr))
             state->initialPlaneCleared = true;
     };
@@ -472,7 +482,8 @@ void CPointerManager::onCursorMoved() {
     if (!hasCursor())
         return;
 
-    bool recalc = false;
+    bool recalc                 = false;
+    bool anyHwCursorMovePending = false;
 
     for (auto const& m : State::monitorState()->monitors()) {
         if (m->m_deferInitialCommit)
@@ -486,6 +497,7 @@ void CPointerManager::onCursorMoved() {
 
         if (!CROSSES && state->cursorFrontBuffer) {
             LOG(Log::TRACE, "onCursorMoved for output {}: cursor left the viewport, removing it from the backend", m->m_name);
+            state->hwCursorMovePending = false;
             setHWCursorBuffer(state, nullptr);
             continue;
         } else if (CROSSES && !state->cursorFrontBuffer) {
@@ -501,24 +513,165 @@ void CPointerManager::onCursorMoved() {
         if (state->hardwareFailed)
             continue;
 
-        const auto CURSORPOS = getCursorPosForMonitor(m);
-        m->m_output->moveCursor(CURSORPOS, m->shouldSkipScheduleFrameOnMouseEvent());
-
+        state->hwCursorMovePending                 = true;
+        anyHwCursorMovePending                     = true;
         state->monitor->m_scanoutNeedsCursorUpdate = true;
     }
 
     if (recalc)
         updateCursorBackend();
+
+    if (anyHwCursorMovePending)
+        scheduleMoveCursorFlush();
+}
+
+void CPointerManager::scheduleMoveCursorFlush() {
+    if (m_moveCursorFlushSeq != 0)
+        return;
+
+    if (EventLoop::mgr()) {
+        m_moveCursorFlushSeq = EventLoop::mgr()->doLater([this] {
+            m_moveCursorFlushSeq = 0;
+            flushPendingCursorMoves();
+        });
+    } else {
+        flushPendingCursorMoves();
+    }
+}
+
+void CPointerManager::flushPendingCursorMoves() {
+    if (m_moveCursorFlushSeq != 0) {
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeDoLater(m_moveCursorFlushSeq);
+        m_moveCursorFlushSeq = 0;
+    }
+
+    if (!hasCursor()) {
+        for (auto const& s : m_monitorStates)
+            s->hwCursorMovePending = false;
+        return;
+    }
+
+    for (auto const& s : m_monitorStates) {
+        if (!s->hwCursorMovePending)
+            continue;
+
+        s->hwCursorMovePending = false;
+
+        const auto m = s->monitor.lock();
+        if (!m || !m->m_output || !m->m_enabled || m->m_deferInitialCommit || !s->entered || s->hardwareFailed)
+            continue;
+
+        const auto CURSORPOS = getCursorPosForMonitor(m);
+        m->m_output->moveCursor(CURSORPOS, m->shouldSkipScheduleFrameOnMouseEvent());
+        m->m_scanoutNeedsCursorUpdate = true;
+    }
+}
+
+void CPointerManager::updateMonitorsAfterMove(const Vector2D& oldPos, bool updateOutputs) {
+    const bool HAS_CURSOR             = hasCursor();
+    bool       recalc                 = false;
+    bool       anyHwCursorMovePending = false;
+
+    for (auto const& m : State::monitorState()->monitors()) {
+        const auto s = stateFor(m);
+
+        const bool canDamageSW = m->m_output && !m->isMirror() && !m->shouldSkipScheduleFrameOnMouseEvent();
+        const bool swBefore    = canDamageSW && (s->softwareLocks > 0 || s->hardwareFailed || m->shouldUseSoftwareCursors());
+        auto&      image       = cursorImageForMonitor(m);
+
+        CBox       oldDamageBox;
+        bool       damagedOld = false;
+        if (swBefore) {
+            const auto b = image.logicalBox(oldPos).expand(4);
+            if (b.overlaps(m->logicalBox())) {
+                oldDamageBox = b.copy().translate(-m->m_position).scale(m->m_scale).round();
+                m->addDamage(oldDamageBox);
+                damagedOld = true;
+            }
+        }
+
+        if (updateOutputs) {
+            s->box = image.logicalBox(m_pointerPos - m->m_position);
+
+            if (!m->isMirror() && m->m_enabled) {
+                const bool overlaps = HAS_CURSOR && s->box.overlaps(CBox{{}, m->m_size});
+
+                if (!s->entered && overlaps) {
+                    s->entered = true;
+
+                    if (m_currentCursorImage.surface) {
+                        m_currentCursorImage.surface->resource()->enter(m);
+                        m_currentCursorImage.surface->sendScale(m->m_scale);
+                    }
+                } else if (s->entered && !overlaps) {
+                    s->entered             = false;
+                    s->hwCursorMovePending = false;
+
+                    // if we are using hw cursors, prevent the cursor from being stuck at the last point.
+                    if (!s->hardwareFailed && m->m_output && m->m_output->getBackend() &&
+                        (m->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER))
+                        setHWCursorBuffer(s, nullptr);
+
+                    if (m_currentCursorImage.surface)
+                        m_currentCursorImage.surface->resource()->leave(m);
+                }
+            }
+
+            if (HAS_CURSOR && !m->m_deferInitialCommit) {
+                const bool CROSSES = !s->box.intersection(CBox{{}, m->m_size}).empty();
+
+                if (!CROSSES && s->cursorFrontBuffer) {
+                    LOG(Log::TRACE, "onCursorMoved for output {}: cursor left the viewport, removing it from the backend", m->m_name);
+                    s->hwCursorMovePending = false;
+                    setHWCursorBuffer(s, nullptr);
+                } else {
+                    if (CROSSES && !s->cursorFrontBuffer) {
+                        LOG(Log::TRACE, "onCursorMoved for output {}: cursor entered the output, but no front buffer, forcing recalc", m->m_name);
+                        recalc = true;
+                    }
+
+                    if (s->entered) {
+                        CScopeGuard x([m] { m->onCursorMovedOnMonitor(); });
+
+                        if (!s->hardwareFailed) {
+                            s->hwCursorMovePending        = true;
+                            anyHwCursorMovePending        = true;
+                            m->m_scanoutNeedsCursorUpdate = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!recalc && swBefore) {
+            const auto b = image.logicalBox(m_pointerPos).expand(4);
+            if (b.overlaps(m->logicalBox())) {
+                const CBox newDamageBox = b.copy().translate(-m->m_position).scale(m->m_scale).round();
+                if (!damagedOld || newDamageBox != oldDamageBox)
+                    m->addDamage(newDamageBox);
+            }
+        }
+    }
+
+    if (recalc) {
+        updateCursorBackend();
+        damageIfSoftware();
+    }
+
+    if (anyHwCursorMovePending)
+        scheduleMoveCursorFlush();
 }
 
 bool CPointerManager::attemptHardwareCursor(SP<CPointerManager::SMonitorPointerState> state) {
     auto output = state->monitor->m_output;
 
-    if (!(output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER))
+    if (!output || !output->getBackend() || !(output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER))
         return false;
 
     const auto CURSORPOS = getCursorPosForMonitor(state->monitor.lock());
     state->monitor->m_output->moveCursor(CURSORPOS, state->monitor->shouldSkipScheduleFrameOnMouseEvent());
+    state->hwCursorMovePending = false;
 
     auto texture = cursorTextureForImage(cursorImageForMonitor(state->monitor.lock()));
 
@@ -549,7 +702,8 @@ bool CPointerManager::attemptHardwareCursor(SP<CPointerManager::SMonitorPointerS
 }
 
 bool CPointerManager::setHWCursorBuffer(SP<SMonitorPointerState> state, SP<Aquamarine::IBuffer> buf) {
-    if (!(state->monitor->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER))
+    if (!state->monitor || !state->monitor->m_output || !state->monitor->m_output->getBackend() ||
+        !(state->monitor->m_output->getBackend()->capabilities() & Aquamarine::IBackendImplementation::eBackendCapabilities::AQ_BACKEND_CAPABILITY_POINTER))
         return false;
 
     const auto HOTSPOT = transformedHotspot(state->monitor.lock());
@@ -944,26 +1098,22 @@ void CPointerManager::damageIfSoftware() {
 }
 
 void CPointerManager::warpTo(const Vector2D& logical) {
-    damageIfSoftware();
+    const auto oldPos = m_pointerPos;
+    m_pointerPos      = closestValid(logical);
 
-    m_pointerPos = closestValid(logical);
-
-    if (!Input::mgr()->isLocked()) {
-        recheckEnteredOutputs();
-        onCursorMoved();
-    }
-
-    damageIfSoftware();
+    const bool locked = Input::mgr() && Input::mgr()->isLocked();
+    updateMonitorsAfterMove(oldPos, !locked);
 }
 
 void CPointerManager::move(const Vector2D& deltaLogical) {
     const auto oldPos = m_pointerPos;
     auto       newPos = oldPos + Vector2D{std::isnan(deltaLogical.x) ? 0.0 : deltaLogical.x, std::isnan(deltaLogical.y) ? 0.0 : deltaLogical.y};
 
-    if (!Input::mgr()->isLocked())
+    const bool locked = Input::mgr() && Input::mgr()->isLocked();
+    if (!locked && PROTO::inputCapture)
         PROTO::inputCapture->motion(newPos, deltaLogical);
 
-    if (PROTO::inputCapture->isCaptured())
+    if (PROTO::inputCapture && PROTO::inputCapture->isCaptured())
         return;
 
     warpTo(newPos);
@@ -1051,7 +1201,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
         }
     }
 
-    damageIfSoftware();
+    const auto oldPos = m_pointerPos;
 
     if (std::isnan(abs.x) || std::isnan(abs.y)) {
         m_pointerPos.x = std::isnan(abs.x) ? m_pointerPos.x : mappedArea.x + mappedArea.w * abs.x;
@@ -1061,10 +1211,7 @@ void CPointerManager::warpAbsolute(Vector2D abs, SP<IHID> dev, WP<Aquamarine::IO
         m_pointerPos      = mappedToSourceOutput ? mappedArea.closestPoint(MAPPED) : MAPPED;
     }
 
-    onCursorMoved();
-    recheckEnteredOutputs();
-
-    damageIfSoftware();
+    updateMonitorsAfterMove(oldPos, true);
 }
 
 void CPointerManager::onMonitorLayoutChange() {

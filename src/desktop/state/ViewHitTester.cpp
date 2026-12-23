@@ -323,9 +323,11 @@ SP<CWLSurfaceResource> CViewHitTester::windowSurfaceAt(const Vector2D& pos, PHLW
     RASSERT(!window->backend().isX11(), "Cannot call windowSurfaceAt on an X11 window!");
 
     // try popups first
-    if (const auto [surf, local] = window->popupHead()->surfaceAt(pos); surf) {
-        surfaceLocal = local;
-        return surf;
+    if (const auto HEAD = window->popupHead()) {
+        if (const auto [surf, local] = HEAD->surfaceAt(pos); surf) {
+            surfaceLocal = local;
+            return surf;
+        }
     }
 
     if (window->clientGeometryCrop().has_value() && !window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL).containsPoint(pos))
