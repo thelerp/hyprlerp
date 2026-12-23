@@ -4,10 +4,10 @@
 #include "../../../protocols/core/Compositor.hpp"
 #include "../../OpenGL.hpp"
 #include "../../Texture.hpp"
+#include "../../gl/AsyncReadback.hpp"
 
 #include <hyprgraphics/egl/Egl.hpp>
 
-#include <drm_fourcc.h>
 #include <GLES3/gl32.h>
 
 #include <algorithm>
@@ -68,31 +68,18 @@ namespace {
     };
 
     struct SAsyncJob {
-        PHLWINDOWREF           window;
-        GLuint                 pbo        = 0;
-        size_t                 pboBytes   = 0;
-        size_t                 totalBytes = 0;
-        GLsync                 fence      = nullptr;
-        bool                   inFlight   = false;
-        size_t                 spanCount  = 0;
-        std::vector<SPboSlice> slices;
+        PHLWINDOWREF                  window;
+        Render::GL::SAsyncReadbackJob readback;
+        size_t                        spanCount = 0;
+        std::vector<SPboSlice>        slices;
     };
 
     constexpr size_t                           MAX_ASYNC_JOBS = 8;
     std::unordered_map<const void*, SAsyncJob> g_asyncJobs;
 
     void                                       destroyAsyncJob(SAsyncJob& job) {
-        if (job.fence) {
-            glDeleteSync(job.fence);
-            job.fence = nullptr;
-        }
-        if (job.pbo != 0) {
-            glDeleteBuffers(1, &job.pbo);
-            job.pbo = 0;
-        }
-        job.pboBytes   = 0;
-        job.totalBytes = 0;
-        job.inFlight   = false;
+        job.readback.release();
+        job.spanCount = 0;
         job.slices.clear();
     }
 
@@ -127,28 +114,6 @@ namespace {
         return CHyprColor{sc<float>(sum[0] / count), sc<float>(sum[1] / count), sc<float>(sum[2] / count), 1.F};
     }
 
-    bool isWideFormat(uint32_t fmt) {
-        switch (fmt) {
-            case DRM_FORMAT_XRGB2101010:
-            case DRM_FORMAT_XBGR2101010:
-            case DRM_FORMAT_RGBX1010102:
-            case DRM_FORMAT_BGRX1010102:
-            case DRM_FORMAT_ARGB2101010:
-            case DRM_FORMAT_ABGR2101010:
-            case DRM_FORMAT_RGBA1010102:
-            case DRM_FORMAT_BGRA1010102:
-            case DRM_FORMAT_XRGB16161616F:
-            case DRM_FORMAT_XBGR16161616F:
-            case DRM_FORMAT_ARGB16161616F:
-            case DRM_FORMAT_ABGR16161616F:
-            case DRM_FORMAT_XRGB16161616:
-            case DRM_FORMAT_XBGR16161616:
-            case DRM_FORMAT_ARGB16161616:
-            case DRM_FORMAT_ABGR16161616: return true;
-            default: return false;
-        }
-    }
-
     bool ensureScratch(int width) {
         if (g_scratchFB == 0)
             glGenFramebuffers(1, &g_scratchFB);
@@ -156,8 +121,10 @@ namespace {
             glGenTextures(1, &g_scratchTex);
         if (width > g_scratchW) {
             if (Render::GL::gl()) {
+                Render::GL::gl()->setActiveTexture(GL_TEXTURE0);
                 Render::GL::gl()->bindTexture(GL_TEXTURE_2D, g_scratchTex);
             } else {
+                glActiveTexture(GL_TEXTURE0);
                 glBindTexture(GL_TEXTURE_2D, g_scratchTex);
             }
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -174,67 +141,12 @@ namespace {
                 return false;
             g_scratchW = width;
         }
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+        if (Render::GL::gl())
+            Render::GL::gl()->bindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
+        else
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scratchTex, 0);
         return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    }
-
-    void drainGLErrors() {
-        for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}
-    }
-
-    // Reads stored pixels directly; shm textures are not swizzled on readback.
-    std::optional<std::vector<uint8_t>> readRow(const SP<Render::ITexture>& tex, int x, int y, int width) {
-        if (!tex || width <= 0 || x < 0 || y < 0 || sc<double>(x) + sc<double>(width) > tex->m_size.x || sc<double>(y) >= tex->m_size.y)
-            return std::nullopt;
-        GLint previousRead = 0, previousDraw = 0, previousPack = 0;
-        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
-        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw);
-        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPack);
-        const GLboolean previousScissor = glIsEnabled(GL_SCISSOR_TEST);
-        drainGLErrors();
-
-        if (g_readFB == 0)
-            glGenFramebuffers(1, &g_readFB);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex->m_texID, 0);
-
-        std::vector<uint8_t> row(sc<size_t>(width) * 4);
-        bool                 read = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        if (read) {
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-            bool directOk = false;
-            if (!isWideFormat(tex->m_drmFormat)) {
-                glReadPixels(x, y, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
-                directOk = glGetError() == GL_NO_ERROR;
-            }
-            if (!directOk) {
-                drainGLErrors();
-                if (ensureScratch(width)) {
-                    if (previousScissor)
-                        glDisable(GL_SCISSOR_TEST);
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
-                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratchFB);
-                    glBlitFramebuffer(x, y, x + width, y + 1, 0, 0, width, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_scratchFB);
-                    glReadPixels(0, 0, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
-                    read = glGetError() == GL_NO_ERROR;
-                    if (previousScissor)
-                        glEnable(GL_SCISSOR_TEST);
-                } else {
-                    read = false;
-                }
-            }
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, previousPack);
-        }
-
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, previousRead);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDraw);
-        if (!read)
-            return std::nullopt;
-        return row;
     }
 
     std::array<double, 4> swizzled(const uint8_t* px, const std::optional<std::array<GLint, 4>>& swizzle, bool opaque) {
@@ -255,67 +167,6 @@ namespace {
         if (opaque)
             out[3] = 1;
         return out;
-    }
-
-    void lay(const SP<CWLSurfaceResource>& surface, const Vector2D& offset, double x0, double y, double step, Shown& shown) {
-        const auto& state = surface->m_current;
-        const auto  tex   = state.texture;
-        // External (YUV) textures cannot attach to an FBO; rotated buffers are skipped.
-        if (!surface->m_mapped || !tex || !tex->ok() || tex->m_texID == 0 || tex->m_type == Render::TEXTURE_EXTERNAL || state.transform != WL_OUTPUT_TRANSFORM_NORMAL ||
-            !std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(state.size.x) || !std::isfinite(state.size.y) || state.size.x <= 0 || state.size.y <= 0 ||
-            tex->m_size.x <= 0 || tex->m_size.y <= 0 || step <= 0.0 || shown.empty())
-            return;
-        const double ly = y - offset.y;
-        if (ly < 0 || ly >= state.size.y)
-            return;
-
-        const double firstD = std::ceil((offset.x - x0) / step - 0.5);
-        const double lastD  = std::ceil((offset.x + state.size.x - x0) / step - 0.5);
-        if (!std::isfinite(firstD) || !std::isfinite(lastD))
-            return;
-        const int first = sc<int>(std::clamp(firstD, 0.0, sc<double>(shown.size())));
-        const int last  = sc<int>(std::clamp(lastD, 0.0, sc<double>(shown.size())));
-        if (last <= first)
-            return;
-
-        const double scale  = std::max(1, state.scale);
-        const CBox   source = state.viewport.hasSource ? state.viewport.source : CBox{{}, state.bufferSize / scale};
-        if (!std::isfinite(source.x) || !std::isfinite(source.y) || !std::isfinite(source.w) || !std::isfinite(source.h) || source.w <= 0 || source.h <= 0)
-            return;
-        const auto   localX = [&](int i) { return x0 + (sc<double>(i) + 0.5) * step - offset.x; };
-        const auto   pixel  = [&](double lx) { return (source.pos() + Vector2D{lx, ly} * (source.size() / state.size)) * scale; };
-
-        const double byD = std::floor(pixel(0.0).y);
-        if (!std::isfinite(byD) || byD < 0.0 || byD >= tex->m_size.y)
-            return;
-        const int    by = sc<int>(byD);
-
-        const double pFirstX = pixel(localX(first)).x;
-        const double pLastX  = pixel(localX(last - 1)).x;
-        if (!std::isfinite(pFirstX) || !std::isfinite(pLastX))
-            return;
-        const int bx0 = sc<int>(std::clamp(std::floor(std::min(pFirstX, pLastX)), 0.0, tex->m_size.x));
-        const int bx1 = sc<int>(std::clamp(std::floor(std::max(pFirstX, pLastX)) + 1.0, 0.0, tex->m_size.x));
-        if (bx1 <= bx0)
-            return;
-        const auto pixels = readRow(tex, bx0, by, bx1 - bx0);
-        if (!pixels)
-            return;
-
-        const auto format  = tex->isDMA() ? nullptr : Hyprgraphics::Egl::getPixelFormatFromDRM(tex->m_drmFormat);
-        const auto swizzle = format ? format->swizzle : std::nullopt;
-        const bool opaque  = tex->m_type == Render::TEXTURE_RGBX || tex->m_opaque;
-        for (int i = first; i < last; ++i) {
-            const double pxD = std::floor(pixel(localX(i)).x);
-            if (!std::isfinite(pxD))
-                continue;
-            const int bx = sc<int>(std::clamp(pxD, -1.0, tex->m_size.x)) - bx0;
-            if (bx < 0 || bx >= bx1 - bx0)
-                continue;
-            const auto c = swizzled(&(*pixels)[sc<size_t>(bx) * 4], swizzle, opaque);
-            if (c[3] >= 0.98)
-                shown[i] = std::array<double, 3>{c[0], c[1], c[2]};
-        }
     }
 }
 
@@ -405,21 +256,6 @@ bool TitleBarDecor::AppColor::commitTouchesTop(PHLWINDOW window, const SP<CWLSur
     return damageTouchesSampleSpan(*span, offset, surfSize, pending.damage, pending.bufferDamage, srcBox, bufScale, surface->m_current.transform);
 }
 
-std::optional<CHyprColor> TitleBarDecor::AppColor::top(PHLWINDOW window) {
-    const auto root = window ? window->resource() : nullptr;
-    if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0)
-        return std::nullopt;
-
-    const auto span = computeSampleSpan(root->m_current.size, clientGeometryOf(window));
-    if (!span)
-        return std::nullopt;
-
-    Shown shown(span->count);
-    root->breadthfirst([&](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) { lay(surface, offset, span->x0, span->y, span->step, shown); }, nullptr);
-
-    return computeDominantColor(shown);
-}
-
 TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLWINDOW window) {
     const auto root = window ? window->resource() : nullptr;
     if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0 || !Render::GL::gl())
@@ -431,31 +267,21 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
     auto        it  = g_asyncJobs.find(key);
 
     // 1. If a previous async PBO transfer is in flight for this window, poll its fence
-    //    without stalling the GPU pipeline.
-    if (it != g_asyncJobs.end() && it->second.inFlight) {
-        auto& job = it->second;
-        if (job.fence) {
-            const GLenum wait = glClientWaitSync(job.fence, 0, 0);
-            if (wait == GL_TIMEOUT_EXPIRED)
-                return {eSampleStatus::PENDING, std::nullopt};
+    //    without stalling the GPU pipeline and release the PBO immediately on harvest.
+    if (it != g_asyncJobs.end() && it->second.readback.active()) {
+        auto&      job    = it->second;
+        const auto status = job.readback.poll();
+        if (status == Render::GL::SAsyncReadbackJob::ePollStatus::PENDING)
+            return {eSampleStatus::PENDING, std::nullopt};
 
-            glDeleteSync(job.fence);
-            job.fence = nullptr;
-
-            if (wait == GL_WAIT_FAILED) {
-                job.inFlight = false;
-                return {eSampleStatus::READY, std::nullopt};
-            }
+        if (status == Render::GL::SAsyncReadbackJob::ePollStatus::FAILED || job.spanCount == 0) {
+            destroyAsyncJob(job);
+            g_asyncJobs.erase(it);
+            return {eSampleStatus::READY, std::nullopt};
         }
 
-        job.inFlight = false;
-        if (job.pbo == 0 || job.totalBytes == 0 || job.spanCount == 0)
-            return {eSampleStatus::READY, std::nullopt};
-
         Shown shown(job.spanCount);
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, job.pbo);
-        const auto* mapped = rc<const uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, sc<GLsizeiptr>(job.totalBytes), GL_MAP_READ_BIT));
-        if (mapped) {
+        job.readback.mapAndRead([&](const uint8_t* mapped) {
             for (const auto& s : job.slices) {
                 const uint8_t* row = mapped + s.offsetBytes;
                 for (int i = s.first; i < s.last; ++i) {
@@ -471,9 +297,10 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
                         shown[i] = std::array<double, 3>{c[0], c[1], c[2]};
                 }
             }
-            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-        }
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        });
+
+        destroyAsyncJob(job);
+        g_asyncJobs.erase(it);
 
         return {eSampleStatus::READY, computeDominantColor(shown)};
     }
@@ -572,7 +399,7 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
 
     if (it == g_asyncJobs.end()) {
         if (g_asyncJobs.size() >= MAX_ASYNC_JOBS) {
-            auto victim = std::ranges::find_if(g_asyncJobs, [](const auto& kv) { return !kv.second.inFlight; });
+            auto victim = std::ranges::find_if(g_asyncJobs, [](const auto& kv) { return !kv.second.readback.active(); });
             if (victim == g_asyncJobs.end())
                 victim = g_asyncJobs.begin();
             destroyAsyncJob(victim->second);
@@ -581,16 +408,18 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
         it = g_asyncJobs.emplace(key, SAsyncJob{.window = window}).first;
     }
 
-    auto& job = it->second;
-    if (job.pbo == 0)
-        glGenBuffers(1, &job.pbo);
+    auto& job               = it->second;
+    GLint prevPackAlignment = 4;
+    glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlignment);
 
-    // Orphan PBO storage so glReadPixels never stalls on a previous CPU map.
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, job.pbo);
-    glBufferData(GL_PIXEL_PACK_BUFFER, sc<GLsizeiptr>(totalBytes), nullptr, GL_STREAM_READ);
-    job.pboBytes   = totalBytes;
-    job.totalBytes = totalBytes;
-    job.spanCount  = span->count;
+    if (!job.readback.beginRead(totalBytes, 4)) {
+        glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlignment);
+        destroyAsyncJob(job);
+        g_asyncJobs.erase(it);
+        return {eSampleStatus::READY, std::nullopt};
+    }
+
+    job.spanCount = span->count;
     job.slices.clear();
     job.slices.reserve(reads.size());
 
@@ -601,15 +430,15 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
     if (g_readFB == 0)
         glGenFramebuffers(1, &g_readFB);
 
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-
     bool anyQueued = false;
     for (const auto& r : reads) {
         glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r.tex->m_texID, 0);
+        if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            continue;
 
         const auto offsetPtr = rc<void*>(sc<uintptr_t>(r.slice.offsetBytes));
-        if (isWideFormat(r.tex->m_drmFormat)) {
+        if (Render::GL::isWideFormat(r.tex->m_drmFormat)) {
             if (!ensureScratch(r.width))
                 continue;
             if (prevScissor)
@@ -631,13 +460,15 @@ TitleBarDecor::AppColor::SSampleResult TitleBarDecor::AppColor::sampleAsync(PHLW
 
     glBackend->bindFramebuffer(GL_READ_FRAMEBUFFER, g_readFB);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlignment);
 
-    if (!anyQueued)
+    if (!anyQueued || !job.readback.finishRead()) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        destroyAsyncJob(job);
+        g_asyncJobs.erase(it);
         return {eSampleStatus::READY, std::nullopt};
+    }
 
-    job.fence    = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    job.inFlight = true;
     return {eSampleStatus::PENDING, std::nullopt};
 }
 
@@ -646,22 +477,27 @@ void TitleBarDecor::AppColor::cleanup() {
         g_scratchW = 0;
         return;
     }
-    if (Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    auto* glBackend = Render::GL::gl().get();
+    if (glBackend)
+        glBackend->makeEGLCurrent();
     for (auto& [_, job] : g_asyncJobs)
         destroyAsyncJob(job);
     g_asyncJobs.clear();
     if (g_readFB != 0) {
+        if (glBackend)
+            glBackend->onFramebufferDeleted(g_readFB);
         glDeleteFramebuffers(1, &g_readFB);
         g_readFB = 0;
     }
     if (g_scratchFB != 0) {
+        if (glBackend)
+            glBackend->onFramebufferDeleted(g_scratchFB);
         glDeleteFramebuffers(1, &g_scratchFB);
         g_scratchFB = 0;
     }
     if (g_scratchTex != 0) {
-        if (Render::GL::gl())
-            Render::GL::gl()->onTextureDeleted(g_scratchTex);
+        if (glBackend)
+            glBackend->onTextureDeleted(g_scratchTex);
         glDeleteTextures(1, &g_scratchTex);
         g_scratchTex = 0;
     }

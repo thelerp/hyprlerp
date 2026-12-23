@@ -14,6 +14,7 @@
 #include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../protocols/core/Compositor.hpp"
+#include "../../../protocols/core/Subcompositor.hpp"
 #include "../../../workspace/HLWorkspace.hpp"
 #include "../../Renderer.hpp"
 #include "../../pass/RectPassElement.hpp"
@@ -47,6 +48,34 @@ namespace {
     struct SCommitTracker {
         std::deque<std::pair<WP<SSurfaceState>, bool>> pending;
         uint64_t                                       lastCommitSerial = 0;
+    };
+
+    struct SSubscribedSurface {
+        WP<CWLSurfaceResource> surface;
+        Vector2D               offset;
+    };
+
+    struct SListenSignature {
+        uint64_t                        gen   = 0;
+        bool                            dirty = false;
+        std::vector<SSubscribedSurface> surfaces;
+    };
+
+    std::unordered_map<const CTitleBar*, SListenSignature> g_listenSignatures;
+    uint64_t                                               g_nextListenGen = 0;
+
+    struct SListenSignatureGuard {
+        const CTitleBar* owner = nullptr;
+        uint64_t         gen   = 0;
+
+        SListenSignatureGuard(const CTitleBar* owner_, uint64_t gen_) : owner(owner_), gen(gen_) {}
+        SListenSignatureGuard(const SListenSignatureGuard&)            = delete;
+        SListenSignatureGuard& operator=(const SListenSignatureGuard&) = delete;
+
+        ~SListenSignatureGuard() {
+            if (const auto it = g_listenSignatures.find(owner); it != g_listenSignatures.end() && it->second.gen == gen)
+                g_listenSignatures.erase(it);
+        }
     };
 
     bool isFocused(const PHLWINDOW& w) {
@@ -280,61 +309,105 @@ void CTitleBar::sample(bool opening) {
         m_unchangedStreak = std::min<uint8_t>(m_unchangedStreak + 1, FAST_STREAK);
         m_nullStreak      = std::min<uint8_t>(m_nullStreak + 1, NULL_STREAK);
     }
-    if ((now - m_created) < SETTLE_WINDOW || m_commits.empty())
+    const bool listenDirty = [&]() {
+        const auto it = g_listenSignatures.find(this);
+        return it != g_listenSignatures.end() && it->second.dirty;
+    }();
+    if ((now - m_created) < SETTLE_WINDOW || m_commits.empty() || listenDirty)
         listen();
 }
 
 void CTitleBar::listen() {
-    m_commits.clear();
     const auto w    = m_window.lock();
     const auto root = w ? w->resource() : nullptr;
-    if (!root)
+    if (!root) {
+        m_commits.clear();
         return;
-    root->breadthfirst(
-        [this](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) {
-            auto                         tracker = makeShared<SCommitTracker>();
-            const WP<CWLSurfaceResource> surfRef = surface;
-            tracker->lastCommitSerial            = surface->commitSerial();
+    }
 
-            m_commits.emplace_back(surface->m_events.stateCommit.listen([this, surfRef, offset, tracker](WP<SSurfaceState> state) {
-                const auto surface = surfRef.lock();
-                if (!state || !surface || state->rejected)
-                    return;
-                const auto& u = state->updated.bits;
-                if (!u.buffer && !u.damage && !u.viewport && !u.scale && !u.transform && !u.offset)
-                    return;
+    std::vector<SSubscribedSurface> current;
+    root->breadthfirst([&](SP<CWLSurfaceResource> surface, const Vector2D& offset, void*) { current.push_back({surface, offset}); }, nullptr);
 
-                const bool touches = !m_appColor.has_value() || AppColor::commitTouchesTop(m_window.lock(), surface, offset, *state);
-                while (!tracker->pending.empty() && !tracker->pending.front().first)
-                    tracker->pending.pop_front();
-                if (tracker->pending.size() >= MAX_TRACKED_COMMITS)
-                    tracker->pending.pop_front();
-                tracker->pending.emplace_back(state, touches);
-            }));
-
-            m_commits.emplace_back(surface->m_events.commit.listen([this, surfRef, tracker] {
-                const auto surface = surfRef.lock();
-                if (!surface)
-                    return;
-                const auto serial = surface->commitSerial();
-                if (serial == tracker->lastCommitSerial)
-                    return;
-                tracker->lastCommitSerial = serial;
-
-                while (!tracker->pending.empty() && !tracker->pending.front().first)
-                    tracker->pending.pop_front();
-                if (tracker->pending.empty()) {
-                    resample();
-                    return;
+    if (!m_commits.empty()) {
+        if (const auto it = g_listenSignatures.find(this); it != g_listenSignatures.end() && it->second.surfaces.size() == current.size()) {
+            bool same = true;
+            for (size_t i = 0; i < current.size(); ++i) {
+                if (it->second.surfaces[i].surface.lock() != current[i].surface.lock() || it->second.surfaces[i].offset != current[i].offset) {
+                    same = false;
+                    break;
                 }
+            }
+            if (same) {
+                it->second.dirty = false;
+                return;
+            }
+        }
+    }
 
-                const bool touches = tracker->pending.front().second;
+    m_commits.clear();
+
+    const uint64_t gen       = ++g_nextListenGen;
+    g_listenSignatures[this] = SListenSignature{
+        .gen      = gen,
+        .dirty    = false,
+        .surfaces = current,
+    };
+    auto guard = makeShared<SListenSignatureGuard>(this, gen);
+
+    for (const auto& entry : current) {
+        const auto surface = entry.surface.lock();
+        if (!surface)
+            continue;
+
+        auto                         tracker = makeShared<SCommitTracker>();
+        const WP<CWLSurfaceResource> surfRef = surface;
+        const Vector2D               offset  = entry.offset;
+        tracker->lastCommitSerial            = surface->commitSerial();
+
+        m_commits.emplace_back(surface->m_events.stateCommit.listen([this, surfRef, offset, tracker, guard](WP<SSurfaceState> state) {
+            const auto surface = surfRef.lock();
+            if (!state || !surface || state->rejected)
+                return;
+            const auto& u = state->updated.bits;
+            if (!u.buffer && !u.damage && !u.viewport && !u.scale && !u.transform && !u.offset)
+                return;
+
+            const bool touches = !m_appColor.has_value() || AppColor::commitTouchesTop(m_window.lock(), surface, offset, *state);
+            while (!tracker->pending.empty() && !tracker->pending.front().first)
                 tracker->pending.pop_front();
-                if (!m_appColor.has_value() || touches)
-                    resample();
-            }));
-        },
-        nullptr);
+            if (tracker->pending.size() >= MAX_TRACKED_COMMITS)
+                tracker->pending.pop_front();
+            tracker->pending.emplace_back(state, touches);
+        }));
+
+        m_commits.emplace_back(surface->m_events.commit.listen([this, surfRef, tracker] {
+            const auto surface = surfRef.lock();
+            if (!surface)
+                return;
+            const auto serial = surface->commitSerial();
+            if (serial == tracker->lastCommitSerial)
+                return;
+            tracker->lastCommitSerial = serial;
+
+            while (!tracker->pending.empty() && !tracker->pending.front().first)
+                tracker->pending.pop_front();
+            if (tracker->pending.empty()) {
+                resample();
+                return;
+            }
+
+            const bool touches = tracker->pending.front().second;
+            tracker->pending.pop_front();
+            if (!m_appColor.has_value() || touches)
+                resample();
+        }));
+
+        m_commits.emplace_back(surface->m_events.newSubsurface.listen([this, guard](SP<CWLSubsurfaceResource>) {
+            if (const auto it = g_listenSignatures.find(this); it != g_listenSignatures.end() && it->second.gen == guard->gen)
+                it->second.dirty = true;
+            resample();
+        }));
+    }
 }
 
 void CTitleBar::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
@@ -375,16 +448,13 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     if (away)
         return;
 
-    const float scale   = monitor->m_scale;
-    const float alpha   = a * (above() ? 1.F : m_reveal->value());
-    const auto  bar     = barBox();
-    const auto  radii   = w->presentation().rounding();
-    const float topMax  = std::max(radii.topLeft, radii.topRight);
-    const auto  toLocal = [&](CBox box) {
-        return box.translate(-monitor->m_position + presentation.floatingOffset + presentation.workspaceOffset - w->presentation().renderPresentation().workspaceOffset)
-            .scale(scale)
-            .round();
-    };
+    const float    scale       = monitor->m_scale;
+    const float    alpha       = a * (above() ? 1.F : m_reveal->value());
+    const auto     bar         = barBox();
+    const auto     radii       = w->presentation().rounding();
+    const float    topMax      = std::max(radii.topLeft, radii.topRight);
+    const Vector2D localOffset = -monitor->m_position + presentation.floatingOffset + presentation.workspaceOffset - w->presentation().renderPresentation().workspaceOffset;
+    const auto     toLocal     = [&](CBox box) { return box.translate(localOffset).scale(scale).round(); };
     const auto clip = toLocal(bar);
 
     const auto shape   = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * topMax});

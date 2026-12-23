@@ -41,8 +41,6 @@ namespace TitleBarDecor::AppColor {
         std::optional<CHyprColor> color;
     };
 
-    // Samples the dominant colour along a window's top edge (call with current GL context).
-    std::optional<CHyprColor> top(PHLWINDOW window);
     // Non-blocking PBO-backed top-edge sampling: kicks an async glReadPixels + GLsync fence
     // on frame N and maps the completed PBO with zero GPU pipeline stall on frame N+1.
     SSampleResult sampleAsync(PHLWINDOW window);

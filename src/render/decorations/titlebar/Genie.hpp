@@ -22,7 +22,6 @@ namespace TitleBarDecor {
         void        paint(Render::CRenderContext& ctx) const;
         bool        finished() const;
         bool        valid() const;
-        bool        sameDestination(PHLWINDOW window) const;
         PHLMONITOR  monitor() const;
         void        damage();
 
@@ -35,7 +34,7 @@ namespace TitleBarDecor {
         PHLWINDOWREF             m_window;
         PHLMONITORREF            m_monitor;
         PHLWORKSPACEREF          m_workspace;
-        CBox                     m_source, m_frame, m_target, m_windowBox, m_opaqueBox, m_lastDamaged;
+        CBox                     m_source, m_frame, m_target, m_opaqueBox, m_lastDamaged;
         SP<Render::IFramebuffer> m_snapshot;
         SP<bool>                 m_mipsReady = makeShared<bool>(false);
         SP<Style::Config>        m_config;

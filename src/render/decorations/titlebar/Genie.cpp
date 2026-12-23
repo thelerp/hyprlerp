@@ -389,8 +389,8 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
 }
 
 CGenie::CGenie(PHLWINDOW window, const CBox& target, SP<Render::IFramebuffer> snapshot, float from) :
-    m_window(window), m_monitor(window->m_monitor), m_workspace(window->m_workspace), m_target(target),
-    m_windowBox(window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT)), m_snapshot(snapshot), m_private(window->m_ruleApplicator->noScreenShare().valueOrDefault()) {
+    m_window(window), m_monitor(window->m_monitor), m_workspace(window->m_workspace), m_target(target), m_snapshot(snapshot),
+    m_private(window->m_ruleApplicator->noScreenShare().valueOrDefault()) {
     const auto MONITOR = monitor();
     m_source           = window->getFullWindowBoundingBox().translate(-MONITOR->m_position).intersection({0, 0, MONITOR->m_size.x, MONITOR->m_size.y});
     m_frame            = window->getWindowBoxUnified(Desktop::View::RESERVED_EXTENTS).translate(-MONITOR->m_position);
@@ -511,10 +511,6 @@ bool CGenie::valid() const {
     const auto W         = m_window.lock();
     const auto WORKSPACE = m_workspace.lock();
     return (m_closing || validMapped(W)) && monitor() && WORKSPACE && WORKSPACE->visible();
-}
-
-bool CGenie::sameDestination(PHLWINDOW window) const {
-    return window->m_monitor == m_monitor && window->m_workspace == m_workspace && window->geometricBox(Desktop::View::IGeometric::GEOMETRIC_GOAL) == m_windowBox;
 }
 
 PHLMONITOR CGenie::monitor() const {
