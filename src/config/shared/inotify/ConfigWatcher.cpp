@@ -4,8 +4,13 @@
 #endif
 #include <sys/inotify.h>
 #include "../../../debug/log/Logger.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../eventLoop/EventLoopTimer.hpp"
 #include "../../ConfigValue.hpp"
 #include "../../ConfigManager.hpp"
+#include <algorithm>
+#include <array>
+#include <cerrno>
 #include <ranges>
 #include <unistd.h>
 #include <filesystem>
@@ -22,6 +27,15 @@ CConfigWatcher::CConfigWatcher() : m_inotifyFd(inotify_init1(IN_NONBLOCK | IN_CL
     if (!m_inotifyFd.isValid()) {
         LOG(Log::ERR, "CConfigWatcher couldn't open an inotify node. Config will not be automatically reloaded");
         return;
+    }
+}
+
+CConfigWatcher::~CConfigWatcher() {
+    if (m_debounceTimer) {
+        m_debounceTimer->cancel();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->removeTimer(m_debounceTimer);
+        m_debounceTimer.reset();
     }
 }
 
@@ -77,35 +91,83 @@ void CConfigWatcher::setOnChange(const std::function<void(const SConfigWatchEven
     m_watchCallback = fn;
 }
 
-void CConfigWatcher::onInotifyEvent() {
-    constexpr size_t                                     BUFFER_SIZE = sizeof(inotify_event) + NAME_MAX + 1;
-    alignas(inotify_event) std::array<char, BUFFER_SIZE> buffer      = {};
-    const ssize_t                                        bytesRead   = read(m_inotifyFd.get(), buffer.data(), buffer.size());
-    if (bytesRead <= 0)
+void CConfigWatcher::setDebounceDelay(std::chrono::milliseconds delay) {
+    m_debounceDelay = delay.count() < 0 ? std::chrono::milliseconds(0) : delay;
+}
+
+void CConfigWatcher::flushPendingEvents() {
+    auto files = std::move(m_pendingFiles);
+    m_pendingFiles.clear();
+
+    if (files.empty() || !m_watchCallback)
         return;
 
-    for (size_t offset = 0; offset < sc<size_t>(bytesRead);) {
-        const auto* ev = rc<const inotify_event*>(buffer.data() + offset);
+    m_watchCallback(SConfigWatchEvent{
+        .file = files.front(),
+    });
+}
 
-        if (offset + sizeof(inotify_event) > sc<size_t>(bytesRead)) {
-            LOG(Log::ERR, "CConfigWatcher: malformed inotify event, truncated header");
+void CConfigWatcher::onInotifyEvent() {
+    constexpr size_t                                     BUFFER_SIZE = std::max<size_t>(4096, sizeof(inotify_event) + NAME_MAX + 1);
+    alignas(inotify_event) std::array<char, BUFFER_SIZE> buffer      = {};
+
+    bool                                                 matchedAny = false;
+    while (true) {
+        const ssize_t bytesRead = read(m_inotifyFd.get(), buffer.data(), buffer.size());
+        if (bytesRead < 0) {
+            if (errno == EINTR)
+                continue;
             break;
         }
-
-        if (offset + sizeof(inotify_event) + ev->len > sc<size_t>(bytesRead)) {
-            LOG(Log::ERR, "CConfigWatcher: malformed inotify event, truncated name field");
+        if (bytesRead == 0)
             break;
+
+        for (size_t offset = 0; offset < sc<size_t>(bytesRead);) {
+            if (offset + sizeof(inotify_event) > sc<size_t>(bytesRead)) {
+                LOG(Log::ERR, "CConfigWatcher: malformed inotify event, truncated header");
+                break;
+            }
+
+            const auto* ev = rc<const inotify_event*>(buffer.data() + offset);
+            if (offset + sizeof(inotify_event) + ev->len > sc<size_t>(bytesRead)) {
+                LOG(Log::ERR, "CConfigWatcher: malformed inotify event, truncated name field");
+                break;
+            }
+
+            if ((ev->mask & IN_IGNORED) == 0) {
+                const auto WD = std::ranges::find_if(m_watches, [wd = ev->wd](const auto& e) { return e.wd == wd; });
+                if (WD == m_watches.end()) {
+                    LOG(Log::ERR, "CConfigWatcher: got an event for wd {} which we don't have?!", ev->wd);
+                } else {
+                    if (!std::ranges::contains(m_pendingFiles, WD->file))
+                        m_pendingFiles.emplace_back(WD->file);
+                    matchedAny = true;
+                }
+            }
+
+            offset += sizeof(inotify_event) + ev->len;
         }
-
-        const auto WD = std::ranges::find_if(m_watches, [wd = ev->wd](const auto& e) { return e.wd == wd; });
-
-        if (WD == m_watches.end())
-            LOG(Log::ERR, "CConfigWatcher: got an event for wd {} which we don't have?!", ev->wd);
-        else
-            m_watchCallback(SConfigWatchEvent{
-                .file = WD->file,
-            });
-
-        offset += sizeof(inotify_event) + ev->len;
     }
+
+    if (!matchedAny || m_pendingFiles.empty())
+        return;
+
+    if (!m_watchCallback) {
+        m_pendingFiles.clear();
+        return;
+    }
+
+    if (EventLoop::mgr()) {
+        if (!m_debounceTimer || m_debounceTimer->cancelled()) {
+            m_debounceTimer = makeShared<EventLoop::CEventLoopTimer>(
+                m_debounceDelay, [this](SP<EventLoop::CEventLoopTimer>, void*) { flushPendingEvents(); }, nullptr);
+            EventLoop::mgr()->addTimer(m_debounceTimer);
+        } else {
+            m_debounceTimer->updateTimeout(m_debounceDelay);
+            EventLoop::mgr()->addTimer(m_debounceTimer);
+        }
+        return;
+    }
+
+    flushPendingEvents();
 }

@@ -7,6 +7,7 @@
 #include "../../../event/EventBus.hpp"
 #include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../fullscreen/FullscreenController.hpp"
+#include "../../../render/Renderer.hpp"
 #include "../../../state/MonitorLayoutController.hpp"
 #include "../../../state/MonitorState.hpp"
 
@@ -20,14 +21,9 @@ UP<CMonitorRuleManager>& Config::monitorRuleMgr() {
     return p;
 }
 
-CMonitorRuleManager::CMonitorRuleManager() {
-    m_listeners.preChecksRender = Event::bus()->m_events.render.preChecks.listen([this](PHLMONITOR m) {
-        if (m_reloadScheduled)
-            ensureMonitorStatus();
+CMonitorRuleManager::CMonitorRuleManager() = default;
 
-        m_reloadScheduled = false;
-    });
-}
+CMonitorRuleManager::~CMonitorRuleManager() = default;
 
 void CMonitorRuleManager::clear() {
     m_rules.clear();
@@ -123,14 +119,52 @@ std::vector<CMonitorRule>& CMonitorRuleManager::allMut() {
     return m_rules;
 }
 
-void CMonitorRuleManager::scheduleReload() {
-    if (m_reloadScheduled)
+namespace {
+    bool isRenderActive() {
+        if (Render::renderer() && Render::renderer()->context().active())
+            return true;
+
+        if (State::monitorState()) {
+            for (const auto& m : State::monitorState()->allMonitors()) {
+                if (m && m->m_renderingActive)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+}
+
+void CMonitorRuleManager::enqueueDeferredReload() {
+    if (!EventLoop::mgr() || m_reloadIdle)
         return;
 
-    m_reloadScheduled = true;
+    m_reloadIdle = EventLoop::mgr()->doLaterLock([this] {
+        m_reloadIdle.reset();
+
+        if (!m_reloadScheduled)
+            return;
+
+        if (isRenderActive()) {
+            enqueueDeferredReload();
+            return;
+        }
+
+        ensureMonitorStatus();
+    });
+}
+
+void CMonitorRuleManager::scheduleReload() {
+    if (!m_reloadScheduled)
+        m_reloadScheduled = true;
+
+    enqueueDeferredReload();
 }
 
 void CMonitorRuleManager::ensureMonitorStatus() {
+    m_reloadScheduled = false;
+    m_reloadIdle.reset();
+
     std::vector<PHLMONITOR>       monsForRefresh;
 
     Hyprutils::Utils::CScopeGuard x([this] { m_events.stateReloaded.emit(); });
@@ -172,8 +206,6 @@ void CMonitorRuleManager::ensureMonitorStatus() {
             continue;
         }
     }
-
-    m_reloadScheduled = false;
 
     if (monsForRefresh.empty())
         return;

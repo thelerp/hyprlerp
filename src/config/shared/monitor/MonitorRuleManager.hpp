@@ -13,16 +13,23 @@ namespace Event {
     class CEventBus;
 }
 
+namespace EventLoop {
+    struct SEventLoopDoLaterLock;
+}
+
 namespace Config {
     class CMonitorRuleManager : public Core::Manager<Event::CEventBus> {
       public:
         CMonitorRuleManager();
-        ~CMonitorRuleManager() = default;
+        ~CMonitorRuleManager();
 
         void                             clear();
         void                             add(CMonitorRule&&);
 
         void                             scheduleReload();
+        bool                             reloadScheduled() const {
+            return m_reloadScheduled;
+        }
 
         void                             ensureMonitorStatus();
         void                             ensureVRR(PHLMONITOR pMonitor = nullptr);
@@ -36,12 +43,11 @@ namespace Config {
         } m_events;
 
       private:
-        std::vector<CMonitorRule> m_rules;
-        bool                      m_reloadScheduled = false;
+        void                                enqueueDeferredReload();
 
-        struct {
-            CHyprSignalListener preChecksRender;
-        } m_listeners;
+        std::vector<CMonitorRule>           m_rules;
+        bool                                m_reloadScheduled = false;
+        UP<EventLoop::SEventLoopDoLaterLock> m_reloadIdle;
     };
 
     UP<CMonitorRuleManager>& monitorRuleMgr();
