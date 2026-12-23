@@ -824,8 +824,8 @@ std::vector<SP<IValue>> Values::getConfigValues() {
          * ecosystem:
          */
 
-        MS<Bool>("ecosystem:no_update_news", "disable the popup that shows up when you update hyprland to a new version.", false),
-        MS<Bool>("ecosystem:no_donation_nag", "disable the popup that shows up twice a year encouraging to donate.", false),
+        MS<Bool>("ecosystem:no_update_news", "compatibility no-op (update news popups are removed).", true),
+        MS<Bool>("ecosystem:no_donation_nag", "compatibility no-op (donation nag popups are removed).", true),
         MS<Bool>("ecosystem:enforce_permissions", "whether to enable permission control.", false),
 
         /*

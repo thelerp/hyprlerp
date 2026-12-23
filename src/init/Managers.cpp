@@ -39,9 +39,6 @@
 #include "../keybinds/Resolver.hpp"
 #include "../layout/LayoutManager.hpp"
 #include "../layout/supplementary/WorkspaceAlgoMatcher.hpp"
-#include "../nag/DonationNagManager.hpp"
-#include "../nag/VersionKeeperManager.hpp"
-#include "../nag/WelcomeManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../permissions/DynamicPermissionManager.hpp"
 #include "../plugins/HookSystem.hpp"
@@ -177,9 +174,6 @@ using NormalStage = CManagerStage<PriorityStage,                                
                                   SManaged<&Plugins::system>,                     //
                                   SManaged<&Render::decorationPositioner>,        //
                                   SManaged<&Pointer::Cursor::mgr>,                //
-                                  SManaged<&Nag::versionKeeper>,                  //
-                                  SManaged<&Nag::donation>,                       //
-                                  SManaged<&Nag::welcome>,                        //
                                   SManaged<&ANR::mgr>,                            //
                                   SManaged<&Bell::player>,                        //
                                   SManaged<&XWayland::xwayland, SXWaylandFactory> //
