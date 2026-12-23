@@ -19,13 +19,15 @@ void CEventLoopTimer::updateTimeout(std::optional<Time::steady_dur> timeout) {
             return;
 
         m_expires.reset();
-        EventLoop::mgr()->scheduleRecalc();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->scheduleRecalc();
         return;
     }
 
     m_expires = Time::steadyNow() + *timeout;
 
-    EventLoop::mgr()->scheduleRecalc();
+    if (EventLoop::mgr())
+        EventLoop::mgr()->scheduleRecalc();
 }
 
 bool CEventLoopTimer::passed() {
@@ -36,7 +38,11 @@ bool CEventLoopTimer::passed() {
 
 void CEventLoopTimer::cancel() {
     m_wasCancelled = true;
-    m_expires.reset();
+    if (m_expires.has_value()) {
+        m_expires.reset();
+        if (EventLoop::mgr())
+            EventLoop::mgr()->scheduleRecalc();
+    }
 }
 
 bool CEventLoopTimer::cancelled() {
@@ -48,9 +54,9 @@ void CEventLoopTimer::call(SP<CEventLoopTimer> self) {
     m_cb(self, m_data);
 }
 
-float CEventLoopTimer::leftUs() {
+int64_t CEventLoopTimer::leftUs() {
     if (!m_expires.has_value())
-        return std::numeric_limits<float>::max();
+        return std::numeric_limits<int64_t>::max();
 
     return std::chrono::duration_cast<std::chrono::microseconds>(*m_expires - Time::steadyNow()).count();
 }

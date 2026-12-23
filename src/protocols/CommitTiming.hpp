@@ -16,6 +16,7 @@ struct SSurfaceState;
 class CCommitTimerResource {
   public:
     CCommitTimerResource(UP<CWpCommitTimerV1>&& resource_, SP<CWLSurfaceResource> surface);
+    ~CCommitTimerResource();
 
     bool good();
 

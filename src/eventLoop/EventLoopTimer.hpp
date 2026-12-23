@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -20,7 +21,7 @@ namespace EventLoop {
         bool  passed();
         bool  armed();
 
-        float leftUs();
+        int64_t leftUs();
 
         bool  cancelled();
         // resets expires

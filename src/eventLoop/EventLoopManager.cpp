@@ -172,6 +172,9 @@ void CEventLoopManager::enterLoop() {
 }
 
 void CEventLoopManager::onTimerFire() {
+    m_timers.timerfdArmed  = false;
+    m_timers.lastTimerSpec = {};
+
     const auto CPY = m_timers.timers;
     for (auto const& wt : CPY) {
         const auto t = wt.lock();
@@ -233,26 +236,44 @@ void CEventLoopManager::nudgeTimers() {
     // remove timers that have gone missing
     std::erase_if(m_timers.timers, [](const auto& t) { return t.expired(); });
 
-    long nextTimerUs = 10L * 1000 * 1000; // 10s
+    bool    hasArmed    = false;
+    int64_t nextTimerUs = std::numeric_limits<int64_t>::max();
 
     for (auto const& wt : m_timers.timers) {
         const auto t = wt.lock();
-        if (!t)
+        if (!t || !t->armed() || t->cancelled())
             continue;
 
-        if (auto const& µs = t->leftUs(); µs < nextTimerUs)
-            nextTimerUs = µs;
+        hasArmed = true;
+        if (const int64_t us = t->leftUs(); us < nextTimerUs)
+            nextTimerUs = us;
     }
 
-    nextTimerUs = std::clamp(nextTimerUs + 1, 1L, std::numeric_limits<long>::max());
+    if (!hasArmed) {
+        if (m_timers.timerfdArmed) {
+            itimerspec zero{};
+            timerfd_settime(m_timers.timerfd.get(), 0, &zero, nullptr);
+            m_timers.timerfdArmed  = false;
+            m_timers.lastTimerSpec = {};
+        }
+        return;
+    }
 
-    timespec now;
+    const int64_t clampedUs = nextTimerUs <= 0 ? 1 : std::min<int64_t>(nextTimerUs, std::numeric_limits<int64_t>::max() / 2000 - 1) + 1;
+
+    timespec      now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
-    timespecAddNs(&now, nextTimerUs * 1000L);
+    timespecAddNs(&now, clampedUs * 1000LL);
 
     itimerspec ts = {.it_value = now};
 
-    timerfd_settime(m_timers.timerfd.get(), TFD_TIMER_ABSTIME, &ts, nullptr);
+    if (m_timers.timerfdArmed && ts.it_value.tv_sec == m_timers.lastTimerSpec.it_value.tv_sec && ts.it_value.tv_nsec == m_timers.lastTimerSpec.it_value.tv_nsec)
+        return;
+
+    if (timerfd_settime(m_timers.timerfd.get(), TFD_TIMER_ABSTIME, &ts, nullptr) == 0) {
+        m_timers.timerfdArmed  = true;
+        m_timers.lastTimerSpec = ts;
+    }
 }
 
 uint64_t CEventLoopManager::doLater(const std::function<void()>& fn) {

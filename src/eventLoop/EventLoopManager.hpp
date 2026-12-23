@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <time.h>
 #include <wayland-server.h>
 #include "../helpers/signal/Signal.hpp"
 #include <hyprutils/os/FileDescriptor.hpp>
@@ -64,6 +65,9 @@ namespace EventLoop {
 
         // schedules a recalc of the timers
         void scheduleRecalc();
+        int  timerFD() const {
+            return m_timers.timerfd.get();
+        }
 
         // schedules a function to run later, aka in a wayland idle event. Returns a sequence which can be used to remove it.
         uint64_t doLater(const std::function<void()>& fn);
@@ -105,6 +109,8 @@ namespace EventLoop {
             std::vector<WP<CEventLoopTimer>> timers;
             Hyprutils::OS::CFileDescriptor   timerfd;
             bool                             recalcScheduled = false;
+            bool                             timerfdArmed    = false;
+            itimerspec                       lastTimerSpec   = {};
         } m_timers;
 
         SIdleData                        m_idle;

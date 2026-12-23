@@ -1,10 +1,56 @@
 #include "CommitTiming.hpp"
 #include "core/Compositor.hpp"
 #include "../output/Monitor.hpp"
+#include "../output/MonitorFrameScheduler.hpp"
+#include "../state/MonitorState.hpp"
 #include "../event/EventBus.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../eventLoop/EventLoopTimer.hpp"
 #include <algorithm>
+
+namespace {
+    std::chrono::nanoseconds monitorCommitLeadTime(const PHLMONITOR& m) {
+        if (!m || !m->m_enabled || !m->m_frameScheduler)
+            return std::chrono::nanoseconds{0};
+
+        const auto interval  = m->refreshInterval();
+        const auto predicted = m->m_frameScheduler->predictedRenderTime();
+        const auto margin    = m->m_frameScheduler->safetyMargin();
+        const auto basePred  = predicted.count() > 0 ? predicted : std::min(interval / 2, std::chrono::nanoseconds(4'000'000));
+        auto       lead      = basePred + margin;
+        if (interval.count() > 0)
+            lead = std::min(lead, interval);
+        return std::max(std::chrono::nanoseconds{0}, lead);
+    }
+
+    std::chrono::nanoseconds commitLeadTimeForSurface(const WP<CWLSurfaceResource>& surfaceRef) {
+        const auto surface = surfaceRef.lock();
+        if (!surface)
+            return std::chrono::nanoseconds{0};
+
+        std::chrono::nanoseconds bestLead{0};
+        for (const auto& monRef : surface->m_enteredOutputs) {
+            if (const auto mon = monRef.lock())
+                bestLead = std::max(bestLead, monitorCommitLeadTime(mon));
+        }
+
+        if (bestLead.count() > 0 || !surface->m_enteredOutputs.empty() || !surface->m_hlSurface || !State::monitorState())
+            return bestLead;
+
+        const auto box = surface->m_hlSurface->getSurfaceBoxGlobal();
+        if (!box)
+            return bestLead;
+
+        for (const auto& mon : State::monitorState()->monitors()) {
+            if (!mon || !mon->m_enabled)
+                continue;
+            if (!box->intersection({mon->position(), mon->m_size}).empty())
+                bestLead = std::max(bestLead, monitorCommitLeadTime(mon));
+        }
+
+        return bestLead;
+    }
+}
 
 CCommitTimerResource::CCommitTimerResource(UP<CWpCommitTimerV1>&& resource_, SP<CWLSurfaceResource> surface) : m_resource(std::move(resource_)), m_surface(surface) {
     if UNLIKELY (!m_resource->resource())
@@ -45,6 +91,13 @@ CCommitTimerResource::CCommitTimerResource(UP<CWpCommitTimerV1>&& resource_, SP<
         if (!state || !state->pendingTimeout.has_value() || !m_surface || m_surface->isTearing())
             return;
 
+        const auto lead  = commitLeadTimeForSurface(m_surface);
+        const auto delay = std::max(Time::steady_dur{0}, *state->pendingTimeout - lead);
+        state->pendingTimeout.reset();
+
+        if (delay.count() <= 0)
+            return;
+
         m_surface->m_stateQueue.lock(state, LOCK_REASON_TIMER);
 
         std::erase_if(m_pendingTimedStates, [](const WP<SSurfaceState>& ws) { return !ws; });
@@ -52,20 +105,35 @@ CCommitTimerResource::CCommitTimerResource(UP<CWpCommitTimerV1>&& resource_, SP<
 
         if (!state->timer) {
             state->timer = makeShared<EventLoop::CEventLoopTimer>(
-                state->pendingTimeout,
+                delay,
                 [surface = m_surface, state](SP<EventLoop::CEventLoopTimer> self, void* data) {
+                    if (EventLoop::mgr())
+                        EventLoop::mgr()->removeTimer(self);
                     if (!surface || !state)
                         return;
 
+                    state->timer.reset();
                     surface->m_stateQueue.unlock(state, LOCK_REASON_TIMER);
                 },
                 nullptr);
-            EventLoop::mgr()->addTimer(state->timer);
-        } else
-            state->timer->updateTimeout(state->pendingTimeout);
-
-        state->pendingTimeout.reset();
+            if (EventLoop::mgr())
+                EventLoop::mgr()->addTimer(state->timer);
+        } else {
+            state->timer->updateTimeout(delay);
+        }
     });
+}
+
+CCommitTimerResource::~CCommitTimerResource() {
+    for (const auto& ws : m_pendingTimedStates) {
+        if (!ws)
+            continue;
+
+        ws->cancelCommitTimer();
+        if (m_surface)
+            m_surface->m_stateQueue.unlock(ws, LOCK_REASON_TIMER);
+    }
+    m_pendingTimedStates.clear();
 }
 
 void CCommitTimerResource::releaseDueStates(const Time::steady_tp& upcomingFlip) {
@@ -79,6 +147,7 @@ void CCommitTimerResource::releaseDueStates(const Time::steady_tp& upcomingFlip)
         if (!ws->commitTimingTarget.has_value() || *ws->commitTimingTarget > upcomingFlip)
             return false; // not due yet, keep waiting
 
+        ws->cancelCommitTimer();
         m_surface->m_stateQueue.unlock(ws, LOCK_REASON_TIMER);
         return true;
     });

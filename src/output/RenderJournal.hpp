@@ -14,6 +14,9 @@ namespace Monitor {
 
         void                     record(std::chrono::nanoseconds renderTime, stc::time_point now, bool fromGpu = false);
         std::chrono::nanoseconds predicted() const;
+        std::chrono::nanoseconds minEstimate() const {
+            return m_minEstimate;
+        }
         std::chrono::nanoseconds ema() const {
             return m_ema;
         }
@@ -25,6 +28,7 @@ namespace Monitor {
         static constexpr size_t                           WINDOW_SIZE = 16;
 
         std::chrono::nanoseconds                          m_ema{0};
+        std::chrono::nanoseconds                          m_minEstimate{0};
         std::array<std::chrono::nanoseconds, WINDOW_SIZE> m_samples{};
         size_t                                            m_next  = 0;
         size_t                                            m_count = 0;

@@ -13,6 +13,7 @@ namespace EventLoop {
     class CEventLoopTimer;
 }
 class CFrameSchedulerPacingTest;
+class CPacingAndTimersTest;
 
 namespace Monitor {
     class CMonitorFrameScheduler {
@@ -38,6 +39,9 @@ namespace Monitor {
         }
         std::chrono::nanoseconds predictedRenderTime() const {
             return m_journal.predicted();
+        }
+        std::chrono::nanoseconds minRenderTime() const {
+            return m_journal.minEstimate();
         }
         std::chrono::nanoseconds safetyMargin() const {
             return m_safetyMargin;
@@ -65,7 +69,16 @@ namespace Monitor {
             bool                           jitDeferred = false;
         };
 
+        struct SFramePlan {
+            stc::time_point targetVBlank{};
+            stc::time_point wakeAt{};
+            bool            hasTargetVBlank = false;
+            bool            deferJit        = false;
+            bool            rolledPast      = false;
+        };
+
         bool                           canRender();
+        SFramePlan                     planFrame(const PHLMONITOR& pMonitor, stc::time_point now);
         void                           onFinishRender();
         bool                           newSchedulingEnabled();
         void                           executeFrame(bool jitDeferred);
@@ -103,5 +116,6 @@ namespace Monitor {
 
         friend class CMonitor;
         friend class ::CFrameSchedulerPacingTest;
+        friend class ::CPacingAndTimersTest;
     };
 }

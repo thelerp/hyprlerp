@@ -125,19 +125,29 @@ void CMonitorFrameScheduler::tryOverlapThirdFrame(const PHLMONITOR& pMonitor) {
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> overlapping frame (hysteresis={}).", pMonitor->m_name, m_tripleBufferFrames);
 
     cancelCompositeTimer();
-    const auto NOW  = stc::now();
-    m_stagedFrame   = SInFlightFrame{
-        .scheduledWakeup = NOW,
-        .renderBegun     = NOW,
-        .targetVBlank    = std::nullopt,
-        .jitDeferred     = false,
-    };
-    m_thirdSyncDone = false;
+    const auto NOW = stc::now();
 
     // get a ref to ourselves. renderMonitor can destroy this scheduler if it decides to perform a monitor reload
     auto self           = m_self;
     m_stagingThird      = true;
+    m_thirdSyncDone     = false;
     m_armedInFenceToken = 0;
+
+    std::optional<stc::time_point> stagedTarget;
+    if (!pMonitor->m_vrrActive && !pMonitor->m_tearingState.activelyTearing && pMonitor->m_hasPresentTime) {
+        const auto INTERVAL = pMonitor->refreshInterval();
+        auto       target   = pMonitor->predictNextPresentTime(NOW);
+        if (m_presentingFrame && m_presentingFrame->targetVBlank.has_value())
+            target = std::max(target, *m_presentingFrame->targetVBlank + INTERVAL);
+        stagedTarget = target;
+    }
+
+    m_stagedFrame = SInFlightFrame{
+        .scheduledWakeup = NOW,
+        .renderBegun     = NOW,
+        .targetVBlank    = stagedTarget,
+        .jitDeferred     = false,
+    };
 
     Render::renderer()->renderMonitor(pMonitor, false);
 
@@ -353,6 +363,74 @@ void CMonitorFrameScheduler::notifyHeavyTransition() {
     }
 }
 
+CMonitorFrameScheduler::SFramePlan CMonitorFrameScheduler::planFrame(const PHLMONITOR& pMonitor, stc::time_point now) {
+    SFramePlan plan;
+    const auto INTERVAL = pMonitor->refreshInterval();
+    const auto BASE_MAR = baseSafetyMargin(INTERVAL);
+    if (m_safetyMargin < BASE_MAR)
+        m_safetyMargin = BASE_MAR;
+
+    // Just-in-time vblank-delayed compositing during continuous fixed-rate VSync:
+    // skip delay after any idle gap (>= 1 refresh cycle) for zero interactive wake latency,
+    // during VRR/tearing/mirrors, or while dynamic triple buffering is active.
+    // Note: DRM vblank timestamps refer to the start of active scanout (end of vblank),
+    // which can be ~0.5-1.5ms ahead of now when the vblank IRQ fires.
+    const bool FIXED_VSYNC   = !pMonitor->m_vrrActive && !pMonitor->m_tearingState.activelyTearing && !pMonitor->isMirror() && m_tripleBufferFrames == 0 && !m_pendingThird;
+    const auto SINCE_PRESENT = now - pMonitor->m_lastPresentTime;
+    if (pMonitor->m_hasPresentTime && SINCE_PRESENT > std::chrono::milliseconds(500))
+        m_idleWakeGuardFrames = 2;
+    const bool IDLE_GUARD = m_idleWakeGuardFrames > 0;
+    if (IDLE_GUARD)
+        --m_idleWakeGuardFrames;
+
+    const bool CONTINUOUS_PRESENT = pMonitor->m_hasPresentTime && SINCE_PRESENT > -(INTERVAL / 2) && SINCE_PRESENT < INTERVAL;
+    const bool FRESH_PRESENT      = pMonitor->m_hasPresentTime && SINCE_PRESENT > -(INTERVAL / 2) && SINCE_PRESENT < INTERVAL * 4;
+    const bool CAN_JIT            = FIXED_VSYNC && CONTINUOUS_PRESENT && !IDLE_GUARD;
+
+    auto       nextVBlank = pMonitor->m_hasPresentTime ? pMonitor->predictNextPresentTime(now) : (now + INTERVAL);
+    bool       rolledPast = false;
+    if (FIXED_VSYNC && pMonitor->m_hasPresentTime) {
+        const auto CYCLES = SINCE_PRESENT > std::chrono::nanoseconds(0) ? (SINCE_PRESENT / INTERVAL) + 1 : 1;
+        if (FRESH_PRESENT && CYCLES <= 4) {
+            nextVBlank = pMonitor->m_lastPresentTime + CYCLES * INTERVAL;
+        } else if (pMonitor->m_output) {
+            if (const auto aqVBlank = pMonitor->m_output->nextVBlank(); aqVBlank.has_value() && *aqVBlank > now && (*aqVBlank - now) <= INTERVAL + std::chrono::milliseconds(2))
+                nextVBlank = *aqVBlank;
+        }
+
+        // Only advance to the following vblank when even the minimum render duration plus
+        // base safety margin cannot fit before nextVBlank. When remaining time lies between
+        // that minimum floor and predictedRenderTime() + m_safetyMargin, dispatch immediately
+        // targeting the current nextVBlank instead of guaranteeing a skipped refresh cycle.
+        const auto MIN_FEASIBLE = m_journal.hasSamples() ? std::min(m_journal.minEstimate() + BASE_MAR, (INTERVAL * 75) / 100) : std::chrono::nanoseconds(2'000'000);
+        if ((nextVBlank - now) < MIN_FEASIBLE) {
+            nextVBlank += INTERVAL;
+            rolledPast = true;
+        }
+    }
+
+    plan.targetVBlank    = nextVBlank;
+    plan.hasTargetVBlank = pMonitor->m_hasPresentTime && FIXED_VSYNC;
+    plan.rolledPast      = rolledPast;
+
+    if (CAN_JIT || (FIXED_VSYNC && rolledPast && !IDLE_GUARD)) {
+        const auto PREDICTED = m_journal.hasSamples() ? predictedRenderTime() : std::min(INTERVAL / 2, std::chrono::nanoseconds(4'000'000));
+        const auto LEAD      = PREDICTED + m_safetyMargin;
+        const auto MAX_LEAD  = (INTERVAL * 85) / 100;
+
+        if (LEAD < MAX_LEAD) {
+            const auto WAKE_AT = nextVBlank - LEAD;
+            const auto DELAY   = WAKE_AT - now;
+            if (DELAY > MIN_JIT_DELAY) {
+                plan.wakeAt   = WAKE_AT;
+                plan.deferJit = true;
+            }
+        }
+    }
+
+    return plan;
+}
+
 void CMonitorFrameScheduler::onFrame() {
     const auto PMONITOR = m_monitor.lock();
     if (!PMONITOR || !canRender())
@@ -390,78 +468,28 @@ void CMonitorFrameScheduler::onFrame() {
     if (m_compositeTimerArmed)
         return;
 
-    const auto NOW      = stc::now();
-    const auto INTERVAL = PMONITOR->refreshInterval();
-    const auto BASE_MAR = baseSafetyMargin(INTERVAL);
-    if (m_safetyMargin < BASE_MAR)
-        m_safetyMargin = BASE_MAR;
+    const auto NOW  = stc::now();
+    const auto PLAN = planFrame(PMONITOR, NOW);
 
-    // Just-in-time vblank-delayed compositing during continuous fixed-rate VSync:
-    // skip delay after idle (zero first-frame wake latency), during VRR/tearing/mirrors,
-    // or while dynamic triple buffering is active.
-    // Note: DRM vblank timestamps refer to the start of active scanout (end of vblank),
-    // which can be ~0.5-1.5ms ahead of NOW when the vblank IRQ fires.
-    const bool FIXED_VSYNC   = !PMONITOR->m_vrrActive && !PMONITOR->m_tearingState.activelyTearing && !PMONITOR->isMirror() && m_tripleBufferFrames == 0 && !m_pendingThird;
-    const auto SINCE_PRESENT = NOW - PMONITOR->m_lastPresentTime;
-    if (PMONITOR->m_hasPresentTime && SINCE_PRESENT > std::chrono::milliseconds(500))
-        m_idleWakeGuardFrames = 2;
-    const bool IDLE_GUARD = m_idleWakeGuardFrames > 0;
-    if (IDLE_GUARD)
-        --m_idleWakeGuardFrames;
-
-    const bool FRESH_PRESENT = PMONITOR->m_hasPresentTime && SINCE_PRESENT > -(INTERVAL / 2) && SINCE_PRESENT < INTERVAL * 4;
-    const bool CAN_JIT       = FIXED_VSYNC && FRESH_PRESENT && !IDLE_GUARD;
-
-    auto       nextVBlank = PMONITOR->m_hasPresentTime ? PMONITOR->predictNextPresentTime(NOW) : (NOW + INTERVAL);
-    bool       rolledPast = false;
-    if (FIXED_VSYNC && PMONITOR->m_hasPresentTime) {
-        const auto CYCLES = SINCE_PRESENT > std::chrono::nanoseconds(0) ? (SINCE_PRESENT / INTERVAL) + 1 : 1;
-        if (FRESH_PRESENT && CYCLES <= 2) {
-            nextVBlank = PMONITOR->m_lastPresentTime + CYCLES * INTERVAL;
-        } else if (PMONITOR->m_output) {
-            if (const auto aqVBlank = PMONITOR->m_output->nextVBlank(); aqVBlank.has_value() && *aqVBlank > NOW && (*aqVBlank - NOW) <= INTERVAL + std::chrono::milliseconds(2))
-                nextVBlank = *aqVBlank;
-        }
-
-        // If a client commit arrives so close to nextVBlank that CPU + GPU + atomic commit
-        // physically cannot finish in time, target the following vblank instead of setting
-        // an impossible fence deadline (which triggers useless i915 max-clock RPS wait boosts).
-        const auto MIN_FEASIBLE =
-            m_journal.hasSamples() ? std::clamp(predictedRenderTime(), std::chrono::nanoseconds(1'500'000), INTERVAL / 2) : std::chrono::nanoseconds(2'000'000);
-        if ((nextVBlank - NOW) < MIN_FEASIBLE) {
-            nextVBlank += INTERVAL;
-            rolledPast = true;
-        }
-    }
-
-    if (CAN_JIT || (FIXED_VSYNC && rolledPast)) {
-        const auto PREDICTED = m_journal.hasSamples() ? predictedRenderTime() : std::min(INTERVAL / 2, std::chrono::nanoseconds(4'000'000));
-        const auto LEAD      = PREDICTED + m_safetyMargin;
-        const auto MAX_LEAD  = (INTERVAL * 85) / 100;
-
-        if (LEAD < MAX_LEAD) {
-            const auto WAKE_AT = nextVBlank - LEAD;
-            const auto DELAY   = WAKE_AT - NOW;
-            if (DELAY > MIN_JIT_DELAY) {
-                if (armCompositeTimer(WAKE_AT, DELAY)) {
-                    m_compositeTimerArmed = true;
-                    m_presentingFrame     = SInFlightFrame{
-                        .scheduledWakeup = WAKE_AT,
-                        .renderBegun     = WAKE_AT,
-                        .targetVBlank    = nextVBlank,
-                        .jitDeferred     = true,
-                    };
-                    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> JIT defer {:.2f}ms (pred={:.2f}ms, margin={:.2f}ms, rolled={})", PMONITOR->m_name, DELAY.count() / 1e6,
-                        PREDICTED.count() / 1e6, m_safetyMargin.count() / 1e6, rolledPast);
-                    return;
-                }
-            }
+    if (PLAN.deferJit) {
+        const auto DELAY = PLAN.wakeAt - NOW;
+        if (armCompositeTimer(PLAN.wakeAt, DELAY)) {
+            m_compositeTimerArmed = true;
+            m_presentingFrame     = SInFlightFrame{
+                .scheduledWakeup = PLAN.wakeAt,
+                .renderBegun     = PLAN.wakeAt,
+                .targetVBlank    = PLAN.targetVBlank,
+                .jitDeferred     = true,
+            };
+            LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> JIT defer {:.2f}ms (pred={:.2f}ms, margin={:.2f}ms, rolled={})", PMONITOR->m_name, DELAY.count() / 1e6,
+                predictedRenderTime().count() / 1e6, m_safetyMargin.count() / 1e6, PLAN.rolledPast);
+            return;
         }
     }
 
     SInFlightFrame frame;
-    if (PMONITOR->m_hasPresentTime && FIXED_VSYNC)
-        frame.targetVBlank = nextVBlank;
+    if (PLAN.hasTargetVBlank)
+        frame.targetVBlank = PLAN.targetVBlank;
     m_presentingFrame = frame;
     executeFrame(false);
 }

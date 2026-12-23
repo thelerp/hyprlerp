@@ -20,11 +20,12 @@ void CRenderJournal::record(std::chrono::nanoseconds renderTime, stc::time_point
     renderTime = std::clamp(renderTime, std::chrono::nanoseconds(2'000'000), std::chrono::nanoseconds(50'000'000));
 
     if (!m_lastUpdate.has_value()) {
-        m_lastUpdate = now;
-        m_ema        = renderTime;
-        m_samples[0] = renderTime;
-        m_next       = 1;
-        m_count      = 1;
+        m_lastUpdate  = now;
+        m_ema         = renderTime;
+        m_minEstimate = renderTime;
+        m_samples[0]  = renderTime;
+        m_next        = 1;
+        m_count       = 1;
         return;
     }
 
@@ -34,10 +35,11 @@ void CRenderJournal::record(std::chrono::nanoseconds renderTime, stc::time_point
     // After a long idle gap (>500ms) the GPU wakes from RC6 and takes longer on the first frame;
     // reset the sliding window cleanly without poisoning variance for seconds.
     if (dt > std::chrono::milliseconds(500)) {
-        m_ema        = mixDuration(renderTime, m_ema, 0.5);
-        m_samples[0] = m_ema;
-        m_next       = 1;
-        m_count      = 1;
+        m_ema         = mixDuration(renderTime, m_ema, 0.5);
+        m_minEstimate = renderTime < m_minEstimate ? renderTime : mixDuration(renderTime, m_minEstimate, 0.25);
+        m_samples[0]  = m_ema;
+        m_next        = 1;
+        m_count       = 1;
         return;
     }
 
@@ -49,6 +51,14 @@ void CRenderJournal::record(std::chrono::nanoseconds renderTime, stc::time_point
     constexpr double emaTimeConstantNs = 350'000'000.0;
     const double     emaRatio          = std::clamp(dt.count() / emaTimeConstantNs, 0.02, 0.5);
     m_ema                              = mixDuration(renderTime, m_ema, emaRatio);
+
+    if (renderTime <= m_minEstimate) {
+        m_minEstimate = renderTime;
+    } else {
+        constexpr double minDecayTimeConstantNs = 2'000'000'000.0;
+        const double     minRatio               = std::clamp(dt.count() / minDecayTimeConstantNs, 0.005, 0.15);
+        m_minEstimate                           = mixDuration(renderTime, m_minEstimate, minRatio);
+    }
 }
 
 std::chrono::nanoseconds CRenderJournal::predicted() const {
