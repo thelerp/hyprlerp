@@ -62,3 +62,25 @@ bool CWindowFullscreenPolicy::restoreClientMaximized() const {
 void CWindowFullscreenPolicy::setRestoreClientMaximized(bool restore) {
     m_restoreClientMaximized = restore;
 }
+
+bool CWindowFullscreenPolicy::hadUserPointerInput() const {
+    return m_hadUserPointerInput;
+}
+
+void CWindowFullscreenPolicy::markUserPointerInput() {
+    m_hadUserPointerInput = true;
+}
+
+bool CWindowFullscreenPolicy::shouldAcceptClientMaximize(bool isFloating, bool isMapped) const {
+    if (m_requestSuppression.maximize)
+        return false;
+    if (isFloating)
+        return true;
+    // On tiled windows, reject pre-map and unprompted startup set_maximized() requests
+    // (typically apps restoring a maximized state saved from floating mode).
+    return isMapped && m_hadUserPointerInput;
+}
+
+bool CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(bool workspaceIsFloating, bool isSessionRecovery) {
+    return workspaceIsFloating || isSessionRecovery;
+}

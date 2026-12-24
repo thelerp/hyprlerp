@@ -14,6 +14,7 @@
 #include "debug/log/Logger.hpp"
 #include "UnifiedWorkspaceSwipeGesture.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "../desktop/view/window/WindowFullscreenPolicy.hpp"
 #include "../desktop/state/ViewState.hpp"
 
 using namespace Input;
@@ -177,6 +178,9 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
         m_touchData.touchSurfaceOrigin = TOUCH_COORDS - local;
     } else
         return; // oops, nothing found.
+
+    if (const auto TW = m_touchData.touchFocusWindow.lock(); TW)
+        TW->fullscreenPolicy().markUserPointerInput();
 
     Seat::mgr()->sendTouchDown(m_touchData.touchFocusSurface.lock(), e.timeMs, e.touchID, local);
 }

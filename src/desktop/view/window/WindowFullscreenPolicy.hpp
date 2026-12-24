@@ -43,11 +43,18 @@ namespace Desktop::View {
         bool                                   restoreClientMaximized() const;
         void                                   setRestoreClientMaximized(bool restore);
 
+        bool                                   hadUserPointerInput() const;
+        void                                   markUserPointerInput();
+
+        bool                                   shouldAcceptClientMaximize(bool isFloating, bool isMapped) const;
+        static bool                            shouldRestoreSessionFloatingAndMaximize(bool workspaceIsFloating, bool isSessionRecovery);
+
       private:
         bool                            m_allowedOverFullscreen = true;
         SFullscreenRequestSuppression   m_requestSuppression;
         SPendingClientFullscreenRequest m_pendingClientRequest;
         bool                            m_pinFullscreened        = false;
         bool                            m_restoreClientMaximized = false;
+        bool                            m_hadUserPointerInput    = false;
     };
 }

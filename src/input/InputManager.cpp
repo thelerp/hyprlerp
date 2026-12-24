@@ -64,6 +64,7 @@
 #include "trackpad/TrackpadGestures.hpp"
 #include "../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "../desktop/view/window/WindowFullscreenPolicy.hpp"
 #include "../output/Damage.hpp"
 #include "../pointer/cursor/CursorVisibilityController.hpp"
 #include "DeviceConfig.hpp"
@@ -1111,6 +1112,8 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
         swallowed = std::erase_if(m_swallowedFocusButtons, [&](const auto& b) { return b.button == e.button && b.pointer == mouse; });
 
     if (!swallowed) {
+        if (!locked && e.state == WL_POINTER_BUTTON_STATE_PRESSED && w)
+            w->fullscreenPolicy().markUserPointerInput();
         // notify app if we didn't handle it
         Seat::mgr()->sendPointerButton(e.timeMs, e.button, e.state);
     }

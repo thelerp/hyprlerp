@@ -77,3 +77,33 @@ TEST(WindowFullscreenPolicy, PinAndMaximizedRestorationAreIndependent) {
     EXPECT_FALSE(policy.pinFullscreened());
     EXPECT_FALSE(policy.restoreClientMaximized());
 }
+
+TEST(WindowFullscreenPolicy, TiledWindowRejectsStartupClientMaximizeUntilUserInteraction) {
+    CWindowFullscreenPolicy policy;
+
+    // Floating windows always accept client maximize unless suppressed.
+    EXPECT_TRUE(policy.shouldAcceptClientMaximize(true, false));
+    EXPECT_TRUE(policy.shouldAcceptClientMaximize(true, true));
+
+    // Tiled windows reject pre-map and unprompted post-map client maximize.
+    EXPECT_FALSE(policy.shouldAcceptClientMaximize(false, false));
+    EXPECT_FALSE(policy.shouldAcceptClientMaximize(false, true));
+
+    // Once the user clicks/touches the tiled window, explicit CSD maximize requests work.
+    policy.markUserPointerInput();
+    EXPECT_TRUE(policy.hadUserPointerInput());
+    EXPECT_FALSE(policy.shouldAcceptClientMaximize(false, false));
+    EXPECT_TRUE(policy.shouldAcceptClientMaximize(false, true));
+
+    // Explicit suppress_event maximize overrides everything.
+    policy.setRequestSuppression({.maximize = true});
+    EXPECT_FALSE(policy.shouldAcceptClientMaximize(true, true));
+    EXPECT_FALSE(policy.shouldAcceptClientMaximize(false, true));
+}
+
+TEST(WindowFullscreenPolicy, SessionRestoreFloatingAndMaximizeSkippedOnFreshLaunchInTiling) {
+    EXPECT_TRUE(CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(true, false));
+    EXPECT_TRUE(CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(true, true));
+    EXPECT_TRUE(CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(false, true));
+    EXPECT_FALSE(CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(false, false));
+}

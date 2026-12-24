@@ -998,9 +998,12 @@ void CWindow::requestClientFullscreen(const SClientFullscreenRequest& request) {
         if (m_isMapped) {
             const auto WINDOW       = m_self.lock();
             const auto CLIENT_STATE = Fullscreen::controller()->getFullscreenModes(WINDOW).client;
-            if (request.maximized.value() && CLIENT_STATE != Fullscreen::FSMODE_FULLSCREEN)
-                Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_MAXIMIZED);
-            else if (!request.maximized.value() && CLIENT_STATE == Fullscreen::FSMODE_MAXIMIZED)
+            if (request.maximized.value() && CLIENT_STATE != Fullscreen::FSMODE_FULLSCREEN) {
+                if (m_fullscreenPolicy->shouldAcceptClientMaximize(isFloating(), true))
+                    Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_MAXIMIZED);
+                else if (!m_backend->isX11())
+                    sendWindowSize(true);
+            } else if (!request.maximized.value() && CLIENT_STATE == Fullscreen::FSMODE_MAXIMIZED)
                 Fullscreen::controller()->setFullscreenMode(WINDOW, std::nullopt, Fullscreen::FSMODE_NONE);
         } else if (request.maximized.value())
             m_fullscreenPolicy->setPendingClientRequest(Fullscreen::FSMODE_MAXIMIZED);
@@ -1405,7 +1408,9 @@ void CWindow::mapWindow() {
     bool      sessionRestoredFloating = false;
     if (const auto SESSION_RESTORE = PROTO::sessionManagement ? PROTO::sessionManagement->takeMapRestore(m_self.lock()) : std::nullopt) {
         const auto& ST = SESSION_RESTORE->state;
-        if (SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER || SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE) {
+        const bool  IS_SESSION_RECOVERY =
+            SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER || SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE;
+        if (IS_SESSION_RECOVERY) {
             if (!ST.monitorName.empty()) {
                 if (const auto RESTORED_MON = State::monitorState()->query().name(ST.monitorName).run()) {
                     m_monitor   = RESTORED_MON;
@@ -1419,15 +1424,16 @@ void CWindow::mapWindow() {
                 workspaceSilent    = true;
             }
         }
-        if (ST.hasFloating) {
+        const bool ALLOW_FLOAT_MAX_RESTORE = CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(workspaceIsFloating(m_workspace), IS_SESSION_RECOVERY);
+        if (ALLOW_FLOAT_MAX_RESTORE && ST.hasFloating) {
             m_target->setFloatingInitial(ST.floating);
             sessionRestoredFloating = true;
         }
-        if (ST.pinned && ST.floating)
+        if (ALLOW_FLOAT_MAX_RESTORE && ST.pinned && ST.floating)
             m_state |= WINDOW_STATE_PINNED;
-        if (ST.fullscreen)
+        if (ALLOW_FLOAT_MAX_RESTORE && ST.fullscreen)
             requestedInternalFSMode = Fullscreen::FSMODE_FULLSCREEN;
-        else if (ST.maximized)
+        else if (ALLOW_FLOAT_MAX_RESTORE && ST.maximized)
             requestedInternalFSMode = Fullscreen::FSMODE_MAXIMIZED;
     }
 
@@ -1722,7 +1728,7 @@ void CWindow::mapWindow() {
 
     if (requestedClientFSMode == Fullscreen::FSMODE_FULLSCREEN && m_fullscreenPolicy->requestSuppression().fullscreen)
         requestedClientFSMode.reset();
-    if (requestedClientFSMode == Fullscreen::FSMODE_MAXIMIZED && m_fullscreenPolicy->requestSuppression().maximize)
+    if (requestedClientFSMode == Fullscreen::FSMODE_MAXIMIZED && !m_fullscreenPolicy->shouldAcceptClientMaximize(m_target->floating(), false))
         requestedClientFSMode.reset();
 
     if (!(m_state & WINDOW_STATE_NO_INITIAL_FOCUS) && (requestedInternalFSMode.has_value() || requestedClientFSMode.has_value() || requestedFSState.has_value())) {
@@ -2001,7 +2007,10 @@ void CWindow::commitWindow(bool initialCommit) {
         m_ruleApplicator->readStaticRules(true);
 
         const auto SESSION_RESTORE = PROTO::sessionManagement ? PROTO::sessionManagement->consumeInitialRestore(m_self.lock()) : std::nullopt;
-        const bool RESTORE_FLOAT   = SESSION_RESTORE && SESSION_RESTORE->state.hasFloating && SESSION_RESTORE->state.floating;
+        const bool IS_SESSION_RECOVERY =
+            SESSION_RESTORE && (SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_RECOVER || SESSION_RESTORE->reason == XDG_SESSION_MANAGER_V1_REASON_SESSION_RESTORE);
+        const bool RESTORE_FLOAT = SESSION_RESTORE && CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(workspaceIsFloating(m_workspace), IS_SESSION_RECOVERY) &&
+            SESSION_RESTORE->state.hasFloating && SESSION_RESTORE->state.floating;
 
         Vector2D   predSize;
         if (RESTORE_FLOAT && SESSION_RESTORE->state.hasFloatingBox && !SESSION_RESTORE->state.maximized && !SESSION_RESTORE->state.fullscreen) {
