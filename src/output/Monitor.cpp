@@ -180,7 +180,10 @@ void CMonitor::onConnect(bool noRule) {
 
         if (!event.presented) {
             flushDeferredFrameCallbacks(Time::steadyNow());
-            m_damage.damageEntire();
+            if (m_frameScheduler)
+                m_frameScheduler->onPresentFailed();
+            else
+                m_damage.damageEntire();
             return;
         }
 

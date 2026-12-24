@@ -333,3 +333,24 @@ TEST_F(CFrameSchedulerPacingTest, SuccessfulStagedCommitPromotesStagedSlotToPres
     ASSERT_TRUE(sched().targetVBlank().has_value());
     EXPECT_EQ(*sched().targetVBlank(), stagedTarget);
 }
+
+TEST_F(CFrameSchedulerPacingTest, CancelledPresentWithStagedThirdFrameRestoresFrameScheduling) {
+    const auto now = CMonitorFrameScheduler::stc::now();
+
+    seedPresenting(now - 10ms, now, false);
+    seedStaged(now - 2ms, std::nullopt, true, 4);
+    m_monitor->m_commitCoordinator->stageRenderedDamage(CRegion{}, false);
+
+    EXPECT_FALSE(renderAtFrame());
+    EXPECT_TRUE(pendingThird());
+
+    // Simulate a modeset cancelling the in-flight page-flip (presented=false, commitID=0).
+    sched().onPresentFailed();
+
+    EXPECT_TRUE(renderAtFrame());
+    EXPECT_FALSE(pendingThird());
+    EXPECT_FALSE(thirdSyncDone());
+    EXPECT_FALSE(hasPresentingFrame());
+    EXPECT_FALSE(hasStagedFrame());
+    EXPECT_FALSE(m_monitor->m_commitCoordinator->hasStagedRender());
+}

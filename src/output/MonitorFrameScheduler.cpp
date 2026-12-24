@@ -285,6 +285,31 @@ void CMonitorFrameScheduler::onPresented(stc::time_point presentTime) {
     });
 }
 
+void CMonitorFrameScheduler::onPresentFailed() {
+    const auto PMONITOR = m_monitor.lock();
+
+    cancelCompositeTimer();
+    m_presentingFrame.reset();
+    m_stagedFrame.reset();
+    m_pendingThird           = false;
+    m_thirdSyncDone          = false;
+    m_stagingThird           = false;
+    m_armedInFenceToken      = 0;
+    m_inFencePendingDelivery = false;
+    m_inFenceAlreadyFired    = false;
+    m_sync.reset();
+    m_renderAtFrame = true;
+
+    if (!PMONITOR)
+        return;
+
+    if (PMONITOR->m_commitCoordinator)
+        PMONITOR->m_commitCoordinator->takeStagedRender();
+
+    PMONITOR->m_damage.damageEntire();
+    PMONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_RENDER_MONITOR);
+}
+
 void CMonitorFrameScheduler::executeFrame(bool jitDeferred) {
     const auto PMONITOR = m_monitor.lock();
     if (!PMONITOR)
