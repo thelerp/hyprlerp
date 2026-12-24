@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../desktop/DesktopTypes.hpp"
+#include "../helpers/math/CornerRadii.hpp"
 #include "../helpers/math/Math.hpp"
 #include "../helpers/memory/Memory.hpp"
 
@@ -81,6 +82,22 @@ namespace Monitor {
         bool insideMonitorBounds = true;
     };
 
+    struct SOverlayTestKey {
+        WP<CWLSurfaceResource>        surface;
+        uint32_t                      format     = 0;
+        uint64_t                      modifier   = 0;
+        Vector2D                      size;
+        CBox                          srcBox;
+        CBox                          dstBox;
+        Aquamarine::eOutputColorRange colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_AUTO;
+
+        bool                          matches(const SP<CWLSurfaceResource>& surf, uint32_t fmt, uint64_t mod, const Vector2D& sz, const CBox& src, const CBox& dst,
+                                              Aquamarine::eOutputColorRange range) const {
+            return surface.lock() == surf && format == fmt && modifier == mod && size == sz && srcBox == src && dstBox == dst && colorRange == range;
+        }
+    };
+
+    bool boxIntersectsRoundedCorners(const CBox& innerBox, const CBox& outerBox, const Math::SCornerRadii& radii);
     bool isOverlayCandidateEligible(const SOverlayEligibilityInput& in);
     bool selectOverlayCandidate(CMonitor& monitor);
 #endif
@@ -132,6 +149,8 @@ namespace Monitor {
         WP<CWLSurfaceResource>         m_activeOverlaySurface;
         WP<IHLBuffer>                  m_pendingOverlayBuffer;
         std::optional<CBox>            m_activeOverlayBox;
+        std::optional<SOverlayTestKey> m_activeOverlayKey;
+        std::optional<SOverlayTestKey> m_failedOverlay;
         Hyprutils::OS::CFileDescriptor m_overlayInFence;
 #endif
     };

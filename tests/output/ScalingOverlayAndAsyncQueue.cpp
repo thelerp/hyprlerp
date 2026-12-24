@@ -754,4 +754,46 @@ TEST_F(ScalingOverlayAndAsyncQueue, OverlayBufferLocksOnlyOnSuccessfulBackendLoc
         coord.onPresented(okId, true);
     }
 }
+
+TEST(OverlayRoundedCornerGeometry, AllowsInsetVideoSubsurfaceInsideRoundedWindow) {
+    const CBox               outer{100, 100, 1000, 700};
+    const Math::SCornerRadii rounded{12.F};
+
+    // Inset video player area (below titlebar / browser chrome, away from all 4 rounded corners) is clean.
+    const CBox insetVideo{100, 148, 1000, 560};
+    EXPECT_FALSE(boxIntersectsRoundedCorners(insetVideo, outer, rounded));
+
+    // Centered Picture-in-Picture / video box with margins on all sides is clean.
+    const CBox centeredVideo{120, 120, 960, 660};
+    EXPECT_FALSE(boxIntersectsRoundedCorners(centeredVideo, outer, rounded));
+
+    // Touching top-left or bottom-right rounded corner must be rejected.
+    EXPECT_TRUE(boxIntersectsRoundedCorners(CBox{100, 100, 400, 300}, outer, rounded));
+    EXPECT_TRUE(boxIntersectsRoundedCorners(CBox{700, 500, 400, 300}, outer, rounded));
+
+    // Extending outside the parent window box is conservatively treated as intersecting.
+    EXPECT_TRUE(boxIntersectsRoundedCorners(CBox{90, 200, 500, 300}, outer, rounded));
+
+    // Non-rounded window always returns false.
+    EXPECT_FALSE(boxIntersectsRoundedCorners(outer, outer, Math::SCornerRadii{}));
+}
+
+TEST(OverlayTestKey, MatchesOnlyWhenSurfaceFormatModifierBoxesAndRangeMatch) {
+    const CBox src{0, 0, 1920, 1080};
+    const CBox dst{100, 148, 960, 540};
+
+    SOverlayTestKey key{
+        .format     = DRM_FORMAT_NV12,
+        .modifier   = DRM_FORMAT_MOD_LINEAR,
+        .size       = {1920, 1080},
+        .srcBox     = src,
+        .dstBox     = dst,
+        .colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_LIMITED,
+    };
+
+    EXPECT_TRUE(key.matches(nullptr, DRM_FORMAT_NV12, DRM_FORMAT_MOD_LINEAR, {1920, 1080}, src, dst, Aquamarine::AQ_OUTPUT_COLOR_RANGE_LIMITED));
+    EXPECT_FALSE(key.matches(nullptr, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR, {1920, 1080}, src, dst, Aquamarine::AQ_OUTPUT_COLOR_RANGE_LIMITED));
+    EXPECT_FALSE(key.matches(nullptr, DRM_FORMAT_NV12, DRM_FORMAT_MOD_LINEAR, {1920, 1080}, src, CBox{101, 148, 960, 540}, Aquamarine::AQ_OUTPUT_COLOR_RANGE_LIMITED));
+    EXPECT_FALSE(key.matches(nullptr, DRM_FORMAT_NV12, DRM_FORMAT_MOD_LINEAR, {1920, 1080}, src, dst, Aquamarine::AQ_OUTPUT_COLOR_RANGE_FULL));
+}
 #endif

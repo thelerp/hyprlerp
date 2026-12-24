@@ -142,6 +142,29 @@ std::optional<SScanoutPlaneBoxes> Monitor::computeScanoutPlaneBoxes(const SScano
 }
 
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+bool Monitor::boxIntersectsRoundedCorners(const CBox& innerBox, const CBox& outerBox, const Math::SCornerRadii& radii) {
+    if (!radii.isRounded() || outerBox.empty() || innerBox.empty())
+        return false;
+
+    constexpr double EPS = 0.5;
+    if (innerBox.x < outerBox.x - EPS || innerBox.y < outerBox.y - EPS || innerBox.x + innerBox.width > outerBox.x + outerBox.width + EPS ||
+        innerBox.y + innerBox.height > outerBox.y + outerBox.height + EPS)
+        return true;
+
+    const auto r = radii.clamped(outerBox.size());
+    const auto hitsCorner = [&](double cx, double cy, double rad) {
+        if (rad <= 0.0)
+            return false;
+        const double pad = rad + EPS;
+        return CBox{cx, cy, pad, pad}.overlaps(innerBox);
+    };
+
+    return hitsCorner(outerBox.x, outerBox.y, r.topLeft) ||
+        hitsCorner(outerBox.x + outerBox.width - (r.topRight + EPS), outerBox.y, r.topRight) ||
+        hitsCorner(outerBox.x + outerBox.width - (r.bottomRight + EPS), outerBox.y + outerBox.height - (r.bottomRight + EPS), r.bottomRight) ||
+        hitsCorner(outerBox.x, outerBox.y + outerBox.height - (r.bottomLeft + EPS), r.bottomLeft);
+}
+
 bool Monitor::isOverlayCandidateEligible(const SOverlayEligibilityInput& in) {
     return in.configEnabled && in.hasOverlayPlanes && in.monitorEnabled && in.dpmsOn && !in.isMirror && !in.hasMirrors && !in.directScanoutActive && !in.sessionLocked &&
         !in.overviewActive && !in.outputCaptured && !in.multiGpu && !in.softwareCursor && !in.screenShaderActive && !in.hasRoundedCorners && !in.occluded && !in.hasEffectsOrBlur &&
@@ -346,6 +369,7 @@ void CScanoutController::clearActiveOverlay(bool damagePrimary) {
     const auto prevBox    = std::exchange(m_activeOverlayBox, std::nullopt);
     m_activeOverlaySurface.reset();
     m_pendingOverlayBuffer.reset();
+    m_activeOverlayKey.reset();
     m_overlayInFence.reset();
 
     if (m_monitor.m_output && m_monitor.m_output->state)
@@ -528,6 +552,76 @@ bool CScanoutController::selectOverlayCandidate() {
         return std::ranges::any_of(occluders, [&box](const CBox& occ) { return occ.overlaps(box); });
     };
 
+    auto isSurfaceOpaque = [](const SP<CWLSurfaceResource>& s, uint32_t drmFmt) {
+        if (!s || !s->m_current.texture)
+            return false;
+        if (s->m_current.texture->m_opaque || NFormatUtils::isFormatYUV(drmFmt))
+            return true;
+        if (s->m_current.size.x > 0 && s->m_current.size.y > 0) {
+            const CBox     box{{}, s->m_current.size};
+            pixman_box32_t pb{0, 0, sc<int>(std::ceil(box.width)), sc<int>(std::ceil(box.height))};
+            CRegion        inv = s->m_current.opaque;
+            inv.invert(&pb).intersect(box);
+            return inv.empty();
+        }
+        return false;
+    };
+
+    auto findOverlayCandidateSurface = [&](const PHLWINDOW& w, const CBox& winLocalBox, bool& outIsSubsurface, CBox& outSurfLocalBox) -> SP<CWLSurfaceResource> {
+        outIsSubsurface = false;
+        outSurfLocalBox = winLocalBox;
+
+        if (const auto solitary = w->getSolitaryResource(); solitary && solitary->m_current.buffer && solitary->m_current.texture) {
+            if (w->wlSurface() && solitary != w->wlSurface()->resource()) {
+                outIsSubsurface = true;
+                if (solitary->m_role && solitary->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
+                    if (const auto subRole = dynamicPointerCast<CSubsurfaceRole>(solitary->m_role); subRole && subRole->m_subsurface)
+                        outSurfLocalBox = CBox{winLocalBox.pos() + subRole->m_subsurface->posRelativeToParent(), solitary->m_current.size};
+                }
+            }
+            return solitary;
+        }
+
+        // Windowed video players / browsers often present video on an opaque DMA-BUF wl_subsurface
+        // stacked above the parent window surface (not covering the entire parent).
+        if (w->backend().isX11() || w->popupTreeSize() > 0 || !w->wlSurface() || !w->wlSurface()->resource())
+            return nullptr;
+
+        const auto parentRes = w->wlSurface()->resource();
+        if (parentRes->m_subsurfaces.empty())
+            return nullptr;
+
+        std::vector<CBox> siblingOccluders;
+        for (auto it = parentRes->m_subsurfaces.rbegin(); it != parentRes->m_subsurfaces.rend(); ++it) {
+            const auto sub = it->lock();
+            if (!sub || sub->m_surface.expired() || sub->m_zIndex <= 0)
+                continue;
+
+            const auto s = sub->m_surface.lock();
+            if (!s || s->m_current.size.x <= 0 || s->m_current.size.y <= 0)
+                continue;
+
+            const CBox subBox{winLocalBox.pos() + sub->posRelativeToParent(), s->m_current.size};
+            const bool occludedBySibling = std::ranges::any_of(siblingOccluders, [&](const CBox& occ) { return occ.overlaps(subBox); });
+            siblingOccluders.push_back(subBox);
+
+            if (occludedBySibling || s->hasVisibleSubsurface() || !s->m_current.buffer || !s->m_current.texture)
+                continue;
+            if (s->m_current.size.x < 64.0 || s->m_current.size.y < 64.0)
+                continue;
+
+            const auto subParams = s->m_current.buffer->dmabuf();
+            if (!subParams.success || !s->m_current.texture->isDMA() || !isSurfaceOpaque(s, subParams.format))
+                continue;
+
+            outIsSubsurface = true;
+            outSurfLocalBox = subBox;
+            return s;
+        }
+
+        return nullptr;
+    };
+
     for (const auto& w : orderedWindows) {
         const CBox winLocalBox{w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - m_monitor.m_position, w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
         const CScopeGuard recordOccluder([&] {
@@ -535,21 +629,15 @@ bool CScanoutController::selectOverlayCandidate() {
                 occluders.push_back(winLocalBox);
         });
 
-        const auto surf = w->getSolitaryResource();
+        bool isSubsurface = false;
+        CBox surfLocalBox = winLocalBox;
+        const auto surf   = findOverlayCandidateSurface(w, winLocalBox, isSubsurface, surfLocalBox);
         if (!surf || !surf->m_current.buffer || !surf->m_current.texture)
             continue;
 
         const auto planeBoxes = computeScanoutBoxesForSurface(w, surf);
         if (!planeBoxes)
             continue;
-
-        CBox surfLocalBox = winLocalBox;
-        if (w->wlSurface() && surf != w->wlSurface()->resource()) {
-            if (surf->m_role && surf->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
-                if (const auto subRole = dynamicPointerCast<CSubsurfaceRole>(surf->m_role); subRole && subRole->m_subsurface)
-                    surfLocalBox = CBox{winLocalBox.pos() + subRole->m_subsurface->posRelativeToParent(), surf->m_current.size};
-            }
-        }
 
         const auto params = surf->m_current.buffer->dmabuf();
         const bool isDma  = params.success && surf->m_current.texture->isDMA();
@@ -569,9 +657,17 @@ bool CScanoutController::selectOverlayCandidate() {
         }
 
         const bool isFullFS    = Fullscreen::controller() && Fullscreen::controller()->isPresentedFullscreen(w, Fullscreen::FSMODE_FULLSCREEN);
-        const bool hasRounding = !isFullFS && w->presentation().surfaceRounding().isRounded();
+        const auto winRadii    = w->presentation().surfaceRounding();
+        const bool hasRounding = !isFullFS && winRadii.isRounded() &&
+            (!isSubsurface || boxIntersectsRoundedCorners(surfLocalBox, winLocalBox, winRadii));
         const bool hasEffects  = w->effects().hasActiveTransformers() || w->effects().blocksDirectScanout() || w->positionAnimation()->isBeingAnimated() ||
-            w->sizeAnimation()->isBeingAnimated() || w->m_ruleApplicator->dimAround().valueOrDefault();
+            w->sizeAnimation()->isBeingAnimated() || w->m_ruleApplicator->dimAround().valueOrDefault() || w->presentation().dimPercent() > 0.F ||
+            w->presentation().notRespondingTint() > 0.F;
+
+        const bool windowFullAlpha = w->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_FADE) == 1.F &&
+            w->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_FULLSCREEN) == 1.F && w->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_ACTIVE) == 1.F;
+        const bool surfaceOpaque = isSubsurface ? (windowFullAlpha && isSurfaceOpaque(surf, params.format)) :
+                                                  (w->presentation().opaque() && (surf->m_current.texture->m_opaque || NFormatUtils::isFormatYUV(params.format)));
 
         const bool popupOverlaps      = std::ranges::any_of(popupOccluders, [&surfLocalBox](const CBox& box) { return box.overlaps(surfLocalBox); });
 
@@ -580,7 +676,7 @@ bool CScanoutController::selectOverlayCandidate() {
         candInput.occluded            = isOccludedByAny(surfLocalBox);
         candInput.hasEffectsOrBlur    = hasEffects;
         candInput.hasPopups           = w->popupTreeSize() > 0 || popupOverlaps;
-        candInput.opaque              = w->presentation().opaque() && surf->m_current.texture->m_opaque;
+        candInput.opaque              = surfaceOpaque;
         candInput.isDmaBuf            = isDma;
         candInput.formatSupported     = isDma && isScanoutFormatModifierSupported(overlayFormats, params.format, params.modifier);
         candInput.transformMatches    = surf->m_current.transform == m_monitor.m_transform;
@@ -596,6 +692,20 @@ bool CScanoutController::selectOverlayCandidate() {
             colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_FULL;
         else if (surf->m_current.colorRepresentation.range == NColorManagement::CM_YCBCR_RANGE_LIMITED)
             colorRange = Aquamarine::AQ_OUTPUT_COLOR_RANGE_LIMITED;
+
+        const CBox            roundedSrc = planeBoxes->srcBox.copy().round();
+        const CBox            roundedDst = planeBoxes->dstBox.copy().round();
+        const SOverlayTestKey overlayKey{
+            .surface    = surf,
+            .format     = params.format,
+            .modifier   = params.modifier,
+            .size       = params.size,
+            .srcBox     = roundedSrc,
+            .dstBox     = roundedDst,
+            .colorRange = colorRange,
+        };
+        if (m_failedOverlay && m_failedOverlay->matches(surf, params.format, params.modifier, params.size, roundedSrc, roundedDst, colorRange))
+            continue;
 
         CFileDescriptor inFenceDup;
         if (surf->m_current.scanoutInFence.isValid() && !surf->m_current.scanoutInFence.isReadable()) {
@@ -618,8 +728,10 @@ bool CScanoutController::selectOverlayCandidate() {
         };
 
         m_monitor.m_output->state->setOverlayPlanes({overlay});
-        if (!m_monitor.m_output->test()) {
+        const bool needsTest = !m_activeOverlayKey || !m_activeOverlayKey->matches(surf, params.format, params.modifier, params.size, roundedSrc, roundedDst, colorRange);
+        if (needsTest && !m_monitor.m_output->test()) {
             m_monitor.m_output->state->clearOverlayPlanes();
+            m_failedOverlay = overlayKey;
             continue;
         }
 
@@ -636,7 +748,9 @@ bool CScanoutController::selectOverlayCandidate() {
         m_activeOverlaySurface = surf;
         m_pendingOverlayBuffer = surf->m_current.buffer.m_buffer;
         m_activeOverlayBox     = surfLocalBox;
-        m_overlayInFence       = std::move(inFenceDup);
+        m_activeOverlayKey     = overlayKey;
+        m_failedOverlay.reset();
+        m_overlayInFence = std::move(inFenceDup);
 
         return true;
     }
@@ -1038,6 +1152,9 @@ bool CScanoutController::canAttemptDirectScanoutFast() const {
 
 void CScanoutController::resetFailedScanout() {
     m_failedScanout.reset();
+#ifdef AQUAMARINE_HAS_OVERLAY_PLANES
+    m_failedOverlay.reset();
+#endif
 }
 
 void CScanoutController::resetOnDisconnect() {
@@ -1053,5 +1170,6 @@ void CScanoutController::resetOnDestroy() {
     setPipelinedScanoutSurface(nullptr);
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
     clearActiveOverlay(false);
+    m_failedOverlay.reset();
 #endif
 }
