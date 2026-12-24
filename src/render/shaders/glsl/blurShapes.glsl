@@ -62,14 +62,18 @@ void blurSupercircleSdf(vec2 pAbs, vec2 halfSz, float radius, vec2 arg2, out flo
     gAbsOut    = (gCor.x + gCor.y) > 0.0 ? gCor : gEdg;
 }
 
-float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
+float blurShapeSdfWithGrad(vec4 ext, float rad, vec2 pos, out vec2 gAbs) {
     vec2  halfSz = 0.5 * ext.zw;
     vec2  p      = pos - (ext.xy + halfSz);
     float r      = clamp(rad, 0.0, min(halfSz.x, halfSz.y));
     float sd;
-    vec2  gAbs;
     blurSupercircleSdf(abs(p), halfSz, r, blurContinuousArg2(halfSz, r), sd, gAbs);
     return sd;
+}
+
+float blurShapeSdf(vec4 ext, float rad, vec2 pos) {
+    vec2 gAbs;
+    return blurShapeSdfWithGrad(ext, rad, pos, gAbs);
 }
 
 float blurShapeCoverageAndBest(vec2 pos, out int bestIdx, out float minSd) {
@@ -83,8 +87,10 @@ float blurShapeCoverageAndBest(vec2 pos, out int bestIdx, out float minSd) {
         float sa  = blurShapeParams[i].y;
         if (ext.z <= 0.0 || ext.w <= 0.0 || sa <= 1e-4)
             continue;
-        float sd  = blurShapeSdf(ext, blurShapeParams[i].x, pos);
-        float cov = clamp(0.5 - sd, 0.0, 1.0) * sa;
+        vec2  gAbs;
+        float sd  = blurShapeSdfWithGrad(ext, blurShapeParams[i].x, pos, gAbs);
+        float aa  = max((gAbs.x + gAbs.y) * 0.72, 0.80);
+        float cov = smoothstep(aa, -aa, sd) * sa;
         maxCov    = max(maxCov, cov);
         if (sd < minSd) {
             minSd   = sd;

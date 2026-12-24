@@ -294,13 +294,13 @@ vec3 liquidApplyKeyFillRim(vec3 col, vec2 gRaw, float depthDp, float dpScale, fl
     col = max(col * (1.0 + (negBias * negH) * (3.0 - 2.0 * clamp(col, 0.0, 1.0))), vec3(0.0));
 
     // Anti-aliased specular rim band + lit 12:00/6:00 Hermite highlight shoulder.
-    float fwDp     = max(1.0 / dpScale, 0.35);
-    float rimW     = mix(0.95, 1.45, dirLit);
-    float tRim     = clamp(depthDp / rimW, 0.0, 1.0);
-    float bandFall = mix(tRim < 1.0 ? 1.0 : 0.0, 1.0 - tRim, 0.80);
-    float razorLip = bandFall
-                   * clamp(depthDp / fwDp + 0.5, 0.0, 1.0)
-                   * clamp((rimW - depthDp) / fwDp + 0.5, 0.0, 1.0);
+    float diagScale = max(abs(gRaw.x) + abs(gRaw.y), 1.0);
+    float fwDp      = max(diagScale * 0.72 / dpScale, 0.40);
+    float rimW      = max(mix(0.98, 1.48, dirLit), fwDp * 1.45);
+    float tRim      = clamp(depthDp / rimW, 0.0, 1.0);
+    float innerEdge = 1.0 - smoothstep(rimW - fwDp * 0.85, rimW + fwDp * 0.65, depthDp);
+    float bandFall  = mix(innerEdge, 1.0 - smoothstep(0.0, 1.0, tRim), 0.72);
+    float razorLip  = bandFall * innerEdge;
     float shoulder = smoothstep(0.02, 0.35, depthDp)
                    * exp(-pow(max(depthDp - 0.50, 0.0) / 1.95, 1.35))
                    * pow(dirLit, 1.35) * 0.24;
@@ -383,7 +383,7 @@ vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseU
                 }
             }
         }
-        if (bestIdx < 0 || minSd > 1.0)
+        if (bestIdx < 0 || minSd > 1.25)
             return liquidTinted(texture(bgTex, safeUV));
 
         vec4 ext = blurShapeExtents[bestIdx];
