@@ -411,6 +411,7 @@ void CShader::getUniformLocations() {
         {"liquidPxScale", SHADER_LIQUID_PX_SCALE},
         {"liquidGrain", SHADER_LIQUID_GRAIN},
         {"liquidStrength", SHADER_LIQUID_STRENGTH},
+        {"liquidStyle", SHADER_LIQUID_STYLE},
         {"liquidLightDir", SHADER_LIQUID_LIGHT_DIR},
         {"liquidPointer", SHADER_LIQUID_POINTER},
         {"uvOrigin", SHADER_LIQUID_UV_ORIGIN},

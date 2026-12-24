@@ -6,6 +6,7 @@ precision highp float;
 
 in vec2           v_texcoord;
 uniform sampler2D tex;
+uniform sampler2D sharpTex;
 uniform float     noise;
 uniform float     brightness;
 
@@ -24,7 +25,7 @@ layout(location = 0) out vec4 fragColor;
 void main() {
     float uvScale  = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     vec2  baseUV   = v_texcoord * uvScale;
-    vec4  pixColor = liquidEffect(tex, baseUV, dFdx(baseUV), dFdy(baseUV));
+    vec4  pixColor = liquidEffectDual(tex, sharpTex, baseUV, dFdx(baseUV), dFdy(baseUV));
 
     fragColor = blurFinish(pixColor, v_texcoord, noise, brightness
 #if USE_CM

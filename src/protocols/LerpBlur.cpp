@@ -31,6 +31,8 @@ static bool decodeVariant(lerpBlurSurfaceV1Variant v, bool& outDisabled, std::op
         case LERP_BLUR_SURFACE_V1_VARIANT_AURORA: outVariant = Render::eBlurType::BLUR_AURORA; return true;
         case LERP_BLUR_SURFACE_V1_VARIANT_HAZE: outVariant = Render::eBlurType::BLUR_HAZE; return true;
         case LERP_BLUR_SURFACE_V1_VARIANT_LIQUID: outVariant = Render::eBlurType::BLUR_LIQUID; return true;
+        case LERP_BLUR_SURFACE_V1_VARIANT_LIQUID_CLEAR: outVariant = Render::eBlurType::BLUR_LIQUID_CLEAR; return true;
+        case LERP_BLUR_SURFACE_V1_VARIANT_LIQUID_CONTROL: outVariant = Render::eBlurType::BLUR_LIQUID_CONTROL; return true;
     }
 
     return false;

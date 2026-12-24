@@ -82,7 +82,9 @@
       <entry name="acrylic" value="9" summary="acrylic lens blur"/>
       <entry name="aurora" value="10" summary="aurora blur"/>
       <entry name="haze" value="11" summary="haze blur"/>
-      <entry name="liquid" value="12" summary="Liquid Glass refraction and rim"/>
+      <entry name="liquid" value="12" summary="Liquid Glass regular preset (Dark/Light adaptive)"/>
+      <entry name="liquid_clear" value="13" summary="Liquid Glass clear preset (mode-invariant)"/>
+      <entry name="liquid_control" value="14" summary="Liquid Glass control-center dark smoked preset (mode-invariant)"/>
       <entry name="none" value="255" summary="explicitly disable blur on this surface"/>
     </enum>
 

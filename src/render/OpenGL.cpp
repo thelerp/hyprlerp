@@ -1539,6 +1539,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat(SHADER_LIQUID_UV_SCALE, 1.0F);
         SBlurContext bctx;
         bctx.liquid          = true;
+        bctx.blurVariant     = data.blurVariant;
         bctx.liquidMaskCache = data.liquidMaskCache;
         bctx.shape           = data.liquidDirectShape;
         bctx.blurShapes      = data.blurShapes;

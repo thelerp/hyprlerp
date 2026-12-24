@@ -256,7 +256,7 @@ std::vector<SP<IValue>> Values::getConfigValues() {
                 0,
                 {
                     .min = 0,
-                    .max = 11,
+                    .max = 13,
                     .map =
                         OptionMap{
                             {"kawase", 0},
@@ -271,6 +271,8 @@ std::vector<SP<IValue>> Values::getConfigValues() {
                             {"aurora", 9},
                             {"haze", 10},
                             {"liquid", 11},
+                            {"liquid_clear", 12},
+                            {"liquid_control", 13},
                         },
                     .refresh = Supplementary::REFRESH_BLUR_FB,
                 }),

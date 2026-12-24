@@ -23,6 +23,15 @@ namespace Render::GL {
         float    texelPx = 1.F;
     };
 
+    enum class eLiquidStyle : uint8_t {
+        REGULAR = 0, // Spotlight, Applications, popovers, sidebars (Dark/Light adaptive, heavy creamy blur)
+        CLEAR   = 1, // Dock, tooltips, media overlays (mode-invariant crystal adaptive, vivid edge lensing)
+        CONTROL = 2, // Control Center tiles (mode-invariant dark smoked, medium velvety blur)
+    };
+
+    eLiquidStyle       liquidStyleForVariant(std::optional<eBlurType> variant) noexcept;
+    float              liquidStyleBlurRadius(float baseBlur, eLiquidStyle style) noexcept;
+
     SLiquidSdfGeometry computeLiquidSdfGeometry(const CBox& box, float minStep = 0.F);
     Vector2D           liquidScratchAllocSize(const Vector2D& currentSize, const Vector2D& neededSize);
     int                liquidJfaInitialStep(float maxDistance, float texelPx);
@@ -52,7 +61,7 @@ namespace Render::GL {
 
     class CLiquidBlurMaterial final : public IGLBlurMaterial {
       public:
-        explicit CLiquidBlurMaterial(CHyprOpenGLImpl& impl);
+        explicit CLiquidBlurMaterial(CHyprOpenGLImpl& impl, eLiquidStyle style = eLiquidStyle::REGULAR);
         ~CLiquidBlurMaterial() override;
 
         eBlurType                 type() const noexcept override;
@@ -80,6 +89,7 @@ namespace Render::GL {
         void                                  pruneRecentBoxesFor(const PHLMONITOR& mon, const CRegion& frameDamage);
 
         CHyprOpenGLImpl&                      m_impl;
+        eLiquidStyle                          m_style = eLiquidStyle::REGULAR;
         mutable std::vector<SRecentLiquidBox> m_recentBoxes;
         Vector2D                                            m_lastPointerDamagePos;
         bool                                                m_hasLastPointerDamage = false;
@@ -93,6 +103,6 @@ namespace Render::GL {
 
     class CLiquidBlurProvider final : public CDualKawaseBlurProvider {
       public:
-        explicit CLiquidBlurProvider(CHyprOpenGLImpl& impl);
+        explicit CLiquidBlurProvider(CHyprOpenGLImpl& impl, eLiquidStyle style = eLiquidStyle::REGULAR);
     };
 }

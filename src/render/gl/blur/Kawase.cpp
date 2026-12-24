@@ -769,7 +769,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     if (!cacheHit) {
         CRegion     workingDamage{kawaseTargetDamage};
         const float kRad          = kawaseRadius(ctx);
-        const float maxWorkingRad = kRad > 0.F ? (kRad + 4.F) : 0.F;
+        const float maxWorkingRad = std::max(kRad > 0.F ? (kRad + 4.F) : 0.F, PARAMS.samplePad);
         if (maxWorkingRad > 0.F)
             workingDamage.expand(maxWorkingRad);
         workingDamage.intersect(MONITORBOX);

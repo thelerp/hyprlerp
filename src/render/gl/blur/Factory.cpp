@@ -31,7 +31,9 @@ UP<IGLBlurProvider> Render::GL::createBlurProvider(eBlurType type, CHyprOpenGLIm
         case eBlurType::BLUR_ACRYLIC: return makeUnique<CAcrylicBlurProvider>(impl);
         case eBlurType::BLUR_AURORA: return makeUnique<CAuroraBlurProvider>(impl);
         case eBlurType::BLUR_HAZE: return makeUnique<CHazeBlurProvider>(impl);
-        case eBlurType::BLUR_LIQUID: return makeUnique<CLiquidBlurProvider>(impl);
+        case eBlurType::BLUR_LIQUID: return makeUnique<CLiquidBlurProvider>(impl, eLiquidStyle::REGULAR);
+        case eBlurType::BLUR_LIQUID_CLEAR: return makeUnique<CLiquidBlurProvider>(impl, eLiquidStyle::CLEAR);
+        case eBlurType::BLUR_LIQUID_CONTROL: return makeUnique<CLiquidBlurProvider>(impl, eLiquidStyle::CONTROL);
         case eBlurType::BLUR_TYPE_COUNT: break;
     }
 

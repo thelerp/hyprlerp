@@ -427,7 +427,7 @@ void CRenderPass::expandUncachedBlurHalo(size_t idx, IPassElement* el, CRenderCo
     float                    strength = 1.F;
     elementBlurCacheParams(el, variant, strength);
     Render::renderer()->expandBlurDamage(ctx, variant, visibleBlur, 2.F);
-    if (variant == eBlurType::BLUR_LIQUID)
+    if (Render::isLiquidBlur(variant))
         visibleBlur.expand(Render::GL::KAWASE_LIQUID_OVERFILL_PX);
     visibleBlur.intersect(monBounds);
     activeDamage.add(visibleBlur.copy().intersect(initialDamage));
@@ -967,7 +967,7 @@ void CRenderPass::planBlurDamage(CRenderContext& ctx, const CBox& monBounds, con
             affectedBlur.add(visibleBlurRegions[i]);
             CRegion elExp = visibleBlurRegions[i].copy();
             Render::renderer()->expandBlurDamage(ctx, variant, elExp, 1.5F);
-            elExp.expand(variant == eBlurType::BLUR_LIQUID ? (8.F + Render::GL::KAWASE_LIQUID_OVERFILL_PX) : 8.F);
+            elExp.expand(Render::isLiquidBlur(variant) ? (8.F + Render::GL::KAWASE_LIQUID_OVERFILL_PX) : 8.F);
             expandedUncached.add(elExp);
             grew = true;
         }

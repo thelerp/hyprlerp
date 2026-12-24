@@ -20,8 +20,31 @@
 using namespace Render;
 using namespace Render::GL;
 
-static constexpr double LIQUID_AMBIENT_LIGHT = -0.70710678;
+static constexpr double LIQUID_AMBIENT_LIGHT_X = 0.0;
+static constexpr double LIQUID_AMBIENT_LIGHT_Y = -1.0;
 static uint64_t         g_liquidMaskBuilds   = 0;
+
+eLiquidStyle Render::GL::liquidStyleForVariant(std::optional<eBlurType> variant) noexcept {
+    if (!variant.has_value())
+        return eLiquidStyle::REGULAR;
+    switch (*variant) {
+        case eBlurType::BLUR_LIQUID_CLEAR: return eLiquidStyle::CLEAR;
+        case eBlurType::BLUR_LIQUID_CONTROL: return eLiquidStyle::CONTROL;
+        default: return eLiquidStyle::REGULAR;
+    }
+}
+
+float Render::GL::liquidStyleBlurRadius(float baseBlur, eLiquidStyle style) noexcept {
+    const float b = std::max(baseBlur, 0.0F);
+    if (b <= 0.0F)
+        return 0.0F;
+    switch (style) {
+        case eLiquidStyle::CLEAR: return std::clamp(b * 1.10F, 0.0F, 100.0F);
+        case eLiquidStyle::CONTROL: return std::clamp(b * 1.55F, 0.0F, 100.0F);
+        case eLiquidStyle::REGULAR:
+        default: return std::clamp(b * 3.60F, 0.0F, 100.0F);
+    }
+}
 
 SLiquidSdfGeometry      Render::GL::computeLiquidSdfGeometry(const CBox& box, float minStep) {
     const float maxDim   = std::max(sc<float>(box.width), sc<float>(box.height));
@@ -90,7 +113,7 @@ float Render::GL::liquidPixelScale(float scale) {
 }
 
 Vector2D Render::GL::liquidLightDirection(const CBox& sdfRect, const Vector2D& pointerPx, bool hasPointer, float pxScale) {
-    const Vector2D amb = {LIQUID_AMBIENT_LIGHT, LIQUID_AMBIENT_LIGHT};
+    const Vector2D amb = {LIQUID_AMBIENT_LIGHT_X, LIQUID_AMBIENT_LIGHT_Y};
 
     if (!hasPointer || sdfRect.width <= 0.0 || sdfRect.height <= 0.0)
         return amb;
@@ -582,7 +605,7 @@ namespace {
     }
 }
 
-CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl) : m_impl(impl) {
+CLiquidBlurMaterial::CLiquidBlurMaterial(CHyprOpenGLImpl& impl, eLiquidStyle style) : m_impl(impl), m_style(style) {
     g_liquidMaterials.push_back(this);
 
     if (!Event::bus())
@@ -684,13 +707,18 @@ void Render::GL::pruneLiquidRecentBoxes(PHLMONITOR monitor, const CRegion& frame
 }
 
 eBlurType CLiquidBlurMaterial::type() const noexcept {
-    return eBlurType::BLUR_LIQUID;
+    switch (m_style) {
+        case eLiquidStyle::CLEAR: return eBlurType::BLUR_LIQUID_CLEAR;
+        case eLiquidStyle::CONTROL: return eBlurType::BLUR_LIQUID_CONTROL;
+        case eLiquidStyle::REGULAR:
+        default: return eBlurType::BLUR_LIQUID;
+    }
 }
 
 SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
     return {
         .finishFragment = SH_FRAG_LIQUIDFINISH,
-        .preparedInput  = false,
+        .preparedInput  = true,
         .liveBlur       = true,
         .rawBackdrop    = true,
     };
@@ -781,29 +809,29 @@ namespace {
 }
 
 int64_t CLiquidBlurMaterial::blurPasses(int64_t /*passes*/) const {
-    return liquidBlurPasses(readLiquidConfig().blur * maxActiveLiquidScales().monitor);
+    return liquidBlurPasses(liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * maxActiveLiquidScales().monitor);
 }
 
 int64_t CLiquidBlurMaterial::blurPasses(const CRenderContext& ctx, int64_t /*passes*/) const {
-    return liquidBlurPasses(readLiquidConfig().blur * liquidScalesFor(ctx).monitor);
+    return liquidBlurPasses(liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * liquidScalesFor(ctx).monitor);
 }
 
 float CLiquidBlurMaterial::blurSize(int64_t /*size*/, float strength) const {
-    const float radius = readLiquidConfig().blur * maxActiveLiquidScales().monitor;
+    const float radius = liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * maxActiveLiquidScales().monitor;
     return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
 }
 
 float CLiquidBlurMaterial::blurSize(const CRenderContext& ctx, int64_t /*size*/, float strength) const {
-    const float radius = readLiquidConfig().blur * liquidScalesFor(ctx).monitor;
+    const float radius = liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * liquidScalesFor(ctx).monitor;
     return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(int64_t /*size*/) const {
-    return liquidBlurSizeForDamage(readLiquidConfig().blur * maxActiveLiquidScales().monitor);
+    return liquidBlurSizeForDamage(liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * maxActiveLiquidScales().monitor);
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(const CRenderContext& ctx, int64_t /*size*/) const {
-    return liquidBlurSizeForDamage(readLiquidConfig().blur * liquidScalesFor(ctx).monitor);
+    return liquidBlurSizeForDamage(liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * liquidScalesFor(ctx).monitor);
 }
 
 float CLiquidBlurMaterial::sampleRadius() const {
@@ -850,7 +878,8 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
 }
 
 void CLiquidBlurMaterial::bindFinish(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context) const {
-    bindFinishToUnit(ctx, shader, context, 1);
+    // Unit 0 = Kawase blurred backdrop (tex), Unit 1 = full-res crisp backdrop (sharpTex), Unit 2 = liquidSdf.
+    bindFinishToUnit(ctx, shader, context, 2);
 }
 
 void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) const {
@@ -858,11 +887,65 @@ void CLiquidBlurMaterial::bindFinishToUnit(CRenderContext& ctx, WP<CShader> shad
 }
 
 void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP<CShader> shader, const SBlurMaterialContext& context, int sdfTexUnit) {
-    const auto cfg = readLiquidConfig();
-    shader->setUniformFloat(SHADER_LIQUID_TINT, cfg.tint);
-    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, sc<float>(cfg.tintColor.r), sc<float>(cfg.tintColor.g), sc<float>(cfg.tintColor.b));
-    shader->setUniformFloat(SHADER_LIQUID_SATURATION, cfg.saturation);
-    shader->setUniformFloat(SHADER_LIQUID_DARK, cfg.dark);
+    const auto         cfg   = readLiquidConfig();
+    const eLiquidStyle style = liquidStyleForVariant(context.blurContext.blurVariant);
+
+    float      effTint       = cfg.tint;
+    float      effTintR      = sc<float>(cfg.tintColor.r);
+    float      effTintG      = sc<float>(cfg.tintColor.g);
+    float      effTintB      = sc<float>(cfg.tintColor.b);
+    float      effSat        = std::clamp(cfg.saturation, 1.0F, 1.24F);
+    float      effDark       = cfg.dark;
+    float      bezelScale    = 0.85F;
+    float      thickScale    = 0.72F;
+    float      dispScale     = 0.75F;
+    float      rimScale      = 1.00F;
+
+    if (style == eLiquidStyle::CLEAR) {
+        // Mode-invariant Clear Glass (Dock, tooltips): minimal opaque veil,
+        // natural crystal saturation, and crisp edge lensing.
+        effTint    = std::clamp(cfg.tint * 0.24F, 0.04F, 0.14F);
+        effSat     = std::clamp(std::max(cfg.saturation, 1.20F), 1.0F, 1.26F);
+        effDark    = 0.0F;
+        bezelScale = 0.92F;
+        thickScale = 0.98F;
+        dispScale  = 0.85F;
+        rimScale   = 1.00F;
+    } else if (style == eLiquidStyle::CONTROL) {
+        // Mode-invariant Control Glass (Control Center tiles): deep smooth interior
+        // lensing, outer rim pull, silky backdrop blur, and dual-lobe key/fill rim.
+        effTint    = std::clamp(0.06F + cfg.tint * 0.16F, 0.06F, 0.16F);
+        effTintR   = 0.080F;
+        effTintG   = 0.086F;
+        effTintB   = 0.094F;
+        effSat     = std::clamp(std::max(cfg.saturation, 1.26F), 1.0F, 1.32F);
+        effDark    = 0.0F;
+        bezelScale = 1.00F;
+        thickScale = 1.20F;
+        dispScale  = 0.36F;
+        rimScale   = 1.20F;
+    } else {
+        // Regular Glass (Spotlight, Applications, popovers): Dark/Light adaptive.
+        if (effDark > 0.5F) {
+            effTint  = std::clamp(0.38F + cfg.tint * 0.42F, 0.36F, 0.68F);
+            effTintR = 0.082F;
+            effTintG = 0.088F;
+            effTintB = 0.096F;
+            effSat   = std::clamp(std::max(cfg.saturation, 1.16F), 1.0F, 1.22F);
+        } else {
+            effSat = std::clamp(std::max(cfg.saturation, 1.22F), 1.0F, 1.28F);
+        }
+        bezelScale = 0.96F;
+        thickScale = 0.94F;
+        dispScale  = 0.78F;
+        rimScale   = 1.18F;
+    }
+
+    shader->setUniformFloat(SHADER_LIQUID_STYLE, sc<float>(sc<uint8_t>(style)));
+    shader->setUniformFloat(SHADER_LIQUID_TINT, effTint);
+    shader->setUniformFloat3(SHADER_LIQUID_TINT_COLOR, effTintR, effTintG, effTintB);
+    shader->setUniformFloat(SHADER_LIQUID_SATURATION, effSat);
+    shader->setUniformFloat(SHADER_LIQUID_DARK, effDark);
 
     const float effStrength = cfg.strength * std::clamp(context.strength, 0.0F, 1.0F);
     const auto& cache       = context.blurContext.liquidMaskCache;
@@ -879,7 +962,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
-        shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(LIQUID_AMBIENT_LIGHT), sc<float>(LIQUID_AMBIENT_LIGHT));
+        shader->setUniformFloat2(SHADER_LIQUID_LIGHT_DIR, sc<float>(LIQUID_AMBIENT_LIGHT_X), sc<float>(LIQUID_AMBIENT_LIGHT_Y));
         shader->setUniformFloat3(SHADER_LIQUID_POINTER, 0.0F, 0.0F, 0.0F);
         return;
     }
@@ -915,7 +998,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     const auto scales = liquidScalesFor(ctx);
     // Multi-shape mode scales bezel/thickness per winning shape in liquidEffect.glsl.
     const float sizeScale = hasShapes ? 1.0F : liquidSizeScale(shapeRect, scales.pixel);
-    const float bezelPx   = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
+    const float bezelPx   = std::max(cfg.bezelWidth * bezelScale * sizeScale * scales.monitor, 1.0F);
 
     if (effStrength > 0.0F && cfg.rim > 0.0F && ctx.m_data.pMonitor && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && shapeRect.width > 0.0 &&
         shapeRect.height > 0.0) {
@@ -925,7 +1008,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
                 const auto& sh = context.blurContext.blurShapes[i];
                 if (sh.box.width <= 0.0 || sh.box.height <= 0.0 || sh.alpha <= 1e-4F)
                     continue;
-                const float shBezel = std::max(cfg.bezelWidth * liquidSizeScale(sh.box, scales.pixel) * scales.monitor, 1.0F);
+                const float shBezel = std::max(cfg.bezelWidth * bezelScale * liquidSizeScale(sh.box, scales.pixel) * scales.monitor, 1.0F);
                 const float insetPx = std::ceil(shBezel + 4.0F * scales.pixel);
                 for (const auto* mat : g_liquidMaterials)
                     mat->recordRecentBox(ctx.m_data.pMonitor, sh.box, insetPx);
@@ -939,10 +1022,10 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     }
 
     shader->setUniformFloat(SHADER_LIQUID_BEZEL, bezelPx);
-    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(cfg.thickness * sizeScale * scales.monitor, 0.0F));
-    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(cfg.dispersion * scales.dispersion, 0.0F, 0.5F));
+    shader->setUniformFloat(SHADER_LIQUID_THICKNESS, std::max(cfg.thickness * thickScale * sizeScale * scales.monitor, 0.0F));
+    shader->setUniformFloat(SHADER_LIQUID_DISPERSION, std::clamp(cfg.dispersion * dispScale * scales.dispersion, 0.0F, 0.5F));
     shader->setUniformFloat(SHADER_LIQUID_PX_SCALE, scales.pixel);
-    shader->setUniformFloat(SHADER_LIQUID_RIM, cfg.rim);
+    shader->setUniformFloat(SHADER_LIQUID_RIM, std::clamp(cfg.rim * rimScale, 0.0F, 2.0F));
     shader->setUniformFloat(SHADER_LIQUID_SPLAY, cfg.splay);
     shader->setUniformFloat(SHADER_LIQUID_GRAIN, cfg.grain);
     shader->setUniformFloat(SHADER_LIQUID_STRENGTH, effStrength);
@@ -962,6 +1045,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     shader->setUniformFloat3(SHADER_LIQUID_POINTER, sc<float>(pointerPx.x), sc<float>(pointerPx.y), hasPointer ? 1.0F : 0.0F);
 }
 
-CLiquidBlurProvider::CLiquidBlurProvider(CHyprOpenGLImpl& impl) : CDualKawaseBlurProvider(impl, makeUnique<CLiquidBlurMaterial>(impl)) {
+CLiquidBlurProvider::CLiquidBlurProvider(CHyprOpenGLImpl& impl, eLiquidStyle style) :
+    CDualKawaseBlurProvider(impl, makeUnique<CLiquidBlurMaterial>(impl, style)) {
     ;
 }

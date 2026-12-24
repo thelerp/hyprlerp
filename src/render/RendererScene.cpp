@@ -506,9 +506,9 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         elemData.blurStrength    = bd.strength;
 
         if (bd.variant.has_value()) {
-            if (*bd.variant == Render::eBlurType::BLUR_LIQUID) {
+            if (Render::isLiquidBlur(*bd.variant)) {
                 elemData.liquid      = liquidEnabled;
-                elemData.blurVariant = liquidEnabled ? std::optional<Render::eBlurType>(Render::eBlurType::BLUR_LIQUID) : std::nullopt;
+                elemData.blurVariant = liquidEnabled ? bd.variant : std::nullopt;
             } else {
                 elemData.liquid      = false;
                 elemData.blurVariant = bd.variant;
@@ -525,7 +525,7 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
     if (ruleOverrides)
         return;
 
-    if (bd.variant.has_value() && (*bd.variant != Render::eBlurType::BLUR_LIQUID || liquidEnabled))
+    if (bd.variant.has_value() && (!Render::isLiquidBlur(*bd.variant) || liquidEnabled))
         elemData.blurVariant = bd.variant;
     elemData.blurStrength = bd.strength;
 
@@ -535,7 +535,7 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         elemData.liquidMaskCache.reset();
     } else if (bd.mode == Render::eBlurMode::BLUR_MODE_LIQUID_KEY && liquidEnabled) {
         elemData.liquid          = true;
-        elemData.blurVariant     = Render::eBlurType::BLUR_LIQUID;
+        elemData.blurVariant     = (bd.variant.has_value() && Render::isLiquidBlur(*bd.variant)) ? *bd.variant : Render::eBlurType::BLUR_LIQUID;
         elemData.blurMask        = 0.F;
         elemData.liquidMaskCache = bd.liquidMaskCache;
         elemData.liquidCommitRev = bd.commitRev;
@@ -705,7 +705,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
                 if (WIN_CAN_BLUR) {
                     const bool ruleOverrides = elemData.mainSurface && (WIN_BLUR_VAR.has_value() || WIN_BLUR_MASK > 0.F);
                     if (elemData.mainSurface) {
-                        if (WIN_BLUR_VAR.has_value() && (*WIN_BLUR_VAR != Render::eBlurType::BLUR_LIQUID || *PLIQUIDENABLED))
+                        if (WIN_BLUR_VAR.has_value() && (!Render::isLiquidBlur(*WIN_BLUR_VAR) || *PLIQUIDENABLED))
                             elemData.blurVariant = WIN_BLUR_VAR;
                         if (WIN_BLUR_MASK > 0.F)
                             elemData.blurMask = WIN_BLUR_MASK;
@@ -967,13 +967,14 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
                 elemData.texture           = s->m_current.texture;
                 elemData.surface           = s;
                 elemData.mainSurface       = IS_MAIN_SURFACE;
-                elemData.liquid            = elemData.blur && LIQUID_RULE && IS_MAIN_SURFACE;
+                elemData.liquid            = elemData.blur && (LIQUID_RULE || (LAYER_BLUR_VAR.has_value() && Render::isLiquidBlur(*LAYER_BLUR_VAR) && *PLIQUIDENABLED)) && IS_MAIN_SURFACE;
                 elemData.blurMask          = (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE) ? LAYER_BLUR_MASK : 0.F;
-                if (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE && LAYER_BLUR_VAR.has_value() && (*LAYER_BLUR_VAR != Render::eBlurType::BLUR_LIQUID || *PLIQUIDENABLED))
+                if (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE && LAYER_BLUR_VAR.has_value() && (!Render::isLiquidBlur(*LAYER_BLUR_VAR) || *PLIQUIDENABLED))
                     elemData.blurVariant = LAYER_BLUR_VAR;
 
                 if (elemData.liquid) {
-                    elemData.blurVariant       = Render::eBlurType::BLUR_LIQUID;
+                    elemData.blurVariant =
+                        (LAYER_BLUR_VAR.has_value() && Render::isLiquidBlur(*LAYER_BLUR_VAR)) ? *LAYER_BLUR_VAR : Render::eBlurType::BLUR_LIQUID;
                     elemData.liquidMaskCache   = pLayer->m_liquidMaskCache;
                     elemData.liquidIgnoreAlpha = pLayer->m_ruleApplicator->ignoreAlpha().hasValue() ? pLayer->m_ruleApplicator->ignoreAlpha().valueOrDefault() : 0.06F;
                     elemData.liquidCommitRev   = pLayer->m_commitRevision;

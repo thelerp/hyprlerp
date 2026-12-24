@@ -39,11 +39,21 @@ namespace Render {
         BLUR_PRISM        = 6,
         BLUR_HEAT_SHIMMER = 7,
         BLUR_ACRYLIC      = 8,
-        BLUR_AURORA       = 9,
-        BLUR_HAZE         = 10,
-        BLUR_LIQUID       = 11,
-        BLUR_TYPE_COUNT   = 12,
+        BLUR_AURORA         = 9,
+        BLUR_HAZE           = 10,
+        BLUR_LIQUID         = 11,
+        BLUR_LIQUID_CLEAR   = 12,
+        BLUR_LIQUID_CONTROL = 13,
+        BLUR_TYPE_COUNT     = 14,
     };
+
+    [[nodiscard]] constexpr bool isLiquidBlur(eBlurType type) noexcept {
+        return type == eBlurType::BLUR_LIQUID || type == eBlurType::BLUR_LIQUID_CLEAR || type == eBlurType::BLUR_LIQUID_CONTROL;
+    }
+
+    [[nodiscard]] constexpr bool isLiquidBlur(std::optional<eBlurType> type) noexcept {
+        return type.has_value() && isLiquidBlur(*type);
+    }
 
     enum class eBlurMode : uint8_t {
         BLUR_MODE_NORMAL     = 0,
@@ -53,7 +63,7 @@ namespace Render {
     };
 
     inline std::optional<eBlurType> parseBlurVariant(std::string_view name) {
-        static constexpr std::array<std::pair<std::string_view, eBlurType>, 13> TABLE{{
+        static constexpr std::array<std::pair<std::string_view, eBlurType>, 16> TABLE{{
             {"kawase", eBlurType::BLUR_DUAL_KAWASE},
             {"dual_kawase", eBlurType::BLUR_DUAL_KAWASE},
             {"frost", eBlurType::BLUR_FROST},
@@ -67,6 +77,9 @@ namespace Render {
             {"aurora", eBlurType::BLUR_AURORA},
             {"haze", eBlurType::BLUR_HAZE},
             {"liquid", eBlurType::BLUR_LIQUID},
+            {"liquid_regular", eBlurType::BLUR_LIQUID},
+            {"liquid_clear", eBlurType::BLUR_LIQUID_CLEAR},
+            {"liquid_control", eBlurType::BLUR_LIQUID_CONTROL},
         }};
         for (const auto& [key, type] : TABLE) {
             if (key == name)
