@@ -400,6 +400,7 @@ namespace Monitor {
         //
         bool applyMonitorRule(Config::CMonitorRule&& pMonitorRule);
         bool applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule);
+        void resolveScale(const Config::CMonitorRule& rule, bool notifyOnInvalid = true);
         bool testMonitorRule(const Config::CMonitorRule& rule);
 
         //

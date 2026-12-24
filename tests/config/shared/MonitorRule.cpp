@@ -11,3 +11,10 @@ TEST(MonitorRule, sdrEotfChangeIsASoftMismatch) {
     other.m_sdrEotf = NTransferFunction::TF_GAMMA22;
     EXPECT_EQ(rule.compare(other), COMPARISON_SOFT_MISMATCH);
 }
+
+TEST(MonitorRule, scaleChangeIsASoftMismatch) {
+    CMonitorRule rule, other;
+    rule.m_scale  = 2.0f;
+    other.m_scale = 1.5f;
+    EXPECT_EQ(rule.compare(other), COMPARISON_SOFT_MISMATCH);
+}

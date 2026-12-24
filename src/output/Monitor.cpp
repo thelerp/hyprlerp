@@ -632,7 +632,73 @@ void CMonitor::onImageDescriptionChanged() {
     m_events.imageDescriptionChanged.emit();
 }
 
+void CMonitor::resolveScale(const Config::CMonitorRule& rule, bool notifyOnInvalid) {
+    static auto PDISABLESCALECHECKS = CConfigValue<Config::BOOL>("debug:disable_scale_checks");
+    const bool  autoScale           = rule.m_scale <= 0.1;
+
+    if (autoScale)
+        m_scale = getDefaultScale();
+    else
+        m_scale = rule.m_scale;
+
+    if (*PDISABLESCALECHECKS)
+        return;
+
+    if (const auto scale = cleanScale(m_pixelSize, m_scale)) {
+        m_scale = *scale;
+        return;
+    }
+
+    // Invalid scale, find the nearest one that produces integral logical pixels.
+    float searchScale = std::round(m_scale * SCALE_DENOMINATOR);
+    bool  found       = false;
+    for (size_t i = 1; i < 90; ++i) {
+        double   scaleUp   = (searchScale + i) / SCALE_DENOMINATOR;
+        double   scaleDown = (searchScale - i) / SCALE_DENOMINATOR;
+
+        Vector2D logicalUp   = m_pixelSize / scaleUp;
+        Vector2D logicalDown = m_pixelSize / scaleDown;
+
+        if (logicalUp == logicalUp.round()) {
+            found       = true;
+            searchScale = scaleUp;
+            break;
+        }
+        if (logicalDown == logicalDown.round()) {
+            found       = true;
+            searchScale = scaleDown;
+            break;
+        }
+    }
+
+    if (!found) {
+        if (autoScale)
+            m_scale = std::round(searchScale / SCALE_DENOMINATOR);
+        else {
+            LOG(Log::ERR, "Invalid scale passed to monitor, {} failed to find a clean divisor", m_scale);
+            if (notifyOnInvalid)
+                ErrorOverlay::overlay()->queueError(std::format("Invalid scale passed to monitor {}, failed to find a clean divisor", m_name));
+            m_scale = getDefaultScale();
+        }
+    } else {
+        if (!autoScale && notifyOnInvalid) {
+            LOG(Log::ERR, "Invalid scale passed to monitor, {} found suggestion {}", m_scale, searchScale);
+            static auto PDISABLENOTIFICATION = CConfigValue<Config::BOOL>("misc:disable_scale_notification");
+            if (!*PDISABLENOTIFICATION) {
+                Notification::overlay()->addNotification(
+                    I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_MONITOR_AUTO_SCALE,
+                                                 {{"name", m_name}, {"scale", std::format("{:.2f}", m_scale)}, {"fixed_scale", std::format("{:.2f}", searchScale)}}),
+                    CHyprColor(1.0, 0.0, 0.0, 1.0), 5000, ICON_WARNING);
+            }
+        }
+        m_scale = searchScale;
+    }
+}
+
 bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
+    const bool scaleRuleChanged = m_activeMonitorRule.m_scale != pMonitorRule.m_scale;
+    const auto oldScale         = m_scale;
+
     m_activeMonitorRule = std::move(pMonitorRule);
     m_reservedArea.setStatic(m_activeMonitorRule.m_reservedArea);
     m_transform         = m_activeMonitorRule.m_transform;
@@ -685,6 +751,9 @@ bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
 
     updateVCGTRamps();
 
+    if (m_pixelSize.x > 0 && m_pixelSize.y > 0)
+        resolveScale(m_activeMonitorRule, scaleRuleChanged);
+
     Vector2D xfmd     = m_transform % 2 == 1 ? Vector2D{m_pixelSize.y, m_pixelSize.x} : m_pixelSize;
     m_size            = (xfmd / m_scale).round();
     m_transformedSize = xfmd;
@@ -699,18 +768,22 @@ bool CMonitor::applyMonitorRuleSoft(Config::CMonitorRule&& pMonitorRule) {
     updateMatrix();
 
     m_damage.setSize(m_transformedSize);
+    m_damage.damageEntire();
+    if (oldScale != m_scale) {
+        m_blurFBDirty = true;
+        requestFullFrames(3);
+    }
 
     setMirror(m_activeMonitorRule.m_mirrorOf);
 
     m_events.modeChanged.emit();
     markDirty(MONITOR_DIRTY_WORKAREA);
+    scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
 
     return true;
 }
 
 bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
-
-    static auto PDISABLESCALECHECKS = CConfigValue<Config::BOOL>("debug:disable_scale_checks");
 
     LOG(Log::DEBUG, "Applying monitor rule for {}", m_name);
 
@@ -740,8 +813,6 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
     // don't touch VR headsets
     if (m_output->nonDesktop)
         return true;
-
-    const bool autoScale = RULE->m_scale <= 0.1;
 
     m_transform = RULE->m_transform;
 
@@ -974,71 +1045,12 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     m_enabled10bit = set10bit;
 
-    if (autoScale)
-        m_scale = getDefaultScale();
-    else
-        m_scale = RULE->m_scale;
-
-    if (!*PDISABLESCALECHECKS) {
-        if (const auto scale = cleanScale(m_pixelSize, m_scale))
-            m_scale = *scale;
-        else {
-            // Invalid scale, find the nearest one that produces integral logical pixels.
-            float searchScale = std::round(m_scale * SCALE_DENOMINATOR);
-            bool  found       = false;
-            for (size_t i = 1; i < 90; ++i) {
-                double   scaleUp   = (searchScale + i) / SCALE_DENOMINATOR;
-                double   scaleDown = (searchScale - i) / SCALE_DENOMINATOR;
-
-                Vector2D logicalUp   = m_pixelSize / scaleUp;
-                Vector2D logicalDown = m_pixelSize / scaleDown;
-
-                if (logicalUp == logicalUp.round()) {
-                    found       = true;
-                    searchScale = scaleUp;
-                    break;
-                }
-                if (logicalDown == logicalDown.round()) {
-                    found       = true;
-                    searchScale = scaleDown;
-                    break;
-                }
-            }
-
-            if (!found) {
-                if (autoScale)
-                    m_scale = std::round(searchScale / SCALE_DENOMINATOR);
-                else {
-                    LOG(Log::ERR, "Invalid scale passed to monitor, {} failed to find a clean divisor", m_scale);
-                    ErrorOverlay::overlay()->queueError(std::format("Invalid scale passed to monitor {}, failed to find a clean divisor", m_name));
-                    m_scale = getDefaultScale();
-                }
-            } else {
-                if (!autoScale) {
-                    LOG(Log::ERR, "Invalid scale passed to monitor, {} found suggestion {}", m_scale, searchScale);
-                    static auto PDISABLENOTIFICATION = CConfigValue<Config::BOOL>("misc:disable_scale_notification");
-                    if (!*PDISABLENOTIFICATION) {
-                        Notification::overlay()->addNotification(
-                            I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_MONITOR_AUTO_SCALE,
-                                                         {{"name", m_name}, {"scale", std::format("{:.2f}", m_scale)}, {"fixed_scale", std::format("{:.2f}", searchScale)}}),
-                            CHyprColor(1.0, 0.0, 0.0, 1.0), 5000, ICON_WARNING);
-                    }
-                }
-                m_scale = searchScale;
-            }
-        }
-    }
-
-    m_output->scheduleFrame();
-
     if (!m_state.commit()) {
         LOG(Log::ERR, "Couldn't commit output named {}", m_name);
         return false;
     }
 
-    Vector2D xfmd     = m_transform % 2 == 1 ? Vector2D{m_pixelSize.y, m_pixelSize.x} : m_pixelSize;
-    m_size            = (xfmd / m_scale).round();
-    m_transformedSize = xfmd;
+    m_transformedSize = m_transform % 2 == 1 ? Vector2D{m_pixelSize.y, m_pixelSize.x} : m_pixelSize;
 
     if (WAS10B != m_enabled10bit || OLDPIXELSIZE != m_pixelSize || OLDTRANSFORMEDSIZE != m_transformedSize)
         m_resources.reset(); // TODO skip for 10bit change and fp16?
@@ -1053,8 +1065,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
     LOG(Log::DEBUG, "Monitor {} data dump: res {:X}@{:.2f}Hz, scale {:.2f}, transform {}, pos {:X}, 10b {}", m_name, m_pixelSize, m_refreshRate, m_scale, sc<int>(m_transform),
         m_position, sc<int>(m_enabled10bit));
 
-    m_events.modeChanged.emit();
-    markDirty(MONITOR_DIRTY_WORKAREA);
+    requestFullFrames(3);
 
     return true;
 }
