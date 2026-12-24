@@ -189,7 +189,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     if (!PMONITOR || !PMONITOR->m_output || PMONITOR->m_pixelSize.x <= 0 || PMONITOR->m_pixelSize.y <= 0)
         return nullptr;
 
-    if (!WORKSPACE && !shouldRenderWindow(pWindow))
+    if (!WORKSPACE && !(pWindow)->presentation().visible())
         return nullptr; // ignore, window is not being rendered
 
     LOG(Log::DEBUG, "renderer: making a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));

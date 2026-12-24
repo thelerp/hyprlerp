@@ -23,8 +23,8 @@
 #include "../event/EventBus.hpp"
 #include "../animation/WorkspaceAnimationController.hpp"
 #include "../output/Monitor.hpp"
-#include "../render/Renderer.hpp"
 #include "../debug/log/Logger.hpp"
+#include "../output/Damage.hpp"
 #include <optional>
 
 using namespace Fullscreen;
@@ -32,6 +32,15 @@ using namespace Fullscreen;
 UP<CFullscreenController>& Fullscreen::controller() {
     static UP<CFullscreenController> p;
     return p;
+}
+
+UP<Hyprutils::Utils::CScopeGuard> CFullscreenController::allowWindowPosSetting() {
+    ++m_windowPosSettingAllowances;
+    return makeUnique<Hyprutils::Utils::CScopeGuard>([this] { --m_windowPosSettingAllowances; });
+}
+
+bool CFullscreenController::windowPosSettingAllowed() const {
+    return m_windowPosSettingAllowances > 0;
 }
 
 bool CFullscreenController::isFullscreen(const PHLWINDOW window, const std::optional<eFullscreenMode> mode, const std::optional<bool> covering) {
@@ -517,11 +526,11 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
             window->presentation().stageFullscreen();
 
         if (pinnedWindowRequetsInternalFS.value_or(false)) {
-            window->m_state &= ~Desktop::View::WINDOW_STATE_PINNED;
+            window->setPinned(false);
             window->fullscreenPolicy().setPinFullscreened(true);
             window->stateTracker().scheduleUpdate();
         } else if (!pinnedWindowRequetsInternalFS.value_or(true)) {
-            window->m_state |= Desktop::View::WINDOW_STATE_PINNED;
+            window->setPinned(true);
             window->fullscreenPolicy().setPinFullscreened(false);
             window->stateTracker().scheduleUpdate();
         } else if (!(*PALLOWPINFULLSCREEN)) {
@@ -594,7 +603,7 @@ void CFullscreenController::setWindowFullscreenModeInternal(const PHLWINDOW wind
     }
 
     if (window->isFloating() && WINDOW_FS_MODE.internal == FSMODE_NONE && mode != FSMODE_NONE)
-        Render::renderer()->damageWindow(window);
+        Monitor::Damage::window(window);
 
     if (context == FULLSCREEN_MUTATION_NORMAL && hasFullscreen(WORKSPACE) && !isFullscreen(window) && !layoutAware && (!window->isFloating() || mode != FSMODE_MAXIMIZED)) {
 

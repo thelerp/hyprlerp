@@ -4,13 +4,14 @@
 #include "../../../protocols/OutputManagement.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../output/OutputConfigTransaction.hpp"
-#include "../../../Compositor.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../render/Renderer.hpp"
 #include "../../../state/MonitorLayoutController.hpp"
 #include "../../../state/MonitorState.hpp"
+#include "../../../desktop/view/window/Window.hpp"
+#include "../../../desktop/state/WindowState.hpp"
 
 #include <ranges>
 #include <hyprutils/utils/ScopeGuard.hpp>

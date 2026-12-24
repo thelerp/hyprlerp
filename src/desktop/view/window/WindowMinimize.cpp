@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "../../../output/Damage.hpp"
 #include <format>
 #include <hyprutils/animation/AnimatedVariable.hpp>
 
@@ -139,7 +140,7 @@ SP<Desktop::CWindowFadeout> CWindow::minimizeGhost() const {
 bool CWindow::canAnimateMinimize() const {
     static auto PANIMATE = CConfigValue<Config::INTEGER>("animations:enabled");
     return *PANIMATE && !m_monitor.expired() && Config::animationTree()->getAnimationPropertyConfig("windowsMinimize")->pValues->internalEnabled > 0 &&
-        !m_ruleApplicator->noAnim().valueOrDefault() && Render::renderer()->shouldRenderWindow(m_self.lock());
+        !m_ruleApplicator->noAnim().valueOrDefault() && m_presentation->visible();
 }
 
 void CWindow::setMinimized(bool minimized) {
@@ -201,7 +202,7 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
     if (layoutTarget() && layoutTarget() == Layout::mgr()->dragController()->target())
         Layout::mgr()->endDragTarget();
 
-    Render::renderer()->damageWindow(self);
+    Monitor::Damage::window(self);
 
     m_minimized = true;
     m_backend->setMinimized(true);
@@ -270,13 +271,13 @@ void CWindow::minimizeWindow(const PHLWINDOW& self) {
         }
     }
 
-    if (Seat::mgr() && !Seat::mgr()->m_mouse.expired() && windowForSurface(Seat::mgr()->m_state.pointerFocus.lock()) == self) {
+    if (Seat::mgr() && !Seat::mgr()->m_mouse.expired() && windowForSurface(Seat::mgr()->state().pointerFocus.lock()) == self) {
         Seat::mgr()->setPointerFocus(nullptr, {});
         Input::mgr()->refocusPointer();
     }
 
     setSuspended(isHidden());
-    Render::renderer()->damageWindow(self);
+    Monitor::Damage::window(self);
     Input::mgr()->recheckIdleInhibitorStatus();
 
     IPC::Socket2::sock()->postEvent({.event = "minimized", .data = std::format("{:x},1", rc<uintptr_t>(this))});
@@ -311,7 +312,7 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
     const bool PRESERVE_FLOATING_MAXIMIZED = isFloating() && Fullscreen::controller()->isFullscreen(self, Fullscreen::FSMODE_MAXIMIZED);
     const bool FLOATING_NON_FULLSCREEN     = isFloating() && !WAS_FULLSCREEN && !m_grouping->group();
 
-    Render::renderer()->damageWindow(self);
+    Monitor::Damage::window(self);
 
     m_minimized = false;
     m_backend->setMinimized(false);
@@ -345,7 +346,7 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
 
     setSuspended(isHidden() || !m_workspace || !m_workspace->visible());
     updateSurfaceScaleTransformDetails(true);
-    Render::renderer()->damageWindow(self);
+    Monitor::Damage::window(self);
     Input::mgr()->recheckIdleInhibitorStatus();
 
     IPC::Socket2::sock()->postEvent({.event = "minimized", .data = std::format("{:x},0", rc<uintptr_t>(this))});
@@ -394,7 +395,7 @@ void CWindow::restoreMinimizedWindow(const PHLWINDOW& self) {
         m_realSize->warp();
         m_presentation->alpha(WINDOW_ALPHA_FADE)->setValueAndWarp(1.F);
         m_presentation->setAnimatingIn(false);
-        Render::renderer()->damageWindow(self);
+        Monitor::Damage::window(self);
         return;
     }
 

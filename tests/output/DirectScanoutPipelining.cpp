@@ -268,7 +268,6 @@ class DirectScanoutPipelining : public ::testing::Test {
         PROTO::compositor    = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "ds-pipeline-test-compositor");
         PROTO::subcompositor = makeUnique<CWLSubcompositorProtocol>(&wl_subcompositor_interface, 1, "ds-pipeline-test-subcompositor");
         Render::renderer()   = makeUnique<CPipelineTestRenderer>();
-        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
     }
 
     void TearDown() override {

@@ -10,7 +10,7 @@
 #include <animation/AnimationManager.hpp>
 #include <config/ConfigValue.hpp>
 #include <config/lua/ConfigManager.hpp>
-#include <config/shared/actions/ConfigActions.hpp>
+#include <actions/Actions.hpp>
 #include <config/shared/animation/AnimationTree.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <config/shared/workspace/WorkspaceRuleManager.hpp>
@@ -118,7 +118,7 @@ namespace {
 
             Event::bus()                           = makeUnique<Event::CEventBus>();
             Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
-            Desktop::focusState()                  = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()                  = makeUnique<Desktop::CFocusState>();
             State::monitorState()                  = makeUnique<State::CMonitorStateTracker>();
             State::Workspace::state()              = makeUnique<State::Workspace::CState>();
             Fullscreen::controller()               = makeUnique<Fullscreen::CFullscreenController>();
@@ -144,8 +144,6 @@ namespace {
             Layout::Supplementary::algoMatcher() = makeUnique<Layout::Supplementary::CWorkspaceAlgoMatcher>();
             Render::decorationPositioner()       = makeUnique<Render::CDecorationPositioner>();
             Render::renderer()                   = makeUnique<CNullRenderer>();
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "float-layout-presentation");
             PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "float-layout-compositor");
@@ -215,7 +213,7 @@ namespace {
         UP<IHyprRenderer>                                          m_previousRenderer;
         UP<Render::CDecorationPositioner>                          m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
-        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::CConfigWatcher>                                 m_previousWatcher;
         UP<Config::IConfigManager>                                 m_previousConfig;
@@ -321,12 +319,12 @@ TEST_F(CFloatingLayoutModeTest, WorkspaceLayoutActionsRejectUnknownAndRememberLa
     ASSERT_TRUE(ws->space() && ws->space()->algorithm());
     ws->space()->algorithm()->setLastTiledLayout("scrolling");
 
-    const auto bad = Config::Actions::setWorkspaceLayout("does_not_exist", ws);
+    const auto bad = Actions::setWorkspaceLayout("does_not_exist", ws);
     EXPECT_FALSE(bad.has_value());
 
     // Toggling from tiled stores rule "floating"; when floating, toggling picks lastTiledLayout ("scrolling").
     ws->space()->algorithm()->setFloatingMode(true);
-    const auto ok = Config::Actions::toggleWorkspaceLayout("dwindle", ws);
+    const auto ok = Actions::toggleWorkspaceLayout("dwindle", ws);
     EXPECT_TRUE(ok.has_value());
 
     const auto rule = Config::workspaceRuleMgr()->getWorkspaceRuleFor(ws);
@@ -336,9 +334,9 @@ TEST_F(CFloatingLayoutModeTest, WorkspaceLayoutActionsRejectUnknownAndRememberLa
 
     // Cycling floating -> dwindle -> scrolling -> floating (and reverse).
     const std::vector<std::string> cycle = {"floating", "dwindle", "scrolling"};
-    EXPECT_TRUE(Config::Actions::cycleWorkspaceLayout(cycle, false, ws).has_value());
+    EXPECT_TRUE(Actions::cycleWorkspaceLayout(cycle, false, ws).has_value());
     EXPECT_EQ(*Config::workspaceRuleMgr()->getWorkspaceRuleFor(ws)->m_layout, "dwindle");
 
-    EXPECT_TRUE(Config::Actions::cycleWorkspaceLayout(cycle, true, ws).has_value());
+    EXPECT_TRUE(Actions::cycleWorkspaceLayout(cycle, true, ws).has_value());
     EXPECT_EQ(*Config::workspaceRuleMgr()->getWorkspaceRuleFor(ws)->m_layout, "scrolling");
 }

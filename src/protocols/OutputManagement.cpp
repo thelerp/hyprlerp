@@ -1,7 +1,6 @@
 #include "OutputManagement.hpp"
 #include <algorithm>
 #include "../Compositor.hpp"
-#include "../input/InputManager.hpp"
 #include "../event/EventBus.hpp"
 #include "../output/Monitor.hpp"
 #include "../output/OutputConfigTransaction.hpp"

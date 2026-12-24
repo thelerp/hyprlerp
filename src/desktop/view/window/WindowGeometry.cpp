@@ -7,8 +7,8 @@
 #include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../output/MonitorWindowTransaction.hpp"
+#include "../../../output/Damage.hpp"
 #include "../../../protocols/core/Compositor.hpp"
-#include "../../../render/Renderer.hpp"
 #include "../../../render/decorations/DecorationPositioner.hpp"
 
 #include <utility>
@@ -120,7 +120,7 @@ void CWindow::applyPendingGeometry() {
     }
 
     const auto SELF = m_self.lock();
-    Render::renderer()->damageWindow(SELF);
+    Monitor::Damage::window(SELF);
 
     setOpeningAnimToMove(m_realPosition, PENDING->box.pos());
     setOpeningAnimToMove(m_realSize, PENDING->box.size());
@@ -140,7 +140,7 @@ void CWindow::applyPendingGeometry() {
     if (!m_pendingGeometry)
         presentation().applyPendingState();
     presentation().updateDecorations();
-    Render::renderer()->damageWindow(SELF);
+    Monitor::Damage::window(SELF);
 }
 
 void CWindow::discardPendingGeometry() {

@@ -1,4 +1,5 @@
 #include "SelfFramedProbe.hpp"
+#include "../../output/Damage.hpp"
 
 #include "AsyncReadback.hpp"
 #include "../../desktop/view/WLSurface.hpp"
@@ -336,7 +337,7 @@ namespace Render::GL::SelfFramedProbe {
         void harvest(const PHLWINDOW& window, SProbeEntry& entry) {
             const auto status = entry.job.poll();
             if (status == SAsyncReadbackJob::ePollStatus::PENDING) {
-                Render::renderer()->damageWindow(window);
+                Monitor::Damage::window(window);
                 return;
             }
             if (status == SAsyncReadbackJob::ePollStatus::FAILED) {
@@ -461,7 +462,7 @@ namespace Render::GL::SelfFramedProbe {
             entry.lastOpaqueEmpty  = opaqueEmpty;
 
             // Wake VFR once to harvest the fence on the next vblank.
-            Render::renderer()->damageWindow(window);
+            Monitor::Damage::window(window);
         }
     }
 

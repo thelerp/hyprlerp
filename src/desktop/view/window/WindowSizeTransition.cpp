@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "../../../output/Damage.hpp"
 #include <chrono>
 #include <cmath>
 #include <utility>
@@ -36,7 +37,7 @@ bool CWindow::canAnimateSizeChange() const {
     if (Config::animationTree()->getAnimationPropertyConfig("windowsMove")->pValues->internalEnabled <= 0 || !m_realPosition->enabled() || !m_realSize->enabled())
         return false;
 
-    if (m_ruleApplicator->noAnim().valueOrDefault() || !Render::renderer()->shouldRenderWindow(m_self.lock()))
+    if (m_ruleApplicator->noAnim().valueOrDefault() || !m_presentation->visible())
         return false;
 
     const auto DRAGTARGET = Layout::mgr()->dragController()->target();
@@ -120,7 +121,7 @@ void CWindow::abortSizeChangeAnimation(bool warpPending) {
     if (WAS_PENDING && warpPending) {
         m_realPosition->warp();
         m_realSize->warp();
-        Render::renderer()->damageWindow(m_self.lock());
+        Monitor::Damage::window(m_self.lock());
     }
 }
 
@@ -203,7 +204,7 @@ void CWindow::startSizeChangeCrossFade() {
     if (const auto GHOST = m_sizeChangeGhost.lock())
         GHOST->startSizeChange();
 
-    Render::renderer()->damageWindow(m_self.lock());
+    Monitor::Damage::window(m_self.lock());
 }
 
 void CWindow::cancelSizeChangeTimer() {

@@ -9,12 +9,10 @@
 #include "../../../LayoutManager.hpp"
 #include "../../../target/WindowTarget.hpp"
 
-#include "../../../../Compositor.hpp"
 #include "../../../../desktop/state/FocusState.hpp"
 #include "../../../../desktop/view/Group.hpp"
 #include "../../../../config/ConfigValue.hpp"
 #include "../../../../config/shared/workspace/WorkspaceRuleManager.hpp"
-#include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
 #include "../../../../input/InputManager.hpp"
 #include "../../../../pointer/PointerManager.hpp"
@@ -24,6 +22,8 @@
 
 #include "../../../../fullscreen/FullscreenController.hpp"
 #include "../../../../layout/algorithm/tiled/scrolling/ScrollingFullscreenHandler.hpp"
+#include "../../../../desktop/view/window/Window.hpp"
+#include "../../../../desktop/state/ViewState.hpp"
 
 #include <hyprutils/string/VarList2.hpp>
 #include <hyprutils/string/VarList.hpp>
@@ -559,11 +559,9 @@ void SScrollingData::recalculate(bool forceInstant) {
                 TDATA->layoutBox = controller->calculateTargetBox(i, j, USABLE, WORKAREA.pos(), *PFSONONE);
 
             if (TDATA->target) {
-                if (targetIsCoveringFullscreen)
-                    Fullscreen::controller()->m_windowPosSettingQueued = true;
+                const auto ALLOW = targetIsCoveringFullscreen ? Fullscreen::controller()->allowWindowPosSetting() : nullptr;
                 // must set pos of the highest level target (i.e. if target a part of a group, must set that group's pos which will set the pos of all member targets)
                 TDATA->target->setPositionGlobal(targetBoxWithGaps(TDATA->layoutBox, i, j, COL_HAS_FS_TARGET && TARGET_FS_MODE == Fullscreen::FSMODE_FULLSCREEN));
-                Fullscreen::controller()->m_windowPosSettingQueued = false;
             }
 
             if (forceInstant && TDATA->target)

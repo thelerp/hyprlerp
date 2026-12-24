@@ -7,7 +7,6 @@
 #include "../animation/AnimationManager.hpp"
 #include "../bell/BellPlayer.hpp"
 #include "../config/ConfigManager.hpp"
-#include "../config/shared/actions/ConfigActions.hpp"
 #include "../config/shared/animation/AnimationTree.hpp"
 #include "../config/shared/inotify/ConfigWatcher.hpp"
 #include "../config/shared/monitor/MonitorRuleManager.hpp"
@@ -66,6 +65,7 @@
 #include "../state/workspace/State.hpp"
 #include "../token/TokenManager.hpp"
 #include "../xwayland/XWayland.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
 
 #include <cstdlib>
 
@@ -127,7 +127,6 @@ using PriorityStage = CManagerStage<SEmptyManagerStage,                         
                                     SManaged<&Config::watcher>,                       //
                                     SManaged<&Config::workspaceRuleMgr>,              //
                                     SManaged<&Config::monitorRuleMgr>,                //
-                                    SManaged<&Config::Actions::state>,                //
                                     SManaged<&Config::animationTree>,                 //
                                     SManaged<&Config::Supplementary::refresher>,      //
                                     SManaged<&Layout::Supplementary::algoMatcher>,    //
@@ -163,6 +162,7 @@ using PriorityStage = CManagerStage<SEmptyManagerStage,                         
 using NormalStage = CManagerStage<PriorityStage,                                  //
                                   SManaged<&Render::GL::gl>,                      //
                                   SManaged<&Render::renderer, SRendererFactory>,  //
+                                  SManaged<&Pointer::Cursor::visibility>,         //
                                   SManaged<&PROTO::mgr>,                          //
                                   SManaged<&Seat::mgr>,                           //
                                   SManaged<&SessionLock::mgr>,                    //

@@ -1,7 +1,7 @@
 #include "TitleBar.hpp"
 #include "DecorStyle.hpp"
 
-#include "../../../config/shared/actions/ConfigActions.hpp"
+#include "../../../actions/Actions.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/state/ViewHitTester.hpp"
 #include "../../../desktop/state/ViewState.hpp"
@@ -25,12 +25,12 @@ using namespace TitleBarDecor;
 namespace {
     void toggleMaximize(PHLWINDOW window) {
         if (window)
-            (void)Config::Actions::fullscreenWindow(Fullscreen::FSMODE_MAXIMIZED, true, window);
+            (void)Actions::fullscreenWindow(Fullscreen::FSMODE_MAXIMIZED, true, window);
     }
 
     void minimizeWindow(PHLWINDOW window) {
         if (window)
-            (void)Config::Actions::minimizeWindow(Config::Actions::TOGGLE_ACTION_ENABLE, window);
+            (void)Actions::minimizeWindow(Actions::TOGGLE_ACTION_ENABLE, window);
     }
 
     void animate(PHLWINDOW window) {
@@ -363,7 +363,7 @@ void CTitleBar::act(int button) {
     if (!w)
         return;
     switch (button) {
-        case 0: (void)Config::Actions::closeWindow(w); break;
+        case 0: (void)Actions::closeWindow(w); break;
         case 1: minimizeWindow(w); break;
         case 2: toggleMaximize(w); break;
     }

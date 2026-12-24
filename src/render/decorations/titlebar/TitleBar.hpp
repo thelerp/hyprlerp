@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../IHyprWindowDecoration.hpp"
+#include "../../../helpers/math/CornerRadii.hpp"
+#include "../../../helpers/math/Math.hpp"
 #include "../../Texture.hpp"
 #include "../../../devices/IPointer.hpp"
 #include "../../../event/EventBus.hpp"

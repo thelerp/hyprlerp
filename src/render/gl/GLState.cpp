@@ -361,12 +361,6 @@ void CHyprOpenGLImpl::destroyMonitorResources(PHLMONITORREF pMonitor) {
 
     Render::GL::gl()->m_gpuTimer.destroyMonitor(pMonitor);
 
-    auto TEXIT = Render::GL::gl()->m_monitorBGFBs.find(pMonitor);
-    if (TEXIT != Render::GL::gl()->m_monitorBGFBs.end()) {
-        TEXIT->second.reset();
-        Render::GL::gl()->m_monitorBGFBs.erase(TEXIT);
-    }
-
     releaseLiquidScratchFBs(*Render::GL::gl());
 
     if (pMonitor)

@@ -1,4 +1,5 @@
 #include "SessionLockManager.hpp"
+#include "../output/Damage.hpp"
 #include "../Compositor.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../ipc/s2/S2.hpp"
@@ -173,11 +174,11 @@ void CSessionLockManager::clearActiveInputForLock() {
         Seat::mgr()->setGrab(nullptr);
     if (Desktop::focusState())
         Desktop::focusState()->rawSurfaceFocus(nullptr);
-    if (Seat::mgr() && Seat::mgr()->m_state.pointerFocus && Input::mgr())
+    if (Seat::mgr() && Seat::mgr()->state().pointerFocus && Input::mgr())
         Seat::mgr()->setPointerFocus(nullptr, {});
     if (Render::renderer() && State::monitorState()) {
         for (auto const& m : State::monitorState()->monitors())
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
     }
 }
 

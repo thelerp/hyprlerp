@@ -166,7 +166,7 @@ namespace {
 
             Event::bus()                             = makeUnique<Event::CEventBus>();
             Desktop::windowState()                   = makeUnique<Desktop::CWindowState>();
-            Desktop::focusState()                    = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()                    = makeUnique<Desktop::CFocusState>();
             State::monitorState()                    = makeUnique<State::CMonitorStateTracker>();
             State::Workspace::state()                = makeUnique<State::Workspace::CState>();
             Fullscreen::controller()                 = makeUnique<Fullscreen::CFullscreenController>();
@@ -196,8 +196,6 @@ namespace {
 
             m_stats            = makeShared<SMockBlurPoolStats>();
             Render::renderer() = makeUnique<CPoolMockRenderer>(m_stats);
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             m_monitor                    = makeShared<Monitor::CMonitor>(makeShared<CPoolTestOutput>());
             m_monitor->m_self            = m_monitor;
@@ -249,7 +247,7 @@ namespace {
         UP<IPC::Socket2::CSocket2>                                 m_previousSocket2;
         UP<Render::IHyprRenderer>                                  m_previousRenderer;
         UP<Desktop::CWindowState>                                  m_previousWindows;
-        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::CConfigWatcher>                                 m_previousWatcher;
         UP<Config::IConfigManager>                                 m_previousConfig;

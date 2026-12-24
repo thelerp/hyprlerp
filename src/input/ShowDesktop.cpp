@@ -1,4 +1,5 @@
 #include "ShowDesktop.hpp"
+#include "../output/Damage.hpp"
 
 #include "../Compositor.hpp"
 #include "../desktop/DockOcclusion.hpp"
@@ -196,7 +197,7 @@ void CShowDesktopController::applyPositions(bool toEdge, bool warp, float t) {
         if (!w || !w->mapped() || w->isMinimized())
             continue;
 
-        Render::renderer()->damageWindow(w);
+        Monitor::Damage::window(w);
         const auto target = warp ? lerpVec(entry.origPos, entry.edgePos, t) : (toEdge ? entry.edgePos : entry.origPos);
         if (warp)
             w->positionAnimation()->setValueAndWarp(target);
@@ -204,7 +205,7 @@ void CShowDesktopController::applyPositions(bool toEdge, bool warp, float t) {
             *w->positionAnimation() = target;
 
         Render::decorationPositioner()->onWindowUpdate(w);
-        Render::renderer()->damageWindow(w);
+        Monitor::Damage::window(w);
     }
 }
 

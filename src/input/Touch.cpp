@@ -1,10 +1,10 @@
 #include "InputManager.hpp"
 #include "../sessionLock/SessionLockManager.hpp"
 #include "../protocols/SessionLock.hpp"
-#include "../Compositor.hpp"
 #include "../desktop/view/LayerSurface.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../config/ConfigValue.hpp"
+#include "../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../output/Monitor.hpp"
 #include "../state/MonitorState.hpp"
 #include "../devices/ITouch.hpp"
@@ -13,6 +13,8 @@
 #include "../protocols/core/DataDevice.hpp"
 #include "debug/log/Logger.hpp"
 #include "UnifiedWorkspaceSwipeGesture.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../desktop/state/ViewState.hpp"
 
 using namespace Input;
 
@@ -24,10 +26,9 @@ void CInputManager::cancelActiveTouch() {
             Input::workspaceSwipe()->cancel();
     }
 
-    if (Seat::mgr() && (m_touchData.touchFocusSurface || Seat::mgr()->m_state.touchFocusResource)) {
+    if (Seat::mgr() && (m_touchData.touchFocusSurface || Seat::mgr()->state().touchFocusResource)) {
         Seat::mgr()->sendTouchCancel();
-        Seat::mgr()->m_state.touchFocus.reset();
-        Seat::mgr()->m_state.touchFocusResource.reset();
+        Seat::mgr()->forgetTouchFocus();
     }
 
     m_touchData.consumedTouches.clear();
@@ -40,13 +41,11 @@ void CInputManager::cancelActiveTouch() {
 void CInputManager::onTouchDown(ITouch::SDownEvent e) {
     m_lastInputTouch = true;
 
-    static auto PSWIPETOUCH  = CConfigValue<Config::BOOL>("gestures:workspace_swipe_touch");
-    static auto PGAPSOUTDATA = CConfigValue<Config::IComplexConfigValue>("general:gaps_out");
-    auto* const PGAPSOUT     = sc<Config::CCssGapData*>((PGAPSOUTDATA.ptr()));
-    // TODO: WORKSPACERULE.gapsOut.value_or()
-    auto                 gapsOut     = *PGAPSOUT;
-    static auto          PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
-    static auto          PSWIPEINVR  = CConfigValue<Config::BOOL>("gestures:workspace_swipe_touch_invert");
+    static auto          PSWIPETOUCH  = CConfigValue<Config::BOOL>("gestures:workspace_swipe_touch");
+    static auto          PGAPSOUTDATA = CConfigValue<Config::IComplexConfigValue>("general:gaps_out");
+    auto* const          PGAPSOUT     = sc<Config::CCssGapData*>(PGAPSOUTDATA.ptr());
+    static auto          PBORDERSIZE  = CConfigValue<Config::INTEGER>("general:border_size");
+    static auto          PSWIPEINVR   = CConfigValue<Config::BOOL>("gestures:workspace_swipe_touch_invert");
 
     Event::SCallbackInfo info;
     Event::bus()->m_events.input.touch.down.emit(e, info);
@@ -72,11 +71,15 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
 
     PMONITOR = PMONITOR ? PMONITOR : Desktop::focusState()->monitor();
 
-    if (!PMONITOR || !PMONITOR->m_activeWorkspace || PMONITOR->m_size.x <= 0 || PMONITOR->m_size.y <= 0)
+    if (!PMONITOR || !PMONITOR->getCurrentWorkspace() || PMONITOR->m_size.x <= 0 || PMONITOR->m_size.y <= 0)
         return;
 
     if (PMONITOR != Desktop::focusState()->monitor())
         Desktop::focusState()->rawMonitorFocus(PMONITOR);
+
+    const auto PWORKSPACE = PMONITOR->getCurrentWorkspace();
+
+    const auto gapsOut = Config::workspaceRuleMgr()->getWorkspaceRuleFor(PWORKSPACE)->m_gapsOut.value_or(*PGAPSOUT);
 
     const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
 
@@ -93,7 +96,6 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
 
     // TODO: Don't swipe if you touched a floating window.
     if (*PSWIPETOUCH && (m_foundLSToFocus.expired() || m_foundLSToFocus->m_layer <= 1) && !SessionLock::mgr()->isSessionLocked()) {
-        const auto   PWORKSPACE  = PMONITOR->m_activeWorkspace;
         const auto   STYLE       = PWORKSPACE->m_renderOffset->getStyle();
         const bool   VERTANIMS   = STYLE == "slidevert" || STYLE.starts_with("slidefadevert");
         const double TARGETLEFT  = ((VERTANIMS ? gapsOut.m_top : gapsOut.m_left) + *PBORDERSIZE) / (VERTANIMS ? PMONITOR->m_size.y : PMONITOR->m_size.x);
@@ -234,8 +236,7 @@ void CInputManager::onTouchCancel(ITouch::SCancelEvent e, SP<ITouch> device) {
     if (m_touchData.touchFocusSurface) {
         if (Seat::mgr()) {
             Seat::mgr()->sendTouchCancel();
-            Seat::mgr()->m_state.touchFocus.reset();
-            Seat::mgr()->m_state.touchFocusResource.reset();
+            Seat::mgr()->forgetTouchFocus();
         }
         m_touchData.touchFocusLockSurface.reset();
         m_touchData.touchFocusWindow.reset();

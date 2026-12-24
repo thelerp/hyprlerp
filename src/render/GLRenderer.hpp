@@ -2,7 +2,7 @@
 
 #include "Renderer.hpp"
 #include "blur/Provider.hpp"
-#include "render/ElementRenderer.hpp"
+#include "ElementRenderer.hpp"
 
 #include <array>
 

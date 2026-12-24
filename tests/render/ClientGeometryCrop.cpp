@@ -156,8 +156,6 @@ namespace {
             Layout::mgr()           = makeUnique<Layout::CLayoutManager>();
             m_renderer              = new CCropTestRenderer();
             Render::renderer()      = UP<IHyprRenderer>(m_renderer);
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation  = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "crop-test-presentation");
             PROTO::compositor    = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "crop-test-compositor");

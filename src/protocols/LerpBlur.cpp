@@ -1,4 +1,5 @@
 #include "LerpBlur.hpp"
+#include "../output/Damage.hpp"
 #include "SecurityContext.hpp"
 #include "../desktop/view/WLSurface.hpp"
 #include "../desktop/view/window/Window.hpp"
@@ -244,12 +245,12 @@ void CLerpBlurSurface::applyCommitted() {
             }
             if (hadCornerRadii && isMainWin) {
                 if (Render::renderer())
-                    Render::renderer()->damageWindow(window, true);
+                    Monitor::Damage::window(window, true);
                 if (window->mapped())
                     window->presentation().updateDecorations();
             } else if (Render::renderer()) {
                 if (auto box = hlSurface->getSurfaceBoxGlobal(); box.has_value())
-                    Render::renderer()->damageBox(*box);
+                    Monitor::Damage::box(*box);
             }
         }
         if (m_proto)
@@ -348,7 +349,7 @@ void CLerpBlurSurface::applyCommitted() {
     if (cornersChanged) {
         if (auto window = Desktop::View::CWindow::fromView(hlSurface->view()); window && window->wlSurface() == hlSurface) {
             if (Render::renderer()) {
-                Render::renderer()->damageWindow(window, true);
+                Monitor::Damage::window(window, true);
                 damagedWindow = true;
             }
             if (window->mapped())
@@ -371,9 +372,9 @@ void CLerpBlurSurface::applyCommitted() {
                         dmg.add(b);
                 }
                 if (!dmg.empty())
-                    Render::renderer()->damageRegion(dmg);
+                    Monitor::Damage::region(dmg);
             } else {
-                Render::renderer()->damageBox(*box);
+                Monitor::Damage::box(*box);
             }
         }
     }

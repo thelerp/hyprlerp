@@ -3,7 +3,7 @@
 #include <config/ConfigValue.hpp>
 #include <config/lua/ConfigManager.hpp>
 #include <config/lua/bindings/LuaBindingsInternal.hpp>
-#include <config/shared/actions/ConfigActions.hpp>
+#include <actions/Actions.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <desktop/state/FocusState.hpp>
 #include <event/EventBus.hpp>
@@ -210,7 +210,7 @@ namespace {
             Event::bus()                      = makeUnique<Event::CEventBus>();
             m_prevMonState                    = std::move(State::monitorState());
             State::monitorState()             = makeUnique<State::CMonitorStateTracker>();
-            Desktop::focusState()             = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()             = makeUnique<Desktop::CFocusState>();
             Core::compositor()                = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay   = m_display.get();
             Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
@@ -268,7 +268,7 @@ namespace {
         UP<Event::CEventBus>                                       m_prevEventBus;
         UP<Config::CConfigWatcher>                                 m_prevWatcher;
         UP<Config::IConfigManager>                                 m_prevConfig;
-        SP<Desktop::CFocusState>                                   m_prevFocusState;
+        UP<Desktop::CFocusState>                                   m_prevFocusState;
         UP<State::CMonitorStateTracker>                            m_prevMonState;
         UP<Core::CCompositor>                                      m_prevCompositor;
         UP<Seat::CSeatManager>                                     m_prevSeatMgr;
@@ -892,7 +892,7 @@ namespace {
 
         // `dispatch locksession` while already locked is an idempotent "ok".
         EXPECT_EQ(sock1.invoke("dispatch locksession"), "ok");
-        EXPECT_TRUE(Config::Actions::lockSession().has_value());
+        EXPECT_TRUE(Actions::lockSession().has_value());
 
         // Unlock emits sessionlock>>0 and updates `hyprctl locked`.
         ASSERT_NO_FATAL_FAILURE(sendWire(locker.sock.get(), 3, 2)); // unlock_and_destroy

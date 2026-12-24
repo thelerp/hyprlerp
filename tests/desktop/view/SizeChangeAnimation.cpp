@@ -238,7 +238,7 @@ namespace {
 
             Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
             Desktop::fadingOutState()              = makeUnique<Desktop::CFadingOutState>();
-            Desktop::focusState()                  = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()                  = makeUnique<Desktop::CFocusState>();
             Fullscreen::controller()               = makeUnique<Fullscreen::CFullscreenController>();
             Core::compositor()                     = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay        = m_display.get();
@@ -263,8 +263,6 @@ namespace {
             Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
             m_renderer                     = new CSizeChangeTestRenderer();
             Render::renderer()             = UP<IHyprRenderer>(m_renderer);
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "sc-anim-pres");
             PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "sc-anim-comp");
@@ -460,7 +458,7 @@ namespace {
         UP<Render::CDecorationPositioner>                          m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
         UP<Desktop::CFadingOutState>                               m_previousFadingOut;
-        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Fullscreen::CFullscreenController>                      m_previousFullscreen;
         UP<State::CMonitorStateTracker>                            m_previousMonitors;
         UP<Event::CEventBus>                                       m_previousEventBus;

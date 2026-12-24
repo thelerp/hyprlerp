@@ -12,6 +12,7 @@
 #include "../Renderer.hpp"
 #include "../WindowRenderPresentation.hpp"
 #include "../OpenGL.hpp"
+#include "../../output/Damage.hpp"
 
 CHyprInnerGlowDecoration::CHyprInnerGlowDecoration(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow), m_window(pWindow) {
     ;
@@ -101,7 +102,7 @@ void CHyprInnerGlowDecoration::damageEntire() {
     if (windowBox.width > 2.0 * inset && windowBox.height > 2.0 * inset)
         glowRegion.subtract(windowBox.copy().expand(-inset));
 
-    Render::renderer()->damageRegion(glowRegion);
+    Monitor::Damage::region(glowRegion);
 }
 
 void CHyprInnerGlowDecoration::updateWindow(PHLWINDOW pWindow) {

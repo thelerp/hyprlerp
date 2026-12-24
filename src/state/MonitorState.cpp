@@ -3,7 +3,6 @@
 
 #include "../event/EventBus.hpp"
 #include "../output/Monitor.hpp"
-#include "../render/Renderer.hpp"
 #include "../config/shared/monitor/MonitorRuleManager.hpp"
 #include "../protocols/ColorManagement.hpp"
 #include "../output/MonitorFrameScheduler.hpp"
@@ -11,6 +10,8 @@
 #include "../input/InputManager.hpp"
 #include "../pointer/PointerManager.hpp"
 #include "../pointer/PointerController.hpp"
+#include "../output/Damage.hpp"
+#include "../config/ConfigValue.hpp"
 
 #include <unordered_set>
 
@@ -124,9 +125,6 @@ void CMonitorStateTracker::add(PHLMONITOR mon) {
 
     // ready to process if we have a real monitor
 
-    if ((!Render::renderer()->m_mostHzMonitor || mon->m_refreshRate > Render::renderer()->m_mostHzMonitor->m_refreshRate) && mon->m_enabled)
-        Render::renderer()->m_mostHzMonitor = mon;
-
     Config::monitorRuleMgr()->scheduleReload();
 
     mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEW_MONITOR);
@@ -135,7 +133,7 @@ void CMonitorStateTracker::add(PHLMONITOR mon) {
 
     mon->updateSurfaceScaleTransformDetails();
 
-    Render::renderer()->damageMonitor(mon);
+    Monitor::Damage::monitor(mon);
     mon->m_frameScheduler->onFrame();
 
     if (PROTO::colorManagement && Core::compositor()->shouldChangePreferredImageDescription()) {
@@ -153,6 +151,17 @@ void CMonitorStateTracker::remove(PHLMONITOR mon) {
     std::erase(m_monitors, mon);
 
     Event::bus()->m_events.monitor.destroyMon.emit(mon);
+}
+
+PHLMONITOR CMonitorStateTracker::mostHzMonitor() const {
+    PHLMONITOR mostHz;
+
+    for (const auto& m : m_monitors) {
+        if (!mostHz || m->m_refreshRate > mostHz->m_refreshRate)
+            mostHz = m;
+    }
+
+    return mostHz;
 }
 
 void CMonitorStateTracker::finish() {

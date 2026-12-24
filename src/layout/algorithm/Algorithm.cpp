@@ -12,10 +12,10 @@
 #include "../../fullscreen/FullscreenController.hpp"
 #include "../../ipc/s2/S2.hpp"
 #include "../../output/Monitor.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../workspace/HLWorkspace.hpp"
 
 #include "../../debug/log/Logger.hpp"
+#include "../../output/Damage.hpp"
 
 using namespace Layout;
 
@@ -196,13 +196,13 @@ SP<CSpace> CAlgorithm::space() const {
 void CAlgorithm::setFloating(SP<ITarget> target, bool floating, bool reposition) {
     removeTarget(target);
 
-    Render::renderer()->damageWindow(target->window());
+    Monitor::Damage::window(target->window());
 
     target->setFloating(floating);
 
     moveTarget(target, std::nullopt, reposition);
 
-    Render::renderer()->damageWindow(target->window());
+    Monitor::Damage::window(target->window());
 }
 
 void CAlgorithm::setTargetMinimized(SP<ITarget> target, bool minimized) {

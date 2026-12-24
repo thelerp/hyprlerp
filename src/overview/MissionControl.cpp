@@ -1,4 +1,6 @@
 #include "MissionControl.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
+#include "../output/Damage.hpp"
 
 #include "../animation/AnimationManager.hpp"
 #include "../config/shared/animation/AnimationTree.hpp"
@@ -322,7 +324,7 @@ void CMissionControl::close(bool refocus) {
     if (!m_lastCursorShape.empty()) {
         m_lastCursorShape.clear();
         if (Render::renderer())
-            Render::renderer()->setCursorFromName("default");
+            Pointer::Cursor::visibility()->requestFromName("default");
     }
 
     if (m_progress) {
@@ -429,7 +431,7 @@ void CMissionControl::damageWindowSurface(const PHLWINDOW& window) const {
         return;
     rg.intersect(CBox{0.0, 0.0, mon->m_size.x, mon->m_size.y});
     rg.translate(mon->m_position);
-    Render::renderer()->damageRegion(rg);
+    Monitor::Damage::region(rg);
 }
 
 void CMissionControl::activateCard(size_t idx) {
@@ -516,7 +518,7 @@ void CMissionControl::damageActiveMonitor() {
     if (!Render::renderer())
         return;
     if (const auto mon = m_monitor.lock())
-        Render::renderer()->damageMonitor(mon);
+        Monitor::Damage::monitor(mon);
 }
 
 CRegion CMissionControl::computeAnimDamageRegion(const PHLMONITOR& mon, double rawP) const {
@@ -581,7 +583,7 @@ void CMissionControl::damageAnimationStep() {
 
     CRegion cur = computeAnimDamageRegion(mon, currentProgress());
     if (!m_hasPrevAnimDamage) {
-        Render::renderer()->damageMonitor(mon);
+        Monitor::Damage::monitor(mon);
         m_prevAnimDamage    = std::move(cur);
         m_hasPrevAnimDamage = true;
         return;
@@ -589,7 +591,7 @@ void CMissionControl::damageAnimationStep() {
 
     CRegion dmg = m_prevAnimDamage;
     dmg.add(cur);
-    Render::renderer()->damageRegion(dmg);
+    Monitor::Damage::region(dmg);
     m_prevAnimDamage = std::move(cur);
 }
 

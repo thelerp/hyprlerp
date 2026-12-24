@@ -5,7 +5,6 @@
 #include "../transformer/Transformer.hpp"
 #include <algorithm>
 #include <ranges>
-#include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/view/WLSurface.hpp"
 #include "../../seat/SeatManager.hpp"
@@ -35,6 +34,8 @@
 #include "../decorations/CHyprInnerGlowDecoration.hpp"
 #include "macros.hpp"
 #include <cmath>
+#include "../../desktop/view/window/Window.hpp"
+#include "../../output/Damage.hpp"
 
 using namespace Render;
 
@@ -1097,7 +1098,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         if (!ctx.readOnlyEffects())
             EventLoop::mgr()->doLater([] {
                 for (auto& m : State::monitorState()->monitors()) {
-                    Render::renderer()->damageMonitor(m);
+                    Monitor::Damage::monitor(m);
                 }
             });
     }
@@ -1158,14 +1159,14 @@ void CRenderPass::renderDebugData(CRenderContext& ctx) {
         offsets[surface.get()] += texture->m_size.y;
     };
 
-    renderHLSurface(m_debugData.keyboardFocusText, Seat::mgr()->m_state.keyboardFocus.lock(), Colors::PURPLE.modifyA(0.1F));
-    renderHLSurface(m_debugData.pointerFocusText, Seat::mgr()->m_state.pointerFocus.lock(), Colors::ORANGE.modifyA(0.1F));
+    renderHLSurface(m_debugData.keyboardFocusText, Seat::mgr()->state().keyboardFocus.lock(), Colors::PURPLE.modifyA(0.1F));
+    renderHLSurface(m_debugData.pointerFocusText, Seat::mgr()->state().pointerFocus.lock(), Colors::ORANGE.modifyA(0.1F));
     if (Desktop::focusState()->window())
         renderHLSurface(m_debugData.lastWindowText, Desktop::focusState()->window()->wlSurface()->resource(), Colors::LIGHT_BLUE.modifyA(0.1F));
 
-    if (Seat::mgr()->m_state.pointerFocus) {
-        if (Seat::mgr()->m_state.pointerFocus->m_current.effectiveInputRegion().getExtents().size() != Seat::mgr()->m_state.pointerFocus->m_current.size) {
-            auto hlSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
+    if (Seat::mgr()->state().pointerFocus) {
+        if (Seat::mgr()->state().pointerFocus->m_current.effectiveInputRegion().getExtents().size() != Seat::mgr()->state().pointerFocus->m_current.size) {
+            auto hlSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->state().pointerFocus.lock());
             if (hlSurface) {
                 auto BOX = hlSurface->getSurfaceBoxGlobal();
                 if (BOX) {

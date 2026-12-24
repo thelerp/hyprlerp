@@ -1,11 +1,12 @@
 #include "DecorManager.hpp"
+#include "../../../output/Damage.hpp"
 #include "AppColor.hpp"
 #include "DecorStyle.hpp"
 #include "DockTargets.hpp"
 #include "TitleBar.hpp"
 #include "WindowMotion.hpp"
 
-#include "../../../config/shared/actions/ConfigActions.hpp"
+#include "../../../actions/Actions.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/state/WindowState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
@@ -114,7 +115,7 @@ namespace TitleBarDecor {
             if (const auto BAR = CTitleBar::of(window)) {
                 window->presentation().removeDecoration(BAR);
                 if (Render::renderer() && window->mapped())
-                    Render::renderer()->damageWindow(window);
+                    Monitor::Damage::window(window);
             }
             std::erase_if(g_state->decorated, [&window](const auto& ref) {
                 const auto W = ref.lock();
@@ -337,7 +338,7 @@ namespace TitleBarDecor {
 
     int luaToggleMaximize(lua_State* L) {
         if (const auto w = windowFromArg(L))
-            (void)Config::Actions::fullscreenWindow(Fullscreen::FSMODE_MAXIMIZED, true, w);
+            (void)Actions::fullscreenWindow(Fullscreen::FSMODE_MAXIMIZED, true, w);
         return 0;
     }
 

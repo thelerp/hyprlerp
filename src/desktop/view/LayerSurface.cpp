@@ -4,7 +4,6 @@
 #include "../state/FadingOutState.hpp"
 #include "../state/LayerState.hpp"
 #include "../state/LayerFadeout.hpp"
-#include "../../Compositor.hpp"
 #include "../../protocols/LayerShell.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../seat/SeatManager.hpp"
@@ -21,6 +20,8 @@
 #include "../../state/MonitorState.hpp"
 #include "popup/WaylandPopupBackend.hpp"
 #include "Popup.hpp"
+#include "../../output/Damage.hpp"
+#include "LayerArrangement.hpp"
 
 using namespace Desktop;
 using namespace Desktop::View;
@@ -74,7 +75,7 @@ PHLLS CLayerSurface::fromView(SP<IView> v) {
 void CLayerSurface::registerCallbacks() {
     m_alpha.get(LS_ALPHA_FADE)->setUpdateCallback([this](auto) {
         if (m_ruleApplicator->dimAround().valueOrDefault() && m_monitor)
-            Render::renderer()->damageMonitor(m_monitor.lock());
+            Monitor::Damage::monitor(m_monitor.lock());
     });
 }
 
@@ -154,14 +155,15 @@ void CLayerSurface::onDestroy() {
 
     // rearrange to fix the reserved areas
     if (PMONITOR) {
-        Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
+        Desktop::View::arrangeLayersForMonitor(PMONITOR->m_id);
+        PMONITOR->m_scheduledRecalc = true;
 
         // and damage
         if (m_lastCommitDamageBox)
-            Render::renderer()->damageBox(*m_lastCommitDamageBox);
+            Monitor::Damage::box(*m_lastCommitDamageBox);
         else {
             CBox geomFixed = {m_geometry.x + PMONITOR->m_position.x, m_geometry.y + PMONITOR->m_position.y, m_geometry.width, m_geometry.height};
-            Render::renderer()->damageBox(geomFixed);
+            Monitor::Damage::box(geomFixed);
         }
     }
 
@@ -211,14 +213,16 @@ void CLayerSurface::onMap() {
     else
         m_flags &= ~LAYER_FLAG_ABOVE_FULLSCREEN;
 
-    Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
+    PMONITOR->m_scheduledRecalc = true;
+
+    Desktop::View::arrangeLayersForMonitor(PMONITOR->m_id);
 
     m_wlSurface->resource()->enter(PMONITOR->m_self.lock());
 
     const bool KEYBOARD_EXCLUSIVE = m_layerSurface->m_current.keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
 
     if (KEYBOARD_EXCLUSIVE)
-        Input::mgr()->m_exclusiveKeyboardLSes.push_back(m_self);
+        Input::mgr()->addExclusiveKeyboardLayer(m_self);
 
     const bool GRABS_KEYBOARD = KEYBOARD_EXCLUSIVE ||
         (m_layerSurface->m_current.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE &&
@@ -241,11 +245,11 @@ void CLayerSurface::onMap() {
     if (const auto inputDmg = computeInputDamageBox(m_geometry)) {
         m_lastCommitDamageBox = inputDmg;
         m_commitDamageClip    = inputDmg;
-        Render::renderer()->damageBox(*inputDmg);
+        Monitor::Damage::box(*inputDmg);
     } else if (!(m_ruleApplicator && Desktop::Rule::BlurEffects::layerBlurInputRegion(m_ruleApplicator.get()) && m_layerSurface && m_layerSurface->m_surface &&
                  !m_layerSurface->m_surface->m_current.inputIsInfinite && m_layerSurface->m_surface->m_current.input.empty())) {
         CBox geomFixed = {m_geometry.x + PMONITOR->m_position.x, m_geometry.y + PMONITOR->m_position.y, m_geometry.width, m_geometry.height};
-        Render::renderer()->damageBox(geomFixed);
+        Monitor::Damage::box(geomFixed);
     }
 
     m_realPosition->setConfig(Config::animationTree()->getAnimationPropertyConfig("layersIn"));
@@ -268,7 +272,7 @@ void CLayerSurface::onUnmap() {
     IPC::Socket2::sock()->postEvent({.event = "closelayer", .data = m_layerSurface->m_layerNamespace});
     Event::bus()->m_events.layer.closed.emit(m_self.lock());
 
-    std::erase_if(Input::mgr()->m_exclusiveKeyboardLSes, [this](const auto& other) { return !other || other == m_self; });
+    Input::mgr()->removeExclusiveKeyboardLayer(m_self);
 
     if (!m_monitor) {
         LOG(Log::WARN, "Layersurface unmapping on invalid monitor (removed?) ignoring.");
@@ -310,7 +314,7 @@ void CLayerSurface::onUnmap() {
 
     const auto PMONITOR = m_monitor.lock();
 
-    const bool WASLASTFOCUS = Seat::mgr()->m_state.keyboardFocus == m_wlSurface->resource() || Seat::mgr()->m_state.pointerFocus == m_wlSurface->resource();
+    const bool WASLASTFOCUS = Seat::mgr()->state().keyboardFocus == m_wlSurface->resource() || Seat::mgr()->state().pointerFocus == m_wlSurface->resource();
 
     if (!PMONITOR)
         return;
@@ -325,19 +329,19 @@ void CLayerSurface::onUnmap() {
         Seat::mgr()->setKeyboardFocus(Desktop::focusState()->surface());
 
     if (prevInputDamage) {
-        Render::renderer()->damageBox(*prevInputDamage);
+        Monitor::Damage::box(*prevInputDamage);
     } else {
         CBox geomFixed = {m_geometry.x + PMONITOR->m_position.x, m_geometry.y + PMONITOR->m_position.y, m_geometry.width, m_geometry.height};
-        Render::renderer()->damageBox(geomFixed);
+        Monitor::Damage::box(geomFixed);
 
         geomFixed = {m_geometry.x + sc<int>(PMONITOR->m_position.x), m_geometry.y + sc<int>(PMONITOR->m_position.y), sc<int>(m_layerSurface->m_surface->m_current.size.x),
                      sc<int>(m_layerSurface->m_surface->m_current.size.y)};
-        Render::renderer()->damageBox(geomFixed);
+        Monitor::Damage::box(geomFixed);
     }
 
     Input::mgr()->simulateMouseMovement();
 
-    Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
+    Desktop::View::arrangeLayersForMonitor(PMONITOR->m_id);
 }
 
 namespace {
@@ -415,7 +419,7 @@ void CLayerSurface::onCommit() {
         // we're re-mapping if this is the case
         if (m_layerSurface->m_surface && !m_layerSurface->m_surface->m_current.texture) {
             m_geometry = {};
-            Render::renderer()->arrangeLayersForMonitor(monitorID());
+            Desktop::View::arrangeLayersForMonitor(monitorID());
         }
 
         return;
@@ -458,11 +462,11 @@ void CLayerSurface::onCommit() {
         m_commitDamageClip = damage;
         // Keep the union until a buffer commit arrives so an input-region shrink does not clip the next frame's clear.
         m_lastCommitDamageBox = bufferChanged ? inputDamage : std::optional<CBox>{damage};
-        Render::renderer()->damageBox(damage);
+        Monitor::Damage::box(damage);
     } else {
         m_commitDamageClip.reset();
         m_lastCommitDamageBox.reset();
-        Render::renderer()->damageBox(geomFixed);
+        Monitor::Damage::box(geomFixed);
     }
 
     if (m_layerSurface->m_current.committed != 0) {
@@ -495,11 +499,13 @@ void CLayerSurface::onCommit() {
             if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
                 PMONITOR->m_blurFBDirty = true; // so that blur is recalc'd
 
-            if (Seat::mgr()->m_state.pointerFocus == m_wlSurface->resource())
+            if (Seat::mgr()->state().pointerFocus == m_wlSurface->resource())
                 Input::mgr()->simulateMouseMovement();
         }
 
-        Render::renderer()->arrangeLayersForMonitor(PMONITOR->m_id);
+        Desktop::View::arrangeLayersForMonitor(PMONITOR->m_id);
+
+        PMONITOR->m_scheduledRecalc = true;
     } else {
         m_position = Vector2D(m_geometry.x, m_geometry.y);
 
@@ -529,12 +535,12 @@ void CLayerSurface::onCommit() {
     if (m_mapped && (m_layerSurface->m_current.committed & CLayerShellResource::eCommittedState::STATE_KEYBOARD_INTERACTIVITY)) {
         bool WASLASTFOCUS = false;
         m_layerSurface->m_surface->breadthfirst(
-            [&WASLASTFOCUS](SP<CWLSurfaceResource> surf, const Vector2D& offset, void* data) { WASLASTFOCUS = WASLASTFOCUS || Seat::mgr()->m_state.keyboardFocus == surf; },
+            [&WASLASTFOCUS](SP<CWLSurfaceResource> surf, const Vector2D& offset, void* data) { WASLASTFOCUS = WASLASTFOCUS || Seat::mgr()->state().keyboardFocus == surf; },
             nullptr);
         if (!WASLASTFOCUS && popupHead()) {
             popupHead()->breadthfirst(
                 [&WASLASTFOCUS](WP<Desktop::View::CPopup> popup, void* data) {
-                    WASLASTFOCUS = WASLASTFOCUS || (popup->wlSurface() && Seat::mgr()->m_state.keyboardFocus == popup->wlSurface()->resource());
+                    WASLASTFOCUS = WASLASTFOCUS || (popup->wlSurface() && Seat::mgr()->state().keyboardFocus == popup->wlSurface()->resource());
                 },
                 nullptr);
         }
@@ -542,9 +548,9 @@ void CLayerSurface::onCommit() {
         const bool KEYBOARD_EXCLUSIVE     = m_layerSurface->m_current.keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
 
         if (!WAS_KEYBOARD_EXCLUSIVE && KEYBOARD_EXCLUSIVE)
-            Input::mgr()->m_exclusiveKeyboardLSes.push_back(m_self);
+            Input::mgr()->addExclusiveKeyboardLayer(m_self);
         else if (WAS_KEYBOARD_EXCLUSIVE && !KEYBOARD_EXCLUSIVE)
-            std::erase_if(Input::mgr()->m_exclusiveKeyboardLSes, [this](const auto& other) { return !other || other == m_self; });
+            Input::mgr()->removeExclusiveKeyboardLayer(m_self);
 
         // if the surface was focused and interactive but now isn't, refocus
         if (WASLASTFOCUS && m_layerSurface->m_current.keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
@@ -564,7 +570,7 @@ void CLayerSurface::onCommit() {
 
     m_keyboardInteractivity = m_layerSurface->m_current.keyboardInteractivity;
 
-    Render::renderer()->damageSurface(m_wlSurface->resource(), m_position.x, m_position.y);
+    Monitor::Damage::surface(m_wlSurface->resource(), m_position.x, m_position.y);
     m_commitDamageClip.reset();
 
     updateSurfaceScaleTransformDetails();
@@ -576,7 +582,7 @@ void CLayerSurface::takeKeyboardFocus() {
 
     // Release the old pointer focus so native constraints and confine_pointer rules cannot
     // prevent the subsequent mouse movement from hit-testing the layer.
-    if (Seat::mgr()->m_state.keyboardFocus == m_wlSurface->resource() && Seat::mgr()->m_state.pointerFocus != m_wlSurface->resource())
+    if (Seat::mgr()->state().keyboardFocus == m_wlSurface->resource() && Seat::mgr()->state().pointerFocus != m_wlSurface->resource())
         Seat::mgr()->setPointerFocus(nullptr, {});
 }
 

@@ -5,7 +5,6 @@
 #include "../../../input/InputManager.hpp"
 #include "../../../render/Renderer.hpp"
 #include "../../../render/decorations/CHyprGroupBarDecoration.hpp"
-#include "../../../Compositor.hpp"
 #include "../../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../layout/space/Space.hpp"
@@ -18,6 +17,9 @@
 #include "../../shared/monitor/MonitorRuleManager.hpp"
 #include "../../shared/inotify/ConfigWatcher.hpp"
 #include "../../../event/EventBus.hpp"
+#include "../../../desktop/view/window/Window.hpp"
+#include "../../../desktop/state/WindowState.hpp"
+#include "../../../output/Damage.hpp"
 #include <algorithm>
 
 using namespace Config;
@@ -68,12 +70,12 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
     }
 
     if (m_propsTripped & REFRESH_SCREEN_SHADER) {
-        Render::renderer()->m_reloadScreenShader = true;
+        Render::renderer()->requestScreenShaderReload();
         for (auto const& m : State::monitorState()->monitors()) {
             if (!m)
                 continue;
 
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
         }
     }
 
@@ -87,8 +89,8 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
             m->resources()->refreshBlurFB();
 
             if (*PBLURENABLED) {
-                m->m_blurFBDirty     = true;
-                m->m_forceFullFrames = std::max(m->m_forceFullFrames, 2);
+                m->m_blurFBDirty = true;
+                m->requestFullFrames(2);
                 m->scheduleFrame();
             }
         }
@@ -115,8 +117,8 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
             if (!m)
                 continue;
 
-            m->m_forceFullFrames = std::max(m->m_forceFullFrames, 2);
-            Render::renderer()->damageMonitor(m);
+            m->requestFullFrames(2);
+            Monitor::Damage::monitor(m);
             m->scheduleFrame();
         }
     }
@@ -141,14 +143,14 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
 
         for (auto const& m : State::monitorState()->monitors()) {
             Layout::mgr()->recalculateMonitor(m);
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
         }
     }
 
     if (m_propsTripped & REFRESH_CURSOR_ZOOMS) {
         for (auto const& m : State::monitorState()->monitors()) {
             *(m->m_cursorZoom) = *PZOOMFACTOR;
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
         }
     }
 

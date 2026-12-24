@@ -34,7 +34,7 @@
 using namespace Hyprutils::String;
 #include <aquamarine/input/Input.hpp>
 
-#include "../../config/shared/actions/ConfigActions.hpp"
+#include "../../actions/Actions.hpp"
 #include "../../config/shared/complex/ComplexDataTypes.hpp"
 #include "../../config/shared/complex/CornersData.hpp"
 #include "../../config/lua/ConfigManager.hpp"
@@ -86,6 +86,8 @@ using namespace Hyprutils::String;
 #include "../../layout/algorithm/Algorithm.hpp"
 #include "../../layout/algorithm/TiledAlgorithm.hpp"
 #include "../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
+#include "../../desktop/view/window/Window.hpp"
+#include "../../output/Damage.hpp"
 
 using namespace IPC::Socket1;
 using eHyprCtlOutputFormat = eOutputFormat;
@@ -1405,7 +1407,7 @@ static std::string dispatchRequest(eHyprCtlOutputFormat format, std::string in) 
     in = in.substr(in.find_first_of(' ') + 1);
 
     if (trim(in) == "locksession") {
-        const auto result = Config::Actions::lockSession();
+        const auto result = Actions::lockSession();
         if (!result)
             return result.error().message;
         return "ok";
@@ -2361,7 +2363,7 @@ void IPC::Socket1::refreshState() {
     Input::mgr()->setTouchDeviceConfigs();
     Input::mgr()->setTabletConfigs();
 
-    Render::renderer()->m_reloadScreenShader = true;
+    Render::renderer()->requestScreenShaderReload();
 
     for (const auto& monitor : State::monitorState()->monitors()) {
         if (monitor)
@@ -2380,5 +2382,5 @@ void IPC::Socket1::refreshState() {
     }
 
     for (const auto& monitor : State::monitorState()->monitors())
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
 }

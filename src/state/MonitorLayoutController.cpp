@@ -11,8 +11,10 @@
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../output/Monitor.hpp"
-#include "../render/Renderer.hpp"
+#include "../output/Damage.hpp"
+#include "../protocols/XDGOutput.hpp"
 #include "../xwayland/XWayland.hpp"
+#include "../desktop/view/LayerArrangement.hpp"
 
 #include <vector>
 
@@ -71,9 +73,9 @@ void CMonitorLayoutController::arrange() const {
     State::monitorPositionController()->arrange(arrangeableMonitors, *PXWLFORCESCALEZERO);
 
     for (const auto& m : State::monitorState()->monitors()) {
-        Render::renderer()->arrangeLayersForMonitor(m->m_id);
+        Desktop::View::arrangeLayersForMonitor(m->m_id);
         if (m->dirtyFlags() & Monitor::MONITOR_DIRTY_WORKAREA) {
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
             m->flushDirty(Monitor::MONITOR_DIRTY_WORKAREA);
         }
     }

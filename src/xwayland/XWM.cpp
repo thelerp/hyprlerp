@@ -28,6 +28,7 @@
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/window/X11Backend.hpp"
 #include "../sessionLock/SessionLockManager.hpp"
+#include "../desktop/view/window/Window.hpp"
 using Hyprutils::Memory::CUniquePointer;
 
 using namespace Hyprutils::OS;
@@ -872,7 +873,7 @@ void CXWM::handleSelectionRequest(xcb_selection_request_event_t* e) {
     }
 
     const bool DND_ACTIVE = sel == &m_dndSelection && !m_dndDataOffers.empty();
-    if (!DND_ACTIVE && (!Seat::mgr()->m_state.keyboardFocusResource || Seat::mgr()->m_state.keyboardFocusResource->client() != XWayland::xwayland()->m_server->m_xwaylandClient)) {
+    if (!DND_ACTIVE && (!Seat::mgr()->state().keyboardFocusResource || Seat::mgr()->state().keyboardFocusResource->client() != XWayland::xwayland()->m_server->m_xwaylandClient)) {
         LOG(Log::TRACE, "[xwm] Ignoring clipboard access: xwayland not in focus");
         selectionSendNotify(e, false);
         return;
@@ -1702,7 +1703,7 @@ void SXSelection::onKeyboardFocus() {
     if (SessionLock::CSessionLockManager::locked())
         return;
 
-    if (!Seat::mgr()->m_state.keyboardFocusResource || Seat::mgr()->m_state.keyboardFocusResource->client() != XWayland::xwayland()->m_server->m_xwaylandClient)
+    if (!Seat::mgr()->state().keyboardFocusResource || Seat::mgr()->state().keyboardFocusResource->client() != XWayland::xwayland()->m_server->m_xwaylandClient)
         return;
 
     if (this == &XWayland::xwayland()->m_wm->m_clipboard && XWayland::xwayland()->m_wm->m_clipboard.notifyOnFocus) {

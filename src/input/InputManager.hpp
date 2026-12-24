@@ -18,6 +18,8 @@
 #include "../sessionLock/SessionLockManager.hpp"
 #include "../seat/SeatManager.hpp"
 #include "../helpers/memory/ManagerRegistry.hpp"
+#include "../keybinds/MouseBindMode.hpp"
+#include "DeviceEventRouter.hpp"
 
 namespace NProtocols {
     class CProtocolManager;
@@ -51,14 +53,6 @@ enum eClickBehaviorMode : uint8_t {
     CLICKMODE_KILL
 };
 
-enum eMouseBindMode : int8_t {
-    MBIND_INVALID            = -1,
-    MBIND_MOVE               = 0,
-    MBIND_RESIZE             = 1,
-    MBIND_RESIZE_BLOCK_RATIO = 2,
-    MBIND_RESIZE_FORCE_RATIO = 3
-};
-
 struct STouchData {
     struct SConsumedTouch {
         WP<ITouch> device;
@@ -85,24 +79,6 @@ struct STouchData {
     Vector2D                             lastTouchPos;
 };
 
-// The third row is always 0 0 1 and is not expected by `libinput_device_config_calibration_set_matrix`
-static const float MATRICES[8][6] = {{// normal
-                                      1, 0, 0, 0, 1, 0},
-                                     {// rotation 90°
-                                      0, -1, 1, 1, 0, 0},
-                                     {// rotation 180°
-                                      -1, 0, 1, 0, -1, 1},
-                                     {// rotation 270°
-                                      0, 1, 0, -1, 0, 1},
-                                     {// flipped
-                                      -1, 0, 1, 0, 1, 0},
-                                     {// flipped + rotation 90°
-                                      0, 1, 0, 1, 0, 0},
-                                     {// flipped + rotation 180°
-                                      1, 0, 0, 0, -1, 1},
-                                     {// flipped + rotation 270°
-                                      0, -1, 1, -1, 0, 1}};
-
 class CWorkspaceSwipeGesture;
 
 namespace Input {
@@ -111,93 +87,91 @@ namespace Input {
         CInputManager();
         ~CInputManager();
 
-        void               onMouseMoved(IPointer::SMotionEvent);
-        void               flushPendingMotion();
-        void               onMouseWarp(IPointer::SMotionAbsoluteEvent);
-        void               onMouseButton(IPointer::SButtonEvent, SP<IPointer>);
-        void               onMouseWheel(IPointer::SAxisEvent, SP<IPointer> pointer = nullptr);
-        void               onPointerFrame();
-        void               onKeyboardKey(const IKeyboard::SKeyEvent&, SP<IKeyboard>);
-        void               onMouseFrame();
-        void               onKeyboardMod(SP<IKeyboard>);
+        void                         onMouseMoved(IPointer::SMotionEvent);
+        void                         flushPendingMotion();
+        void                         onMouseWarp(IPointer::SMotionAbsoluteEvent);
+        void                         onMouseButton(IPointer::SButtonEvent, SP<IPointer>);
+        void                         onMouseWheel(IPointer::SAxisEvent, SP<IPointer> pointer = nullptr);
+        void                         onPointerFrame();
+        void                         onKeyboardKey(const IKeyboard::SKeyEvent&, SP<IKeyboard>);
+        void                         onMouseFrame();
+        void                         onKeyboardMod(SP<IKeyboard>);
 
-        void               newKeyboard(SP<IKeyboard>);
-        void               newKeyboard(SP<Aquamarine::IKeyboard>);
-        void               newVirtualKeyboard(SP<CVirtualKeyboardV1Resource>);
-        void               newMouse(SP<IPointer>);
-        void               newMouse(SP<Aquamarine::IPointer>);
-        void               newVirtualMouse(SP<CVirtualPointerV1Resource>);
-        void               newTouchDevice(SP<Aquamarine::ITouch>);
-        void               newSwitch(SP<Aquamarine::ISwitch>);
-        void               newTabletPad(SP<Aquamarine::ITabletPad>);
-        void               newTablet(SP<Aquamarine::ITablet>);
-        void               destroyTouchDevice(SP<ITouch>);
-        void               destroyKeyboard(SP<IKeyboard>);
-        void               destroyPointer(SP<IPointer>);
-        void               destroyTablet(SP<CTablet>);
-        void               destroyTabletTool(SP<CTabletTool>);
-        void               destroyTabletPad(SP<CTabletPad>);
-        void               destroySwitch(SSwitchDevice*);
+        void                         newKeyboard(SP<IKeyboard>);
+        void                         newKeyboard(SP<Aquamarine::IKeyboard>);
+        void                         newVirtualKeyboard(SP<CVirtualKeyboardV1Resource>);
+        void                         newMouse(SP<IPointer>);
+        void                         newMouse(SP<Aquamarine::IPointer>);
+        void                         newVirtualMouse(SP<CVirtualPointerV1Resource>);
+        void                         newTouchDevice(SP<Aquamarine::ITouch>);
+        void                         newSwitch(SP<Aquamarine::ISwitch>);
+        void                         newTabletPad(SP<Aquamarine::ITabletPad>);
+        void                         newTablet(SP<Aquamarine::ITablet>);
+        void                         destroyTouchDevice(SP<ITouch>);
+        void                         destroyKeyboard(SP<IKeyboard>);
+        void                         destroyPointer(SP<IPointer>);
+        void                         destroyTablet(SP<CTablet>);
+        void                         destroyTabletTool(SP<CTabletTool>);
+        void                         destroyTabletPad(SP<CTabletPad>);
+        void                         destroySwitch(SSwitchDevice*);
 
-        void               unconstrainMouse();
-        bool               isConstrained();
-        bool               isLocked();
-        bool               hasHeldButtons();
+        void                         unconstrainMouse();
+        bool                         isConstrained();
+        bool                         isLocked();
+        bool                         hasHeldButtons();
 
-        bool               anyHidHasCap(eHIDCapabilityType type);
+        bool                         anyHidHasCap(eHIDCapabilityType type);
 
-        Vector2D           getMouseCoordsInternal();
-        void               refocus(std::optional<Vector2D> overridePos = std::nullopt);
-        void               refocusPointer();
-        bool               refocusLastWindow(PHLMONITOR pMonitor);
-        void               simulateMouseMovement();
-        void               sendMotionEventsToFocused();
+        Vector2D                     getMouseCoordsInternal();
+        void                         refocus(std::optional<Vector2D> overridePos = std::nullopt);
+        void                         refocusPointer();
+        bool                         refocusLastWindow(PHLMONITOR pMonitor);
+        void                         simulateMouseMovement();
+        void                         refocusForced(PHLWINDOW pWindow);
+        void                         sendMotionEventsToFocused();
 
-        void               setKeyboardLayout();
-        void               setPointerConfigs();
-        void               setTouchDeviceConfigs(SP<ITouch> dev = nullptr);
-        void               setTabletConfigs();
-        void               setTabletToolConfigs();
+        void                         setKeyboardLayout();
+        void                         setPointerConfigs();
+        void                         setTouchDeviceConfigs(SP<ITouch> dev = nullptr);
+        void                         setTabletConfigs();
+        void                         setTabletToolConfigs();
 
-        void               updateCapabilities();
-        void               updateKeyboardsLeds(SP<IKeyboard>);
-        bool               isCapsLockLocked();
-        void               updateCapsLockState();
+        void                         updateCapabilities();
+        void                         updateKeyboardsLeds(SP<IKeyboard>);
+        bool                         isCapsLockLocked();
+        void                         updateCapsLockState();
 
-        void               setClickMode(eClickBehaviorMode);
-        eClickBehaviorMode getClickMode();
-        void               processMouseRequest(const Seat::CSeatManager::SSetCursorEvent& event);
+        void                         setClickMode(eClickBehaviorMode);
+        eClickBehaviorMode           getClickMode();
+        void                         processMouseRequest(const Seat::CSeatManager::SSetCursorEvent& event);
 
-        void               onTouchDown(ITouch::SDownEvent);
-        void               onTouchUp(ITouch::SUpEvent, SP<ITouch> device);
-        void               onTouchMove(ITouch::SMotionEvent, SP<ITouch> device);
-        void               onTouchCancel(ITouch::SCancelEvent, SP<ITouch> device);
+        void                         onTouchDown(ITouch::SDownEvent);
+        void                         onTouchUp(ITouch::SUpEvent, SP<ITouch> device);
+        void                         onTouchMove(ITouch::SMotionEvent, SP<ITouch> device);
+        void                         onTouchCancel(ITouch::SCancelEvent, SP<ITouch> device);
 
-        void               onSwipeBegin(IPointer::SSwipeBeginEvent);
-        void               onSwipeEnd(IPointer::SSwipeEndEvent);
-        void               onSwipeUpdate(IPointer::SSwipeUpdateEvent);
+        void                         onSwipeBegin(IPointer::SSwipeBeginEvent);
+        void                         onSwipeEnd(IPointer::SSwipeEndEvent);
+        void                         onSwipeUpdate(IPointer::SSwipeUpdateEvent);
 
-        void               onPinchBegin(IPointer::SPinchBeginEvent);
-        void               onPinchUpdate(IPointer::SPinchUpdateEvent);
-        void               onPinchEnd(IPointer::SPinchEndEvent);
+        void                         onPinchBegin(IPointer::SPinchBeginEvent);
+        void                         onPinchUpdate(IPointer::SPinchUpdateEvent);
+        void                         onPinchEnd(IPointer::SPinchEndEvent);
 
-        void               onHoldBegin(IPointer::SHoldBeginEvent);
-        void               onHoldEnd(IPointer::SHoldEndEvent);
-        void               cancelActiveGestures(uint32_t timeMs = 0, bool notifyClient = false);
-        bool               cancelGestureIfLocked(uint32_t timeMs);
-        void               cancelActiveTouchAndTablet();
-        void               cancelActiveTouch();
-        void               cancelActiveTablet();
+        void                         onHoldBegin(IPointer::SHoldBeginEvent);
+        void                         onHoldEnd(IPointer::SHoldEndEvent);
+        void                         cancelActiveGestures(uint32_t timeMs = 0, bool notifyClient = false);
+        bool                         cancelGestureIfLocked(uint32_t timeMs);
+        void                         cancelActiveTouchAndTablet();
+        void                         cancelActiveTouch();
+        void                         cancelActiveTablet();
 
-        void               onTabletAxis(CTablet::SAxisEvent);
-        void               onTabletProximity(CTablet::SProximityEvent);
-        void               onTabletTip(CTablet::STipEvent);
-        void               onTabletButton(CTablet::SButtonEvent);
+        void                         onTabletAxis(CTablet::SAxisEvent);
+        void                         onTabletProximity(CTablet::SProximityEvent);
+        void                         onTabletTip(CTablet::STipEvent);
+        void                         onTabletButton(CTablet::SButtonEvent);
 
-        STouchData         m_touchData;
-
-        // for refocus to be forced
-        PHLWINDOWREF                 m_forcedFocus;
+        STouchData                   m_touchData;
 
         std::vector<SP<IKeyboard>>   m_keyboards;
         std::vector<SP<IPointer>>    m_pointers;
@@ -211,11 +185,13 @@ namespace Input {
         std::list<SSwitchDevice> m_switches;
 
         // Exclusive layer surfaces
-        std::vector<PHLLSREF> m_exclusiveKeyboardLSes;
+        void addExclusiveKeyboardLayer(const PHLLSREF& ls);
+        void removeExclusiveKeyboardLayer(const PHLLSREF& ls);
+        bool hasExclusiveKeyboardLayer() const;
 
         // constraints
-        CPointerConstraintController&       pointerConstraints();
-        std::vector<WP<CPointerConstraint>> m_constraints;
+        CPointerConstraintController& pointerConstraints();
+        CDeviceEventRouter&           deviceEventRouter();
 
         //
         void              newIdleInhibitor(std::any);
@@ -254,11 +230,19 @@ namespace Input {
         // for tracking mouse refocus
         PHLWINDOWREF m_lastMouseFocus;
 
-        //
-        bool m_emptyFocusCursorSet = false;
+        // makes the next refocus onto nothing set the default cursor again
+        void resetEmptyFocusCursor();
 
       private:
+        bool                         m_emptyFocusCursorSet = false;
+
         CPointerConstraintController m_pointerConstraints;
+        CDeviceEventRouter           m_deviceEventRouter;
+
+        // for refocus to be forced
+        PHLWINDOWREF          m_forcedFocus;
+
+        std::vector<PHLLSREF> m_exclusiveKeyboardLSes;
 
         // Listeners
         struct {
@@ -295,6 +279,7 @@ namespace Input {
             uint64_t     flushSeq     = 0;
         } m_pendingMotion;
 
+        void               registerHID(SP<IHID> hid, const std::string& name);
         void               setupKeyboard(SP<IKeyboard> keeb);
         void               setupMouse(SP<IPointer> mauz);
 
@@ -311,8 +296,6 @@ namespace Input {
         void               recheckMouseWarpOnMouseInput();
 
         SP<CTabletTool>    ensureTabletToolPresent(SP<Aquamarine::ITabletTool>);
-
-        void               applyConfigToKeyboard(SP<IKeyboard>);
 
         // this will be set after a refocus()
         WP<CWLSurfaceResource> m_foundSurfaceToFocus;
@@ -360,8 +343,8 @@ namespace Input {
         };
         std::vector<UP<SIdleInhibitor>> m_idleInhibitors;
 
-        void                            setBorderCursorIcon(eBorderIconDirection);
         void                            setCursorIconOnBorder(PHLWINDOW w);
+        void                            clearBorderIcon();
 
         // cursor surface
         struct {

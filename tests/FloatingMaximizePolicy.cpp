@@ -166,7 +166,7 @@ namespace {
             m_previousSessionLockMgr               = std::move(SessionLock::mgr());
             m_previousPointerMgr                   = std::move(Pointer::mgr());
             Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
-            Desktop::focusState()                  = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()                  = makeUnique<Desktop::CFocusState>();
             Fullscreen::controller()               = makeUnique<Fullscreen::CFullscreenController>();
             Core::compositor()                     = makeUnique<Core::CCompositor>(true);
             Core::compositor()->m_wlDisplay        = m_display.get();
@@ -190,8 +190,6 @@ namespace {
             Layout::mgr()                  = makeUnique<Layout::CLayoutManager>();
             Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
             Render::renderer()             = makeUnique<CNullRenderer>();
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "fs-policy-test-presentation");
             PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "fs-policy-test-compositor");
@@ -316,7 +314,7 @@ namespace {
         UP<IHyprRenderer>                                          m_previousRenderer;
         UP<Render::CDecorationPositioner>                          m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
-        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Fullscreen::CFullscreenController>                      m_previousFullscreen;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::CConfigWatcher>                                 m_previousWatcher;

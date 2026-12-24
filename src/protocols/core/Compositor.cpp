@@ -12,13 +12,13 @@
 #include "../PresentationTime.hpp"
 #include "../DRMSyncobj.hpp"
 #include "../types/DMABuffer.hpp"
-#include "../../render/Renderer.hpp"
 #include "config/ConfigValue.hpp"
 #include "../../eventLoop/EventLoopManager.hpp"
 #include "../../helpers/Drm.hpp"
 #include "../../state/MonitorState.hpp"
 #include "protocols/types/SurfaceRole.hpp"
 #include "render/Texture.hpp"
+#include "../../desktop/view/window/Window.hpp"
 #include <cstring>
 
 using namespace NColorManagement;
@@ -186,10 +186,12 @@ CWLSurfaceResource::CWLSurfaceResource(SP<CWlSurface> resource_) : m_resource(re
         }
 
         // a synced subsurface caches its state until the parent commits, so make sure that
-        // commit isnt dropped as empty. mark the t1 parent.
+        // commit isnt dropped as empty. mark the parent and the t1 parent.
         if (m_role->role() == SURFACE_ROLE_SUBSURFACE) {
             const auto SUB = sc<CSubsurfaceRole*>(m_role.get())->m_subsurface.lock();
-            if (SUB && SUB->m_sync && SUB->m_parent) {
+            if (SUB && SUB->m_parent && SUB->synchronized()) {
+                SUB->m_parent->m_pending.updated.bits.subsurface = true;
+
                 if (const auto PARENT = SUB->t1Parent())
                     PARENT->m_pending.updated.bits.subsurface = true;
             }
@@ -826,23 +828,21 @@ void CWLSurfaceResource::commitState(SSurfaceState& state) {
 
     if (m_role->role() == SURFACE_ROLE_SUBSURFACE) {
         auto subsurface = sc<CSubsurfaceRole*>(m_role.get())->m_subsurface.lock();
-        if (subsurface->m_sync)
+        if (subsurface->synchronized())
             return;
-
-        m_events.commit.emit();
-    } else {
-        // send commit to all synced surfaces in this tree.
-        breadthfirst(
-            [](SP<CWLSurfaceResource> surf, const Vector2D& offset, void* data) {
-                if (surf->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
-                    auto subsurface = sc<CSubsurfaceRole*>(surf->m_role.get())->m_subsurface.lock();
-                    if (!subsurface->m_sync)
-                        return;
-                }
-                surf->m_events.commit.emit();
-            },
-            nullptr);
     }
+
+    // send commit to us and all synced surfaces in this tree.
+    breadthfirst(
+        [this](SP<CWLSurfaceResource> surf, const Vector2D& offset, void* data) {
+            if (surf.get() != this && surf->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
+                auto subsurface = sc<CSubsurfaceRole*>(surf->m_role.get())->m_subsurface.lock();
+                if (!subsurface->synchronized())
+                    return;
+            }
+            surf->m_events.commit.emit();
+        },
+        nullptr);
 
     // release the buffer if it's synchronous (SHM) as updateSynchronousTexture() has copied the buffer data to a GPU tex
     // if it doesn't have a role, we can't release it yet, in case it gets turned into a cursor.
@@ -967,12 +967,16 @@ void CWLSurfaceResource::updateCursorShm(CRegion damage) {
     if (rectsNum == 1 && rects[0].x2 == buf->size.x && rects[0].y2 == buf->size.y)
         memcpy(shmData.data(), pixelData, bufLen);
     else {
-        const auto stride = shmAttrs.stride;
-        damage.forEachRect([&pixelData, &shmData, stride](const auto& box) {
+        const auto stride = sc<size_t>(shmAttrs.stride);
+        damage.forEachRect([&pixelData, &shmData, stride, bufLen](const auto& box) {
             for (auto y = box.y1; y < box.y2; ++y) {
                 // bpp is 32 INSALLAH
-                auto begin = y * stride + 4 * box.x1;
-                auto len   = 4 * (box.x2 - box.x1);
+                const auto begin = sc<size_t>(y) * stride + 4 * sc<size_t>(box.x1);
+                const auto len   = 4 * sc<size_t>(box.x2 - box.x1);
+
+                if UNLIKELY (begin > bufLen || len > bufLen - begin)
+                    return;
+
                 memcpy(shmData.data() + begin, pixelData + begin, len);
             }
         });

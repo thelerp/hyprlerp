@@ -370,7 +370,6 @@ class COutputConfigTransactionTest : public ::testing::Test {
 
         EventLoop::mgr()   = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
         Render::renderer() = makeUnique<CTxMinimalRenderer>();
-        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
         m_allocator = makeShared<CTxTestAllocator>();
 
@@ -471,7 +470,6 @@ class COutputConfigTransactionTest : public ::testing::Test {
         mon->m_transformedSize   = initialRes;
         mon->m_position          = position;
         mon->m_scale             = 1.F;
-        mon->m_setScale          = 1.F;
         mon->m_activeMonitorRule = makeRule(name, initialRes, sc<float>(initialRefreshMhz) / 1000.F, 1.F, false, position);
 
         State::monitorState()->add(mon);

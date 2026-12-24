@@ -10,6 +10,7 @@
 #include "GLInternal.hpp"
 #include "../OcclusionCull.hpp"
 #include "../decorations/BorderGeometry.hpp"
+#include "../../desktop/view/window/Window.hpp"
 #include "../../desktop/view/window/WindowPresentation.hpp"
 #include "../Renderer.hpp"
 #include "../SceneResources.hpp"

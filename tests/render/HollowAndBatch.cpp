@@ -263,7 +263,7 @@ namespace {
 
             Event::bus()                           = makeUnique<Event::CEventBus>();
             Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
-            Desktop::focusState()                  = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()                  = makeUnique<Desktop::CFocusState>();
             State::monitorState()                  = makeUnique<State::CMonitorStateTracker>();
             State::Workspace::state()              = makeUnique<State::Workspace::CState>();
             Fullscreen::controller()               = makeUnique<Fullscreen::CFullscreenController>();
@@ -294,8 +294,6 @@ namespace {
 
             m_counts           = makeShared<SDrawCounts>();
             Render::renderer() = makeUnique<TestMocks::CNullRenderer>(makeUnique<CCountingElementRenderer>(m_counts));
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "hollow-test-presentation");
             PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "hollow-test-compositor");
@@ -367,7 +365,7 @@ namespace {
         UP<Render::IHyprRenderer>                                  m_previousRenderer;
         UP<Render::CDecorationPositioner>                          m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
-        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Event::CEventBus>                                       m_previousEventBus;
         UP<Config::CConfigWatcher>                                 m_previousWatcher;
         UP<Config::IConfigManager>                                 m_previousConfig;

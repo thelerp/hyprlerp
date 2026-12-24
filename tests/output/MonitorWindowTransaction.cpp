@@ -331,7 +331,6 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
         Core::compositor()->m_sessionActive = false;
         EventLoop::mgr()                    = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
         Render::renderer()                  = makeUnique<CTransactionTestRenderer>();
-        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
         std::array<int, 2> sockets{-1, -1};
         ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
@@ -899,24 +898,24 @@ TEST_F(CWindowGeometryTest, CoveringScrollingMaximizedBorderChangesRefreshDeferr
     ASSERT_TRUE(Fullscreen::controller()->layoutManagedFS(window));
     ASSERT_TRUE(Fullscreen::controller()->isFullscreen(window, Fullscreen::FSMODE_MAXIMIZED, true));
 
-    Fullscreen::controller()->m_windowPosSettingQueued = true;
-    window->windowTarget()->setPositionGlobal(Layout::STargetBox{
-        .logicalBox = workspace->space()->workArea(),
-        .visualGaps = SBoxExtents{{-1, 0}, {-1, 0}},
-    });
-    Fullscreen::controller()->m_windowPosSettingQueued = false;
+    {
+        const auto ALLOW = Fullscreen::controller()->allowWindowPosSetting();
+        window->windowTarget()->setPositionGlobal(Layout::STargetBox{
+            .logicalBox = workspace->space()->workArea(),
+            .visualGaps = SBoxExtents{{-1, 0}, {-1, 0}},
+        });
+    }
     expectBoxNear(physicalBox(appliedGoal(window)), {0, 1, 400, 298});
 
-    for (const bool queued : {false, true}) {
-        Fullscreen::controller()->m_windowPosSettingQueued = queued;
-        window->m_ruleApplicator->borderSize().set(queued ? 1 : 2, Desktop::Types::PRIORITY_SET_PROP);
+    for (const bool allowed : {false, true}) {
+        const auto ALLOW = allowed ? Fullscreen::controller()->allowWindowPosSetting() : nullptr;
+        window->m_ruleApplicator->borderSize().set(allowed ? 1 : 2, Desktop::Types::PRIORITY_SET_PROP);
         window->presentation().invalidateBorderSize();
         window->presentation().updateDecorations();
         EXPECT_EQ(window->presentation().borderExtent(), 2);
-        expectBoxNear(physicalBox(appliedGoal(window)), {0, 1, queued ? 400.0 : 399.0, 298});
-        EXPECT_EQ(Fullscreen::controller()->m_windowPosSettingQueued, queued);
+        expectBoxNear(physicalBox(appliedGoal(window)), {0, 1, allowed ? 400.0 : 399.0, 298});
+        EXPECT_EQ(Fullscreen::controller()->windowPosSettingAllowed(), allowed);
     }
-    Fullscreen::controller()->m_windowPosSettingQueued = false;
     window->windowTarget()->setSpaceGhost(nullptr);
 }
 
@@ -2018,7 +2017,7 @@ TEST_F(CMonitorWindowTransactionTest, IncomingWorkspaceAndBothTileSizesPublishTo
         commit(order == 1 ? second : first, {200, 300}, {200, 300});
         transaction.onPreRender();
         EXPECT_EQ(second->m_workspace, active);
-        EXPECT_FALSE(Render::renderer()->shouldRenderWindow(second, m_monitor));
+        EXPECT_FALSE(second->presentation().visibleOn(m_monitor));
         EXPECT_EQ(first->size(IGeometric::GEOMETRIC_CURRENT), Vector2D(400, 300));
         transaction.onPostRender();
 
@@ -2027,7 +2026,7 @@ TEST_F(CMonitorWindowTransactionTest, IncomingWorkspaceAndBothTileSizesPublishTo
         else
             commit(order == 1 ? first : second, {200, 300}, {200, 300});
         transaction.onPreRender();
-        EXPECT_TRUE(Render::renderer()->shouldRenderWindow(second, m_monitor));
+        EXPECT_TRUE(second->presentation().visibleOn(m_monitor));
         EXPECT_EQ(first->geometricBox(IGeometric::GEOMETRIC_CURRENT), firstGoal);
         EXPECT_EQ(second->geometricBox(IGeometric::GEOMETRIC_CURRENT), secondGoal);
         EXPECT_FLOAT_EQ(second->presentation().alphaValue(WINDOW_ALPHA_MOVE_FROM_WORKSPACE), 1.F);

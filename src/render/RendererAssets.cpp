@@ -1,4 +1,5 @@
 #include "Renderer.hpp"
+#include "../output/Damage.hpp"
 #include "RendererInternal.hpp"
 #include "../Compositor.hpp"
 #include "../helpers/math/Math.hpp"
@@ -324,7 +325,7 @@ void IHyprRenderer::requestBackgroundResource() {
     // doesn't have to be ASP as it's passed
     SP<CMainLoopExecutor> executor = makeShared<CMainLoopExecutor>([this] {
         for (const auto& m : State::monitorState()->monitors()) {
-            damageMonitor(m);
+            Monitor::Damage::monitor(m);
         }
     });
 
@@ -447,7 +448,7 @@ bool IHyprRenderer::floatingWindowHasBackdropOnly(const PHLMONITOR& pMonitor, co
             continue;
         }
 
-        if (!w->mapped() || w->isHidden() || !w->presentation().renderPresentation().alphaVisible || !shouldRenderWindow(w, pMonitor))
+        if (!w->mapped() || w->isHidden() || !w->presentation().renderPresentation().alphaVisible || !(w)->presentation().visibleOn(pMonitor))
             continue;
 
         if (w->presentation().onSpecialWorkspace() || (w->m_state & WINDOW_STATE_PINNED))

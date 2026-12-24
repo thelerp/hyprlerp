@@ -1,4 +1,5 @@
 #include "PopupFadeout.hpp"
+#include "../../protocols/core/Compositor.hpp"
 #include "../view/LayerSurface.hpp"
 #include "../view/Popup.hpp"
 #include "../view/window/Window.hpp"
@@ -7,7 +8,7 @@
 #include "../../animation/AnimationManager.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../render/Framebuffer.hpp"
-#include "../../render/Renderer.hpp"
+#include "../../output/Damage.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,7 @@ static bool shouldBlurPopup() {
 
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
-        Render::renderer()->damageMonitor(MONITOR);
+        Monitor::Damage::monitor(MONITOR);
 }
 
 template <typename T>
@@ -91,7 +92,7 @@ SP<CPopupFadeout> CPopupFadeout::create(SP<CPopup> popup, SP<Render::IFramebuffe
     fadeout->m_alpha->setUpdateCallback([WEAK](auto) {
         if (const auto FADEOUT = WEAK.lock()) {
             if (FADEOUT->m_boundsGlobal.w >= 1.0 && FADEOUT->m_boundsGlobal.h >= 1.0)
-                Render::renderer()->damageBox(FADEOUT->m_boundsGlobal);
+                Monitor::Damage::box(FADEOUT->m_boundsGlobal);
             else
                 damageFadeoutMonitor(FADEOUT->monitor());
         }

@@ -1,5 +1,6 @@
 #include "Renderer.hpp"
 #include "RendererInternal.hpp"
+#include "../output/Damage.hpp"
 #include "../Compositor.hpp"
 #include "../helpers/math/Math.hpp"
 #include <algorithm>
@@ -37,12 +38,14 @@ extern "C" {
 #include "../protocols/LayerShell.hpp"
 #include "../protocols/core/Compositor.hpp"
 #include "../protocols/InputCapture.hpp"
+#include "../protocols/DRMSyncobj.hpp"
+#include "../protocols/LinuxDMABUF.hpp"
 #include "../errorOverlay/Overlay.hpp"
 #include "../layout/algorithm/Algorithm.hpp"
 #include "../layout/space/Space.hpp"
-#include "../i18n/Engine.hpp"
 #include "../desktop/DesktopTypes.hpp"
 #include "../event/EventBus.hpp"
+#include "../helpers/MainLoopExecutor.hpp"
 #include "../output/Monitor.hpp"
 #include "../output/OutputCommitCoordinator.hpp"
 #include "../output/MonitorWindowTransaction.hpp"
@@ -59,6 +62,7 @@ extern "C" {
 #include "../debug/log/Logger.hpp"
 #include "../protocols/ColorManagement.hpp"
 #include "../protocols/types/ContentType.hpp"
+#include "AsyncResourceGatherer.hpp"
 #include "ElementRenderer.hpp"
 #include "Framebuffer.hpp"
 #include "gl/GLFramebuffer.hpp"
@@ -66,6 +70,8 @@ extern "C" {
 #include "Texture.hpp"
 #include "../protocols/types/SurfaceState.hpp"
 #include "types.hpp"
+#include "../output/MonitorColorController.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
 #include <hyprgraphics/color/Color.hpp>
 #include <hyprutils/math/Mat3x3.hpp>
 #include <hyprutils/math/Region.hpp>
@@ -79,7 +85,6 @@ extern "C" {
 #include <hyprutils/utils/ScopeGuard.hpp>
 using namespace Hyprutils::Utils;
 using namespace Hyprutils::OS;
-using enum NContentType::eContentType;
 using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Render;
@@ -89,25 +94,11 @@ UP<IHyprRenderer>& Render::renderer() {
     return p;
 }
 
-
-static void scheduleCursorTicker(wl_event_source* ticker, bool hiddenOnTimeout) {
-    if (!ticker || !Config::mgr() || !Input::mgr())
+void IHyprRenderer::setSurfaceScanoutMode(SP<CWLSurfaceResource> surface, PHLMONITOR monitor) {
+    if (!PROTO::linuxDma)
         return;
 
-    static auto PCURSORTIMEOUT = CConfigValue<Config::FLOAT>("cursor:inactive_timeout");
-    if (*PCURSORTIMEOUT <= 0.F || hiddenOnTimeout) {
-        wl_event_source_timer_update(ticker, 0);
-        return;
-    }
-
-    const double remainingSec = *PCURSORTIMEOUT - Input::mgr()->m_lastCursorMovement.getSeconds();
-    const int    delayMs      = std::max(50, sc<int>(std::ceil(remainingSec * 1000.0)) + 10);
-    wl_event_source_timer_update(ticker, delayMs);
-}
-
-static int cursorTicker(void* data) {
-    Render::renderer()->ensureCursorRenderingMode();
-    return 0;
+    PROTO::linuxDma->updateScanoutTranche(surface, monitor);
 }
 
 IHyprRenderer::IHyprRenderer() {
@@ -188,47 +179,10 @@ IHyprRenderer::IHyprRenderer() {
         unsetenv("GREETD_SEAMLESS_READY_FD");
     }
 
-    // cursor hiding stuff
-
-    m_listeners.keyboardKey = Event::bus()->m_events.input.keyboard.key.listen([this](IKeyboard::SKeyEvent e, Event::SCallbackInfo&) {
-        if (m_cursorHiddenConditions.hiddenOnKeyboard)
-            return;
-
-        m_cursorHiddenConditions.hiddenOnKeyboard = true;
-        ensureCursorRenderingMode();
-    });
-
-    m_listeners.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
-        if (!m_cursorHiddenConditions.hiddenOnKeyboard && m_cursorHiddenConditions.hiddenOnTouch == Input::mgr()->m_lastInputTouch &&
-            m_cursorHiddenConditions.hiddenOnTablet == Input::mgr()->m_lastInputTablet && !m_cursorHiddenConditions.hiddenOnTimeout)
-            return;
-
-        m_cursorHiddenConditions.hiddenOnKeyboard = false;
-        m_cursorHiddenConditions.hiddenOnTimeout  = false;
-        m_cursorHiddenConditions.hiddenOnTouch    = Input::mgr()->m_lastInputTouch;
-        m_cursorHiddenConditions.hiddenOnTablet   = Input::mgr()->m_lastInputTablet;
-        ensureCursorRenderingMode();
-    });
-
-    m_listeners.monitorFocused = Event::bus()->m_events.monitor.focused.listen([this](PHLMONITOR mon) {
-        EventLoop::mgr()->doLater([this]() {
-            if (!ErrorOverlay::overlay()->active())
-                return;
-            for (auto& m : State::monitorState()->monitors()) {
-                arrangeLayersForMonitor(m->m_id);
-            }
-        });
-    });
-
     m_listeners.windowUpdateRules = Event::bus()->m_events.window.updateRules.listen([this](PHLWINDOW window) {
         if (window->m_ruleApplicator->renderUnfocused().valueOrDefault())
             addWindowToRenderUnfocused(window);
     });
-
-    m_cursorTicker = wl_event_loop_add_timer(Core::compositor()->m_wlEventLoop, cursorTicker, nullptr);
-    scheduleCursorTicker(m_cursorTicker, m_cursorHiddenConditions.hiddenOnTimeout);
-
-    m_listeners.configReloaded = Event::bus()->m_events.config.reloaded.listen([this]() { ensureCursorRenderingMode(); });
 
     m_renderUnfocusedTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
@@ -245,8 +199,8 @@ IHyprRenderer::IHyprRenderer() {
                     continue;
                 }
 
-                // windows can pass shouldRenderWindow and still be skipped at alpha 0 (e.g. inactive group members)
-                if (!w->wlSurface() || !w->wlSurface()->resource() || (shouldRenderWindow(w.lock()) && w->presentation().renderPresentation().alphaVisible))
+                // windows can be visible and still be skipped at alpha 0 (e.g. inactive group members)
+                if (!w->wlSurface() || !w->wlSurface()->resource() || (w->presentation().visible() && w->presentation().renderPresentation().alphaVisible))
                     continue;
 
                 w->wlSurface()->resource()->breadthfirst(
@@ -294,8 +248,6 @@ IHyprRenderer::~IHyprRenderer() {
         ::close(m_seamlessReadyFD);
         m_seamlessReadyFD = -1;
     }
-    if (m_cursorTicker)
-        wl_event_source_remove(m_cursorTicker);
 }
 
 void IHyprRenderer::notifySeamlessReady(std::optional<MONITORID> monitorId) {
@@ -811,10 +763,6 @@ static bool isSDR2HDR(CRenderContext& ctx, const NColorManagement::SImageDescrip
           ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ));
 }
 
-void IHyprRenderer::clearCMSettingsCache(CRenderContext& ctx) {
-    ctx.m_cmSettingsCache.clear();
-}
-
 SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription,
                                          const NColorManagement::PImageDescription targetImageDescription, SP<CWLSurfaceResource> surface, bool modifySDR, float sdrMinLuminance,
                                          int sdrMaxLuminance, bool shouldUseSurface) {
@@ -1063,7 +1011,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         pMonitor->m_output->state->setPresentationMode(presentationMode);
 
     if (canAttemptDirectScanout) {
-        handleFullscreenSettings(pMonitor);
+        pMonitor->m_colorController->apply();
         if (pMonitor->attemptDirectScanout()) {
             return;
         } else if (!pMonitor->m_lastScanout.expired() || pMonitor->m_directScanoutIsActive)
@@ -1088,7 +1036,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     const bool  DPMS_ANIM_ACTIVE = pMonitor->m_dpmsBlackOpacity->value() != 0.F || pMonitor->m_pendingDpmsAnimation;
     const bool  DEBUG_OR_FULL    = *PDEBUGOVERLAY == 1 || *PDAMAGEBLINK || damageBlinkCleanup > 0 || *PVFR == 0 || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE ||
         *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || (pMonitor->m_solitaryClient && *PSOLDAMAGE);
-    const bool  STATE_PENDING    = pMonitor->m_ctmUpdated || pMonitor->m_needsHDRupdate || preBlurQueued(pMonitor) ||
+    const bool  STATE_PENDING    = (pMonitor->m_colorController && pMonitor->m_colorController->hasPendingUpdates()) || preBlurQueued(pMonitor) ||
         (ErrorOverlay::overlay() && ErrorOverlay::overlay()->active()) || ZOOM_ACTIVE || DPMS_ANIM_ACTIVE || DEBUG_OR_FULL || MISSION_ACTIVE
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
         || pMonitor->hasActiveOverlay()
@@ -1267,7 +1215,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         sendFrameEventsToMonitor(pMonitor, NOW);
     }
 
-    renderCursor = renderCursor && shouldRenderCursor();
+    renderCursor = renderCursor && Pointer::Cursor::visibility()->shouldRender();
 
     if (renderCursor) {
         TRACY_GPU_ZONE("RenderCursor");
@@ -1339,332 +1287,8 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     }
 }
 
-static const hdr_output_metadata NO_HDR_METADATA = {.hdmi_metadata_type1 = hdr_metadata_infoframe{.eotf = 0}};
-
-static hdr_output_metadata       createHDRMetadata(SImageDescription settings, PHLMONITOR monitor) {
-    uint8_t eotf = 0;
-    switch (settings.transferFunction) {
-        case CM_TRANSFER_FUNCTION_GAMMA22:
-        case CM_TRANSFER_FUNCTION_SRGB: eotf = 0; break; // used to send primaries and luminances to AQ. ignored for now
-        case CM_TRANSFER_FUNCTION_ST2084_PQ: eotf = 2; break;
-        case CM_TRANSFER_FUNCTION_EXT_LINEAR:
-            eotf = 2;
-            break; // should be Windows scRGB
-        // case CM_TRANSFER_FUNCTION_HLG: eotf = 3; break; TODO check display capabilities first
-        default: return NO_HDR_METADATA; // empty metadata for SDR
-    }
-
-    const auto toNits  = [](uint32_t value) { return sc<uint16_t>(std::min<uint32_t>(value, UINT16_MAX)); };
-    const auto to16Bit = [](float value) { return sc<uint16_t>(std::round(std::clamp(value, 0.F, 1.F) * 50000)); };
-
-    auto       colorimetry = settings.masteringPrimaries != SPCPRimaries{} ? settings.masteringPrimaries : settings.getPrimaries();
-    auto       luminances  = settings.masteringLuminances.max > 0 ? settings.masteringLuminances :
-                                                                    (settings.luminances != SImageDescription::SPCLuminances{} ?
-                                                                         SImageDescription::SPCMasteringLuminances{.min = settings.luminances.min, .max = settings.luminances.max} :
-                                                                         SImageDescription::SPCMasteringLuminances{.min = monitor->minLuminance(), .max = monitor->maxLuminance(10000)});
-
-    LOG(Log::TRACE, "ColorManagement primaries {},{} {},{} {},{} {},{}", colorimetry.red.x, colorimetry.red.y, colorimetry.green.x, colorimetry.green.y, colorimetry.blue.x,
-        colorimetry.blue.y, colorimetry.white.x, colorimetry.white.y);
-    LOG(Log::TRACE, "ColorManagement min {}, max {}, cll {}, fall {}", luminances.min, luminances.max, settings.maxCLL, settings.maxFALL);
-    return hdr_output_metadata{
-        .metadata_type = 0,
-        .hdmi_metadata_type1 =
-            hdr_metadata_infoframe{
-                .eotf          = eotf,
-                .metadata_type = 0,
-                .display_primaries =
-                    {
-                        {.x = to16Bit(colorimetry.red.x), .y = to16Bit(colorimetry.red.y)},
-                        {.x = to16Bit(colorimetry.green.x), .y = to16Bit(colorimetry.green.y)},
-                        {.x = to16Bit(colorimetry.blue.x), .y = to16Bit(colorimetry.blue.y)},
-                    },
-                .white_point                     = {.x = to16Bit(colorimetry.white.x), .y = to16Bit(colorimetry.white.y)},
-                .max_display_mastering_luminance = toNits(luminances.max),
-                .min_display_mastering_luminance = toNits(luminances.min * 10000),
-                .max_cll                         = toNits(settings.maxCLL > 0 ? settings.maxCLL : monitor->maxCLL()),
-                .max_fall                        = toNits(settings.maxFALL > 0 ? settings.maxFALL : monitor->maxFALL()),
-            },
-    };
-}
-
-static bool hdrMetadataEqual(const hdr_output_metadata& a, const hdr_output_metadata& b) {
-    if (a.metadata_type != b.metadata_type)
-        return false;
-
-    static_assert(std::has_unique_object_representations_v<hdr_metadata_infoframe>);
-    return std::memcmp(&a.hdmi_metadata_type1, &b.hdmi_metadata_type1, sizeof(a.hdmi_metadata_type1)) == 0;
-}
-
-static bool connectorHasActiveHDRMetadata(const SP<Aquamarine::IOutput>& output) {
-    if (!output)
-        return false;
-
-    const auto BACKEND = output->getBackend();
-    if (!BACKEND || BACKEND->type() != Aquamarine::eBackendType::AQ_BACKEND_DRM)
-        return false;
-
-    const auto DRM_OUT = dynamicPointerCast<Aquamarine::CDRMOutput>(output);
-    const auto DRM_BE  = dynamicPointerCast<Aquamarine::CDRMBackend>(BACKEND);
-    if (!DRM_OUT || !DRM_BE)
-        return false;
-
-    const int FD      = DRM_BE->drmFD();
-    const int CONN_ID = DRM_OUT->getConnectorID();
-    if (FD < 0 || CONN_ID <= 0)
-        return false;
-
-    auto* props = drmModeObjectGetProperties(FD, sc<uint32_t>(CONN_ID), DRM_MODE_OBJECT_CONNECTOR);
-    if (!props)
-        return false;
-
-    bool hasActiveHDR = false;
-    for (uint32_t i = 0; i < props->count_props; ++i) {
-        auto* prop = drmModeGetProperty(FD, props->props[i]);
-        if (!prop)
-            continue;
-        const bool IS_HDR_META = std::strcmp(prop->name, "HDR_OUTPUT_METADATA") == 0;
-        drmModeFreeProperty(prop);
-        if (IS_HDR_META) {
-            hasActiveHDR = props->prop_values[i] != 0;
-            break;
-        }
-    }
-
-    drmModeFreeObjectProperties(props);
-    return hasActiveHDR;
-}
-
-static void applySurfaceHDRMetadata(SP<CWLSurfaceResource> surf, PHLMONITOR pMonitor, bool force) {
-    const auto& CM = surf->m_colorManagement;
-
-    if (CM->needsHdrMetadataUpdate()) {
-        LOG(Log::INFO, "[CM] Recreating HDR metadata for surface");
-        CM->setHDRMetadata(createHDRMetadata(CM->imageDescription(), pMonitor));
-        force = true;
-    }
-
-    // changing blob causes a modeset, so try and skip it in cases where surface metadata is already applied
-    if (force && !hdrMetadataEqual(CM->hdrMetadata(), pMonitor->m_output->state->state().hdrMetadata)) {
-        LOG(Log::INFO, "[CM] Updating HDR metadata from surface");
-        pMonitor->m_output->state->setHDRMetadata(CM->hdrMetadata());
-    }
-}
-
-static void applyAutoHDR(PHLMONITOR pMonitor, bool wantHDR, bool configuredHDR) {
-    static auto PAUTOHDR = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
-
-    const auto  DESC_TF     = pMonitor->m_imageDescription->value().transferFunction;
-    const bool  DESC_IS_HDR = DESC_TF == CM_TRANSFER_FUNCTION_ST2084_PQ || DESC_TF == CM_TRANSFER_FUNCTION_EXT_LINEAR;
-    if (!*PAUTOHDR || DESC_IS_HDR == wantHDR || (DESC_IS_HDR && configuredHDR))
-        return;
-
-    const auto targetCM = wantHDR ? pMonitor->getAutoHDRType() : pMonitor->m_cmType;
-    LOG(Log::INFO, "[CM] Auto HDR: changing monitor cm to {}", sc<uint8_t>(targetCM));
-    pMonitor->applyCMType(targetCM, pMonitor->m_sdrEotf);
-    pMonitor->m_previousFSWindow.reset(); // trigger CTM update
-}
-
-void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
-    static auto PCT        = CConfigValue<Config::BOOL>("render:send_content_type");
-    static auto PAUTOHDR   = CConfigValue<Config::INTEGER>("render:cm_auto_hdr");
-    static auto PNONSHADER = CConfigValue<Config::INTEGER>("render:non_shader_cm");
-    static auto PNSINTEROP = CConfigValue<Config::INTEGER>("render:non_shader_cm_interop");
-
-    const bool  configuredHDR = (pMonitor->m_cmType == NCMType::CM_HDR_EDID || pMonitor->m_cmType == NCMType::CM_HDR);
-    const bool  canAutoHDR    = *PAUTOHDR && pMonitor->m_activeMonitorRule.m_iccFile.empty();
-    bool        wantHDR       = configuredHDR;
-
-    const auto  FULLSCREEN_WORKSPACE = pMonitor->getCurrentWorkspace();
-    const auto  FULLSCREEN_WINDOW    = Fullscreen::controller()->getPresentedFullscreenModes(FULLSCREEN_WORKSPACE).internal == Fullscreen::FSMODE_FULLSCREEN ?
-        Fullscreen::controller()->getPresentedFullscreenWindow(FULLSCREEN_WORKSPACE) :
-        nullptr;
-
-    if (pMonitor->supportsHDR()) {
-        // HDR metadata determined by
-        // HDR scRGB - monitor settings
-        // HDR PQ surface & DS is active - surface settings
-
-        bool       hdrIsHandled         = false;
-        const auto ROOT_SURF            = FULLSCREEN_WINDOW ? FULLSCREEN_WINDOW->wlSurface()->resource() : nullptr;
-        const auto SURF                 = ROOT_SURF ? ROOT_SURF->findWithCM() : nullptr;
-        const bool SURF_HAS_CM          = SURF && SURF->m_colorManagement.valid() && SURF->m_colorManagement->hasImageDescription();
-        const bool SURF_HDR_PASSTHROUGH = SURF_HAS_CM && SURF->m_colorManagement->isHDR() && SURF->m_colorManagement->isScanoutable();
-
-        if (FULLSCREEN_WINDOW) {
-            // we have a surface with image description
-            if (SURF_HAS_CM) {
-                const bool surfaceIsHDR = SURF->m_colorManagement->isHDR();
-                wantHDR                 = configuredHDR || (canAutoHDR && surfaceIsHDR);
-                if (FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault())
-                    wantHDR = configuredHDR;
-                if (SURF_HDR_PASSTHROUGH && !pMonitor->m_lastScanout.expired()) {
-                    // DS HDR
-                    // switch the monitor description now, otherwise the first composited frame after DS is rendered as sdr
-                    applyAutoHDR(pMonitor, wantHDR, configuredHDR);
-                    applySurfaceHDRMetadata(SURF, pMonitor, pMonitor->m_previousFSWindow != FULLSCREEN_WINDOW || pMonitor->m_needsHDRupdate);
-                    pMonitor->m_hdrMetadataFromSurface = true;
-                    pMonitor->m_hdrMetadataWindow      = FULLSCREEN_WINDOW;
-                    hdrIsHandled                       = true;
-                    pMonitor->m_needsHDRupdate         = false;
-                }
-            }
-        }
-
-        if (!hdrIsHandled) {
-            const bool HDR_CHANGED = pMonitor->inHDR() != wantHDR;
-
-            applyAutoHDR(pMonitor, wantHDR, configuredHDR);
-
-            const bool KEEP_SURFACE_METADATA = pMonitor->m_hdrMetadataFromSurface && wantHDR && pMonitor->inHDR() && FULLSCREEN_WINDOW &&
-                pMonitor->m_hdrMetadataWindow == FULLSCREEN_WINDOW && SURF_HDR_PASSTHROUGH;
-
-            // keep surface metadata across DS drop-outs, but follow the surface if its image description changes meanwhile
-            if (KEEP_SURFACE_METADATA)
-                applySurfaceHDRMetadata(SURF, pMonitor, false);
-            else {
-                const auto WANTED  = wantHDR ? createHDRMetadata(pMonitor->m_imageDescription->value(), pMonitor) : NO_HDR_METADATA;
-                const auto CURRENT = pMonitor->m_output->state->state().hdrMetadata;
-
-                // Only clear stale HDR metadata if the connector actually has an active blob.
-                const bool INITIAL_SDR          = !pMonitor->m_needsHDRupdate && !wantHDR && connectorHasActiveHDRMetadata(pMonitor->m_output);
-                const bool HDR_METADATA_CHANGED = wantHDR && !hdrMetadataEqual(WANTED, CURRENT);
-
-                if (HDR_CHANGED || INITIAL_SDR || pMonitor->m_hdrMetadataFromSurface || HDR_METADATA_CHANGED) {
-                    LOG(Log::INFO, wantHDR ? "[CM] Updating HDR metadata from monitor" : "[CM] Restoring SDR mode");
-                    pMonitor->m_output->state->setHDRMetadata(WANTED);
-                    pMonitor->m_hdrMetadataFromSurface = false;
-                    pMonitor->m_hdrMetadataWindow.reset();
-                }
-            }
-
-            pMonitor->m_needsHDRupdate = true;
-        }
-    } else if (pMonitor->inHDR()) {
-        LOG(Log::INFO, "[CM] HDR isn't supported anymore, restoring SDR mode");
-        pMonitor->m_output->state->setHDRMetadata(NO_HDR_METADATA);
-        pMonitor->m_hdrMetadataFromSurface = false;
-        pMonitor->m_hdrMetadataWindow.reset();
-    }
-
-    const bool needsWCG = pMonitor->wantsWideColor();
-    if (pMonitor->m_output->state->state().wideColorGamut != needsWCG) {
-        LOG(Log::TRACE, "Setting wide color gamut {}", needsWCG ? "on" : "off");
-        pMonitor->m_output->state->setWideColorGamut(needsWCG);
-
-        // FIXME do not trust enabled10bit, auto switch to 10bit and back if needed
-        if (needsWCG && !pMonitor->m_enabled10bit) {
-            LOG(Log::WARN, "Wide color gamut is enabled but the display is not in 10bit mode");
-            static bool shown = false;
-            if (!shown) {
-                Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_WIDE_COLOR_NOT_10B, {{"name", pMonitor->m_name}}), CHyprColor{}, 15000,
-                                                         ICON_WARNING);
-                shown = true;
-            }
-        }
-    }
-
-    if (*PCT)
-        pMonitor->m_output->state->setContentType(NContentType::toDRM(FULLSCREEN_WINDOW ? FULLSCREEN_WINDOW->getContentType() : CONTENT_TYPE_NONE));
-
-    const auto FS_DESC    = FULLSCREEN_WINDOW ? pMonitor->getFSImageDescription() : std::nullopt;
-    const auto FS_DESC_ID = FS_DESC.has_value() ? FS_DESC.value()->id() : 0;
-
-    if (FULLSCREEN_WINDOW != pMonitor->m_previousFSWindow || FS_DESC_ID != pMonitor->m_previousFSDescId || (!FULLSCREEN_WINDOW && pMonitor->m_noShaderCTM) ||
-        pMonitor->m_ctmUpdated) {
-        const bool INTEROP  = (*PNSINTEROP == 1 || (*PNSINTEROP == 2 && FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->getContentType() == CONTENT_TYPE_NONE));
-        bool       resetCTM = !FULLSCREEN_WINDOW;
-        if (FULLSCREEN_WINDOW) {
-            if (*PNONSHADER == CM_NS_IGNORE)
-                resetCTM = true;
-            else if (pMonitor->needsCM() && pMonitor->canNoShaderCM(!pMonitor->m_lastScanout.expired()) && FS_DESC.has_value() &&
-                     (*PNONSHADER != CM_NS_ONDEMAND || !pMonitor->m_lastScanout.expired())) {
-                LOG(Log::INFO, "[CM] Updating fullscreen CTM");
-                pMonitor->m_noShaderCTM = true;
-                pMonitor->m_ctmUpdated  = false;
-                auto conversion         = FS_DESC.value()->getPrimaries()->convertMatrix(pMonitor->m_imageDescription->getPrimaries());
-                if (pMonitor->m_ctm != Mat3x3::identity() && INTEROP) {
-                    const auto&                          ctm    = pMonitor->m_ctm.getMatrix();
-                    std::array<std::array<double, 3>, 3> values = {
-                        {
-                            {ctm[0], ctm[1], ctm[2]},
-                            {ctm[3], ctm[4], ctm[5]},
-                            {ctm[6], ctm[7], ctm[8]},
-                        },
-                    };
-                    conversion = conversion * Hyprgraphics::CMatrix3(values);
-                }
-                const auto mat = conversion.mat();
-                // clang-format off
-                const std::array<float, 9> CTM = {
-                    mat[0][0], mat[0][1], mat[0][2], //
-                    mat[1][0], mat[1][1], mat[1][2], //
-                    mat[2][0], mat[2][1], mat[2][2], //
-                };
-                // clang-format on
-                pMonitor->m_output->state->setCTM(CTM);
-            } else if (!INTEROP && pMonitor->m_ctm != Mat3x3::identity()) {
-                LOG(Log::INFO, "[CM] Setting identity CTM");
-                pMonitor->m_noShaderCTM = true;
-                pMonitor->m_ctmUpdated  = false;
-
-                pMonitor->m_output->state->setCTM(Mat3x3::identity());
-            } else
-                resetCTM = true;
-        }
-
-        if (resetCTM && pMonitor->m_noShaderCTM) {
-            LOG(Log::INFO, "[CM] No fullscreen CTM, restoring previous one");
-            pMonitor->m_noShaderCTM = false;
-            pMonitor->m_ctmUpdated  = true;
-        }
-    }
-
-    if (!FULLSCREEN_WINDOW && !pMonitor->m_noShaderCTM) {
-        const bool wantDesktopCTM = pMonitor->canDesktopNoShaderCTM();
-        if (wantDesktopCTM && (!pMonitor->m_desktopNoShaderCTM || pMonitor->m_ctmUpdated)) {
-            auto conversion = pMonitor->workBufferImageDescription()->getPrimaries()->convertMatrix(pMonitor->m_imageDescription->getPrimaries());
-            if (pMonitor->m_ctm != Mat3x3::identity()) {
-                const auto&                          ctm    = pMonitor->m_ctm.getMatrix();
-                std::array<std::array<double, 3>, 3> values = {{{ctm[0], ctm[1], ctm[2]}, {ctm[3], ctm[4], ctm[5]}, {ctm[6], ctm[7], ctm[8]}}};
-                conversion                                  = conversion * Hyprgraphics::CMatrix3(values);
-            }
-            const auto                 mat = conversion.mat();
-            const std::array<float, 9> CTM = {
-                sc<float>(mat[0][0]), sc<float>(mat[0][1]), sc<float>(mat[0][2]), //
-                sc<float>(mat[1][0]), sc<float>(mat[1][1]), sc<float>(mat[1][2]), //
-                sc<float>(mat[2][0]), sc<float>(mat[2][1]), sc<float>(mat[2][2]), //
-            };
-            pMonitor->m_output->state->setCTM(CTM);
-            pMonitor->m_desktopNoShaderCTM = true;
-            pMonitor->m_ctmUpdated         = false;
-        } else if (!wantDesktopCTM && pMonitor->m_desktopNoShaderCTM) {
-            pMonitor->m_desktopNoShaderCTM = false;
-            pMonitor->m_ctmUpdated         = true;
-        }
-    } else if (pMonitor->m_desktopNoShaderCTM) {
-        pMonitor->m_desktopNoShaderCTM = false;
-    }
-
-    if (pMonitor->m_ctmUpdated && !pMonitor->m_noShaderCTM && !pMonitor->m_desktopNoShaderCTM) {
-        pMonitor->m_ctmUpdated = false;
-        pMonitor->m_output->state->setCTM(pMonitor->m_ctm);
-    }
-
-    // the fullscreen surface's preferred description depends on prefersHDRFor(), see getPreferredImageDescription()
-    if (PROTO::colorManagement) {
-        const auto AUTO_HDR_WINDOW = pMonitor->prefersHDRFor(FULLSCREEN_WINDOW) ? FULLSCREEN_WINDOW : nullptr;
-        if (AUTO_HDR_WINDOW != pMonitor->m_autoHDRWindow) {
-            pMonitor->m_autoHDRWindow = AUTO_HDR_WINDOW;
-            PROTO::colorManagement->recheckFeedbacks();
-        }
-    }
-
-    pMonitor->m_previousFSWindow = FULLSCREEN_WINDOW;
-    pMonitor->m_previousFSDescId = FS_DESC_ID;
-}
-
 bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::optional<Monitor::CDamageRing::CTransaction> damage, const CRegion& renderedDamage) {
-    handleFullscreenSettings(pMonitor);
+    pMonitor->m_colorController->apply();
 
     const auto                                staged = renderedDamage.empty() ? pMonitor->m_commitCoordinator->takeStagedRender() : std::nullopt;
 
@@ -1693,154 +1317,20 @@ void IHyprRenderer::renderDragIcon(CRenderContext& ctx, PHLMONITOR pMonitor, con
     PROTO::data->renderDND(ctx, pMonitor, time);
 }
 
-void IHyprRenderer::setCursorSurface(SP<Desktop::View::CWLSurface> surf, int hotspotX, int hotspotY, bool force) {
-    m_cursorHasSurface = surf && surf->resource();
-
-    m_lastCursorData.name     = "";
-    m_lastCursorData.surf     = surf;
-    m_lastCursorData.hotspotX = hotspotX;
-    m_lastCursorData.hotspotY = hotspotY;
-
-    if (m_cursorHidden && !force)
-        return;
-
-    Pointer::Cursor::mgr()->setCursorSurface(surf, {hotspotX, hotspotY});
+SP<ITexture> IHyprRenderer::screencopyDeniedTexture() const {
+    return m_screencopyDeniedTexture;
 }
 
-void IHyprRenderer::setCursorFromName(const std::string& name, bool force) {
-    m_cursorHasSurface = true;
-
-    if (name == m_lastCursorData.name && !force)
-        return;
-
-    m_lastCursorData.name = name;
-
-    static auto getShapeOrDefault = [](std::string_view name) -> wpCursorShapeDeviceV1Shape {
-        const auto it = std::ranges::find(CURSOR_SHAPE_NAMES, name);
-
-        if (it == CURSOR_SHAPE_NAMES.end()) {
-            // clang-format off
-            static const auto overrites = std::unordered_map<std::string_view, wpCursorShapeDeviceV1Shape> {
-              {"top_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE},
-              {"bottom_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE},
-              {"left_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE},
-              {"right_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE},
-              {"top_left_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE},
-              {"bottom_left_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE},
-              {"top_right_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE},
-              {"bottom_right_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE},
-            };
-            // clang-format on
-
-            if (overrites.contains(name))
-                return overrites.at(name);
-
-            return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-        }
-
-        return sc<wpCursorShapeDeviceV1Shape>(std::distance(CURSOR_SHAPE_NAMES.begin(), it));
-    };
-
-    const auto newShape = getShapeOrDefault(name);
-
-    if (newShape != m_lastCursorData.shape) {
-        m_lastCursorData.shapePrevious = m_lastCursorData.shape;
-        m_lastCursorData.switchedTimer.reset();
-    }
-
-    m_lastCursorData.shape = newShape;
-
-    m_lastCursorData.surf.reset();
-
-    if (m_cursorHidden && !force)
-        return;
-
-    if (Pointer::Cursor::mgr())
-        Pointer::Cursor::mgr()->setCursorFromName(name);
+uint IHyprRenderer::failedAssetsCount() const {
+    return m_failedAssetsNo;
 }
 
-void IHyprRenderer::ensureCursorRenderingMode() {
-    static auto PINVISIBLE     = CConfigValue<Config::BOOL>("cursor:invisible");
-    static auto PCURSORTIMEOUT = CConfigValue<Config::FLOAT>("cursor:inactive_timeout");
-    static auto PHIDEONTOUCH   = CConfigValue<Config::BOOL>("cursor:hide_on_touch");
-    static auto PHIDEONTABLET  = CConfigValue<Config::BOOL>("cursor:hide_on_tablet");
-    static auto PHIDEONKEY     = CConfigValue<Config::BOOL>("cursor:hide_on_key_press");
-
-    if (*PCURSORTIMEOUT <= 0)
-        m_cursorHiddenConditions.hiddenOnTimeout = false;
-    if (*PHIDEONTOUCH == 0)
-        m_cursorHiddenConditions.hiddenOnTouch = false;
-    if (*PHIDEONTABLET == 0)
-        m_cursorHiddenConditions.hiddenOnTablet = false;
-    if (*PHIDEONKEY == 0)
-        m_cursorHiddenConditions.hiddenOnKeyboard = false;
-
-    if (*PCURSORTIMEOUT > 0)
-        m_cursorHiddenConditions.hiddenOnTimeout = *PCURSORTIMEOUT < Input::mgr()->m_lastCursorMovement.getSeconds();
-
-    scheduleCursorTicker(m_cursorTicker, m_cursorHiddenConditions.hiddenOnTimeout);
-
-    m_cursorHiddenByCondition =
-        m_cursorHiddenConditions.hiddenOnTimeout || m_cursorHiddenConditions.hiddenOnTouch || m_cursorHiddenConditions.hiddenOnTablet || m_cursorHiddenConditions.hiddenOnKeyboard;
-
-    const bool HIDE = m_cursorHiddenByCondition || (*PINVISIBLE != 0) || PROTO::inputCapture->isCaptured();
-
-    if (HIDE == m_cursorHidden)
-        return;
-
-    if (HIDE)
-        LOG(Log::DEBUG, "Hiding the cursor (hl-mandated)");
-    else
-        LOG(Log::DEBUG, "Showing the cursor (hl-mandated)");
-
-    for (auto const& m : State::monitorState()->monitors()) {
-        if (!Pointer::mgr()->softwareLockedFor(m))
-            continue;
-
-        Pointer::mgr()->damageCursor(m, m->shouldSkipScheduleFrameOnMouseEvent());
-    }
-
-    setCursorHidden(HIDE);
+void IHyprRenderer::requestScreenShaderReload() {
+    m_reloadScreenShader = true;
 }
 
-void IHyprRenderer::setCursorHidden(bool hide) {
-
-    if (hide == m_cursorHidden)
-        return;
-
-    m_cursorHidden = hide;
-
-    if (hide) {
-        Pointer::mgr()->resetCursorImage();
-        return;
-    }
-
-    if (m_lastCursorData.surf.has_value())
-        setCursorSurface(m_lastCursorData.surf.value(), m_lastCursorData.hotspotX, m_lastCursorData.hotspotY, true);
-    else if (!m_lastCursorData.name.empty())
-        setCursorFromName(m_lastCursorData.name, true);
-    else
-        setCursorFromName("left_ptr", true);
-}
-
-bool IHyprRenderer::shouldRenderCursor() {
-    return !m_cursorHidden && m_cursorHasSurface;
-}
-
-std::tuple<float, float, float> IHyprRenderer::getRenderTimes(PHLMONITOR pMonitor) {
-    const auto POVERLAY = &Debug::overlay()->m_monitorOverlays[pMonitor];
-
-    float      avgRenderTime = 0;
-    float      maxRenderTime = 0;
-    float      minRenderTime = 9999;
-    for (auto const& rt : POVERLAY->m_lastRenderTimes) {
-        maxRenderTime = std::max(rt, maxRenderTime);
-        minRenderTime = std::min(rt, minRenderTime);
-        avgRenderTime += rt;
-    }
-    avgRenderTime /= POVERLAY->m_lastRenderTimes.empty() ? 1 : POVERLAY->m_lastRenderTimes.size();
-
-    return std::make_tuple<>(avgRenderTime, maxRenderTime, minRenderTime);
+bool IHyprRenderer::consumeScreenShaderReload() {
+    return std::exchange(m_reloadScreenShader, false);
 }
 
 static int handleCrashLoop(void* data) {

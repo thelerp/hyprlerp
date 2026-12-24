@@ -11,8 +11,6 @@
 #include "../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../output/MonitorWindowTransaction.hpp"
-#include "../../Compositor.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../desktop/state/FloatState.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../state/MonitorState.hpp"
@@ -22,6 +20,7 @@
 #include "../../desktop/view/Group.hpp"
 #include "../../input/InputManager.hpp"
 #include "../../helpers/math/Expression.hpp"
+#include "../../output/Damage.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -62,10 +61,10 @@ void CWindowTarget::updatePos(uint8_t flags) {
     const CBox PREV_BOX      = DEFER_UPDATES ? CBox{} : m_window->getFullWindowBoundingBox();
 
     if (!DEFER_UPDATES)
-        Render::renderer()->damageWindow(m_window.lock());
+        Monitor::Damage::window(m_window.lock());
     CScopeGuard x([this, DEFER_UPDATES, PREV_BOX] {
         if (!DEFER_UPDATES && m_window && m_window->getFullWindowBoundingBox() != PREV_BOX)
-            Render::renderer()->damageWindow(m_window.lock());
+            Monitor::Damage::window(m_window.lock());
     });
 
     if (!m_space || !m_space->workspace())
@@ -108,7 +107,7 @@ void CWindowTarget::updatePos(uint8_t flags) {
 
     // prevent re-setting a covering FS window's pos after it is set by the FS calls
     if (m_window && Fullscreen::controller()->isFullscreen(effectiveWindow(), std::nullopt, true)) {
-        if (!Fullscreen::controller()->m_windowPosSettingQueued)
+        if (!Fullscreen::controller()->windowPosSettingAllowed())
             return;
     }
 
@@ -146,6 +145,7 @@ void CWindowTarget::updatePos(uint8_t flags) {
 
     /* Non-Fs Tiled Windows */
 
+    Monitor::Damage::window(window());
     const auto VISUAL_BOX = visualAllocation(m_window.lock());
     auto       calcPos    = VISUAL_BOX.pos();
     auto       calcSize   = VISUAL_BOX.size();
@@ -303,7 +303,7 @@ void CWindowTarget::setFloating(bool x) {
     m_cantLockCursor = false;
 
     m_floating = x;
-    m_window->m_state &= ~Desktop::View::WINDOW_STATE_PINNED;
+    m_window->setPinned(false);
     m_window->stateTracker().scheduleUpdate();
     m_window->backend().setTiled(!x);
 
@@ -493,7 +493,7 @@ void CWindowTarget::sendWindowSize(bool force) {
 }
 
 void CWindowTarget::damageEntire() {
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 }
 
 void CWindowTarget::warpPositionSize() {

@@ -35,8 +35,7 @@
 #include "../helpers/math/Math.hpp"
 #include "../helpers/time/Time.hpp"
 #include "../helpers/cm/ColorRepresentation.hpp"
-#include "../../protocols/cursor-shape-v1.hpp"
-#include "desktop/view/Popup.hpp"
+#include "../desktop/view/Popup.hpp"
 #include "Framebuffer.hpp"
 #include "Texture.hpp"
 
@@ -74,9 +73,6 @@ struct SBackdropScope;
 namespace Screenshare {
     class CScreenshareFrame;
 };
-namespace Pointer {
-    class CPointerManager;
-}
 
 namespace Render {
     using CScopeGuard = Hyprutils::Utils::CScopeGuard;
@@ -154,26 +150,10 @@ namespace Render {
         WP<Render::GL::CHyprOpenGLImpl> glBackend();
 
         void                            renderMonitor(PHLMONITOR pMonitor, bool commit = true);
-        void                            arrangeLayersForMonitor(const MONITORID&);
-        void                            damageSurface(SP<CWLSurfaceResource>, double, double, double scale = 1.0);
-        void                            damageWindow(PHLWINDOW, bool forceFull = false);
-        void                            damageBox(const CBox&, bool skipFrameSchedule = false);
-        void                            damageBox(const int& x, const int& y, const int& w, const int& h);
-        void                            damageRegion(const CRegion&);
-        void                            damageMonitor(PHLMONITOR);
-        void                            damageMirrorsWith(PHLMONITOR, const CRegion&);
-        bool                            shouldRenderWindow(PHLWINDOW, PHLMONITOR);
-        bool                            shouldRenderWindow(PHLWINDOW);
         bool                            shouldRenderMonitor(PHLMONITOR);
-        void                            ensureCursorRenderingMode();
-        bool                            shouldRenderCursor();
-        void                            setCursorHidden(bool hide);
 
-        std::tuple<float, float, float> getRenderTimes(PHLMONITOR pMonitor); // avg max min
         void                            ensureLockTexturesRendered(bool load);
         void                            renderLockscreen(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, const CBox& geometry);
-        void                            setCursorSurface(SP<Desktop::View::CWLSurface> surf, int hotspotX, int hotspotY, bool force = false);
-        void                            setCursorFromName(const std::string& name, bool force = false);
         void                            onRenderbufferDestroy(IRenderbuffer* rb);
         bool                            isNvidia();
         bool                            isIntel();
@@ -198,7 +178,6 @@ namespace Render {
         CRenderContext&                     context();
 
         NColorManagement::PImageDescription workBufferImageDescription(const CRenderContext& ctx);
-        PHLMONITORREF                       m_mostHzMonitor;
 
         void                                setSurfaceScanoutMode(SP<CWLSurfaceResource> surface, PHLMONITOR monitor); // nullptr monitor resets
 
@@ -207,21 +186,10 @@ namespace Render {
         bool                                m_crashingInProgress = false;
         float                               m_crashingDistort    = 0.5f;
         wl_event_source*                    m_crashingLoop       = nullptr;
-        wl_event_source*                    m_cursorTicker       = nullptr;
 
-        struct {
-            int                                          hotspotX      = 0;
-            int                                          hotspotY      = 0;
-            wpCursorShapeDeviceV1Shape                   shape         = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-            wpCursorShapeDeviceV1Shape                   shapePrevious = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-            CTimer                                       switchedTimer;
-            std::optional<SP<Desktop::View::CWLSurface>> surf;
-            std::string                                  name;
-        } m_lastCursorData;
-
-        static void            addPassElement(CRenderContext& ctx, UP<IPassElement>&& element);
-        static CRenderPass&    currentPass(CRenderContext& ctx);
-        static UP<CScopeGuard> redirectPass(CRenderContext& ctx, CRenderPass* pass);
+        static void                         addPassElement(CRenderContext& ctx, UP<IPassElement>&& element);
+        static CRenderPass&                 currentPass(CRenderContext& ctx);
+        static UP<CScopeGuard>              redirectPass(CRenderContext& ctx, CRenderPass* pass);
 
         SP<ITexture> renderSplash(const std::function<SP<ITexture>(const int, const int, unsigned char* const)>& handleData, const int fontSize, const int maxWidth = 1024,
                                   const int maxHeight = 1024);
@@ -231,9 +199,10 @@ namespace Render {
                                                           uint32_t                fmt); // TODO? move to protected and fix CPointerManager::renderHWCursorBuffer
         bool                      commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::optional<Monitor::CDamageRing::CTransaction> damage = std::nullopt,
                                                                  const CRegion& renderedDamage = {}); // TODO? move to protected and fix CMonitorFrameScheduler::onPresented
-        SP<ITexture>              m_screencopyDeniedTexture;                                          // TODO? make readonly
-        uint                      m_failedAssetsNo     = 0;                                           // TODO? make readonly
-        bool                      m_reloadScreenShader = true;                                        // at launch it can be set
+        SP<ITexture>              screencopyDeniedTexture() const;
+        uint                      failedAssetsCount() const;
+        void                      requestScreenShaderReload();
+        bool                      consumeScreenShaderReload(); // returns whether a reload was requested and clears the request
         CTimer                    m_globalTimer;
 
         void                      draw(CRenderContext& ctx, WP<IPassElement> element, const CRegion& damage = {});
@@ -325,7 +294,6 @@ namespace Render {
         SCMSettings getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription, const NColorManagement::PImageDescription targetImageDescription,
                                   SP<CWLSurfaceResource> surface = nullptr, bool modifySDR = false, float sdrMinLuminance = -1.0f, int sdrMaxLuminance = -1,
                                   bool shouldUseSurface = false);
-        void        clearCMSettingsCache(CRenderContext& ctx);
         virtual bool reloadShaders(const std::string& path = "") = 0;
         virtual void trimIdleVram(const PHLMONITOR& /*monitor*/ = nullptr, bool /*aggressive*/ = false) {}
         bool         hasSeamlessWallpaper() const {
@@ -367,10 +335,7 @@ namespace Render {
         SP<ITexture>                  m_lockTtyTextTexture;
         std::vector<SP<IFramebuffer>> m_snapshotFBPool;
 
-        void                          handleFullscreenSettings(PHLMONITOR pMonitor);
-
         // old private:
-        void arrangeLayerArray(PHLMONITOR, const std::vector<PHLLSREF>&, bool, CBox*);
         void renderWorkspace(CRenderContext& ctx, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now, const CBox& geometry);
         void renderWorkspace(CRenderContext& ctx, PHLWORKSPACE workspace, const Time::steady_tp& now, eSceneMode mode);
         void renderIME(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, const CBox& geometry);
@@ -416,30 +381,18 @@ namespace Render {
         SP<EventLoop::CEventLoopTimer>    m_seamlessReadyFallbackTimer;
         SP<EventLoop::CEventLoopTimer>    m_seamlessBgReleaseTimer;
 
-        bool                              m_cursorHidden            = false;
-        bool                              m_cursorHiddenByCondition = false;
-        bool                              m_cursorHasSurface        = false;
-        bool                              m_nvidia                  = false;
-        bool                              m_intel                   = false;
-        bool                              m_software                = false;
-        bool                              m_mgpu                    = false;
+        bool                              m_nvidia   = false;
+        bool                              m_intel    = false;
+        bool                              m_software = false;
+        bool                              m_mgpu     = false;
 
-        struct {
-            bool hiddenOnTouch    = false;
-            bool hiddenOnTablet   = false;
-            bool hiddenOnTimeout  = false;
-            bool hiddenOnKeyboard = false;
-        } m_cursorHiddenConditions;
-
-        std::vector<SP<IRenderbuffer>> m_renderbuffers;
-        std::vector<PHLWINDOWREF>      m_renderUnfocused;
-        SP<EventLoop::CEventLoopTimer> m_renderUnfocusedTimer;
+        std::vector<SP<IRenderbuffer>>    m_renderbuffers;
+        std::vector<PHLWINDOWREF>         m_renderUnfocused;
+        SP<EventLoop::CEventLoopTimer>    m_renderUnfocusedTimer;
 
         friend class CRenderPass;
         friend class Render::GL::CHyprOpenGLImpl;
         friend class Screenshare::CScreenshareFrame;
-        friend class Input::CInputManager;
-        friend class Pointer::CPointerManager;
         friend class Monitor::CMonitor;
         friend class CMonitorScene;
         friend class ::CMissionControl;
@@ -451,12 +404,13 @@ namespace Render {
             ONLY_WORKSPACE_FS,
         };
 
-        bool m_renderingMonitor = false;
+        SP<ITexture> m_screencopyDeniedTexture;
+        uint         m_failedAssetsNo = 0;
+
+        bool         m_renderingMonitor   = false;
+        bool         m_reloadScreenShader = true; // at launch it can be set
 
         struct {
-            CHyprSignalListener keyboardKey;
-            CHyprSignalListener mouseMove;
-            CHyprSignalListener monitorFocused;
             CHyprSignalListener windowUpdateRules;
             CHyprSignalListener configReloaded;
         } m_listeners;

@@ -5,8 +5,6 @@
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowPresentation.hpp"
 #include "../view/WLSurface.hpp"
-#include "../../Compositor.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../ipc/s2/S2.hpp"
 #include "../../input/InputManager.hpp"
 #include "../../seat/SeatManager.hpp"
@@ -16,13 +14,13 @@
 #include "../../layout/target/WindowTarget.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../workspace/query/Query.hpp"
+#include "../../output/Damage.hpp"
+#include "../../output/Monitor.hpp"
 
 using namespace Desktop;
 
-#define COMMA ,
-
-SP<CFocusState> Desktop::focusState() {
-    static SP<CFocusState> state = makeShared<CFocusState>();
+UP<CFocusState>& Desktop::focusState() {
+    static UP<CFocusState> state = makeUnique<CFocusState>();
     return state;
 }
 
@@ -65,7 +63,7 @@ static SFullscreenWorkspaceFocusResult onFullscreenWorkspaceFocusWindow(PHLWINDO
         pWindow->fullscreenPolicy().setAllowedOverFullscreen(true);
         pWindow->updateFullscreenInputState();
         Animation::Workspace::setFullscreenFloatingFade(pWindow, 1.F);
-        Render::renderer()->damageWindow(pWindow);
+        Monitor::Damage::window(pWindow);
         return {};
     }
 
@@ -136,7 +134,7 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
     }
 
     if (!pWindow || !pWindow->priorityFocus()) {
-        if (!Input::mgr()->m_exclusiveKeyboardLSes.empty()) {
+        if (Input::mgr()->hasExclusiveKeyboardLayer()) {
             LOG(Log::DEBUG, "Refusing a keyboard focus to a window because of an exclusive ls");
             return;
         }
@@ -187,7 +185,7 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
         return;
     }
 
-    if (m_focusWindow.lock() == pWindow && Seat::mgr()->m_state.keyboardFocus == surface && Seat::mgr()->m_state.keyboardFocus)
+    if (m_focusWindow.lock() == pWindow && Seat::mgr()->state().keyboardFocus == surface && Seat::mgr()->state().keyboardFocus)
         return;
 
     const auto PMONITOR = pWindow->m_monitor.lock();
@@ -268,7 +266,7 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
 }
 
 void CFocusState::rawSurfaceFocus(SP<CWLSurfaceResource> pSurface, PHLWINDOW pWindowOwner) {
-    if (Seat::mgr()->m_state.keyboardFocus == pSurface || (pWindowOwner && Seat::mgr()->m_state.keyboardFocus == pWindowOwner->wlSurface()->resource()))
+    if (Seat::mgr()->state().keyboardFocus == pSurface || (pWindowOwner && Seat::mgr()->state().keyboardFocus == pWindowOwner->wlSurface()->resource()))
         return; // Don't focus when already focused on this.
 
     if (SessionLock::mgr()->isSessionLocked() && pSurface && !SessionLock::mgr()->isSurfaceSessionLock(pSurface))

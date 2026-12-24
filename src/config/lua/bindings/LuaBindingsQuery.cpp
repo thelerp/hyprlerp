@@ -20,6 +20,8 @@
 
 #include "../../../layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp"
 #include "layout/algorithm/Algorithm.hpp"
+#include "../../../desktop/state/ViewState.hpp"
+#include "../../../desktop/state/WindowState.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -446,7 +448,8 @@ static int hlGetWorkspaceWindows(lua_State* L) {
 }
 
 static int hlGetCurrentSubmap(lua_State* L) {
-    lua_pushstring(L, Config::Actions::state()->m_currentSubmap.c_str());
+    const auto SUBMAP = Keybinds::mgr()->currentSubmap();
+    lua_pushlstring(L, SUBMAP.data(), SUBMAP.size());
     return 1;
 }
 

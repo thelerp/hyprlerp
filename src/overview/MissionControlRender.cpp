@@ -1,4 +1,5 @@
 #include "MissionControl.hpp"
+#include "../output/Damage.hpp"
 #include "MissionControlLayout.hpp"
 
 #include "../config/ConfigValue.hpp"
@@ -487,7 +488,7 @@ void CMissionControl::damageCard(int idx) {
     if (dmg.empty())
         return;
     dmg.translate(mon->m_position);
-    Render::renderer()->damageBox(dmg);
+    Monitor::Damage::box(dmg);
 }
 
 void CMissionControl::damageSpace(int idx) {
@@ -506,7 +507,7 @@ void CMissionControl::damageSpace(int idx) {
     if (dmg.empty())
         return;
     dmg.translate(mon->m_position);
-    Render::renderer()->damageBox(dmg);
+    Monitor::Damage::box(dmg);
 }
 
 void CMissionControl::damageAddSpace() {
@@ -523,7 +524,7 @@ void CMissionControl::damageAddSpace() {
     if (dmg.empty())
         return;
     dmg.translate(mon->m_position);
-    Render::renderer()->damageBox(dmg);
+    Monitor::Damage::box(dmg);
 }
 
 SP<Render::ITexture> CMissionControl::getCachedText(const std::string& text, int fontPx, const CHyprColor& color, int maxWidthPx) {

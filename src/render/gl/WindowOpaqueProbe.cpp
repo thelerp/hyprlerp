@@ -1,4 +1,5 @@
 #include "WindowOpaqueProbe.hpp"
+#include "../../output/Damage.hpp"
 
 #include "AsyncReadback.hpp"
 #include "../../desktop/rule/windowRule/WindowRuleApplicator.hpp"
@@ -176,7 +177,7 @@ void main() {
                 // backdrop/blur behind it renders on the next frame.
                 if (wasOpaque && !allOpaq) {
                     if (const auto win = entry.window.lock(); win && Render::renderer())
-                        Render::renderer()->damageWindow(win);
+                        Monitor::Damage::window(win);
                 }
             }
         }

@@ -7,9 +7,10 @@
 #include "../screenshare/ScreenshareManager.hpp"
 #include "../protocols/PresentationTime.hpp"
 #include "../protocols/types/Buffer.hpp"
-#include "../render/Renderer.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../debug/log/Logger.hpp"
+#include "Damage.hpp"
+#include "MonitorColorController.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -254,8 +255,8 @@ void COutputCommitCoordinator::submitted(SFrame& frame, bool async) {
 #endif
         if (!frame.copyFBPrepared && m_monitor->resources())
             m_monitor->resources()->markMirrorFBStale(frame.renderedDamage);
-        if (!m_monitor->m_mirrors.empty() && Render::renderer())
-            Render::renderer()->damageMirrorsWith(m_monitor->m_self.lock(), frame.renderedDamage);
+        if (!m_monitor->m_mirrors.empty())
+            Monitor::Damage::mirrorsWith(m_monitor->m_self.lock(), frame.renderedDamage);
     } else if (!frame.copyFBPrepared && m_monitor->resources())
         m_monitor->resources()->markMirrorFBStale();
 
@@ -321,7 +322,7 @@ void COutputCommitCoordinator::failed(SFrame&& frame, bool rollbackSwapchain) {
 #endif
         m_monitor->m_output->state->setBuffer(nullptr);
         m_monitor->m_lastScanout.reset();
-        m_monitor->m_previousFSWindow.reset();
+        m_monitor->m_colorController->invalidate();
     }
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
     else if (frame.kind == FRAME_COMPOSED) {

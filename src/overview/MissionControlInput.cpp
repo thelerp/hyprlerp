@@ -1,4 +1,5 @@
 #include "MissionControl.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
 
 #include "../desktop/view/LayerSurface.hpp"
 #include "../desktop/view/WLSurface.hpp"
@@ -94,7 +95,7 @@ void CMissionControl::updateCursorShape() {
 
     if (desired != m_lastCursorShape) {
         m_lastCursorShape = desired;
-        Render::renderer()->setCursorFromName(desired);
+        Pointer::Cursor::visibility()->requestFromName(desired);
     }
 }
 

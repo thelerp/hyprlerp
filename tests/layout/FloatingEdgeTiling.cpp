@@ -164,7 +164,7 @@ namespace {
             m_installedGlobals        = true;
 
             Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
-            Desktop::focusState()                  = makeShared<Desktop::CFocusState>();
+            Desktop::focusState()                  = makeUnique<Desktop::CFocusState>();
             Fullscreen::controller()               = makeUnique<Fullscreen::CFullscreenController>();
             State::monitorState()                  = makeUnique<State::CMonitorStateTracker>();
             Core::compositor()                     = makeUnique<Core::CCompositor>(true);
@@ -189,8 +189,6 @@ namespace {
             Layout::mgr()                  = makeUnique<Layout::CLayoutManager>();
             Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
             Render::renderer()             = makeUnique<CNullRenderer>();
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation    = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "edge-tile-test-presentation");
             PROTO::compositor      = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "edge-tile-test-compositor");
@@ -354,7 +352,7 @@ namespace {
         UP<IHyprRenderer>                                          m_previousRenderer;
         UP<Render::CDecorationPositioner>                          m_previousDecoPositioner;
         UP<Desktop::CWindowState>                                  m_previousWindows;
-        SP<Desktop::CFocusState>                                   m_previousFocus;
+        UP<Desktop::CFocusState>                                   m_previousFocus;
         UP<Fullscreen::CFullscreenController>                      m_previousFullscreen;
         UP<State::CMonitorStateTracker>                            m_previousMonitorState;
         UP<Event::CEventBus>                                       m_previousEventBus;

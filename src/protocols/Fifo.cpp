@@ -9,7 +9,8 @@
 #include "../desktop/view/types/AlphaModifiable.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../eventLoop/EventLoopTimer.hpp"
-#include "../render/Renderer.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../desktop/view/window/WindowPresentation.hpp"
 #include <algorithm>
 #include <chrono>
 #include <aquamarine/output/Output.hpp>
@@ -75,7 +76,7 @@ CFifoResource::CFifoResource(UP<CWpFifoV1>&& resource_, SP<CWLSurfaceResource> s
             const auto sub = dynamicPointerCast<CSubsurfaceRole>(m_surface->m_role);
             if (sub) {
                 const auto subsurface = sub->m_subsurface.lock();
-                if (subsurface && subsurface->m_sync)
+                if (subsurface && subsurface->synchronized())
                     return;
             }
         }
@@ -95,10 +96,9 @@ CFifoResource::CFifoResource(UP<CWpFifoV1>&& resource_, SP<CWLSurfaceResource> s
                     if (view) {
                         const auto& window        = view->type() == Desktop::View::VIEW_TYPE_WINDOW ? dynamicPointerCast<Desktop::View::CWindow>(view) : nullptr;
                         const auto  alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
-                        const bool  isVisible     = (view->mapped() && view->acceptsInput() && (!alphaModifier || alphaModifier->alphaNonZero()) && //
-                                                     (!window || std::ranges::any_of(State::monitorState()->monitors(), [window](const auto& mon) {
-                                                    return Render::renderer()->shouldRenderWindow(window, mon);
-                                                     })));
+                        const bool  isVisible =
+                            (view->mapped() && view->acceptsInput() && (!alphaModifier || alphaModifier->alphaNonZero()) && //
+                             (!window || std::ranges::any_of(State::monitorState()->monitors(), [window](const auto& mon) { return window->presentation().visibleOn(mon); })));
                         if (isVisible)
                             shouldLock = true;
                         else if (*PINVIS == 2) // never
@@ -152,7 +152,7 @@ bool CFifoResource::isOnActivePresentingOutput() const {
                 const auto window        = view->type() == Desktop::View::VIEW_TYPE_WINDOW ? dynamicPointerCast<Desktop::View::CWindow>(view) : nullptr;
                 const auto alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
                 const bool visible       = view->mapped() && (!alphaModifier || alphaModifier->alphaNonZero()) &&
-                    (!window || !Render::renderer() || Render::renderer()->shouldRenderWindow(window, m));
+                    (!window || window->presentation().visibleOn(m));
                 if (!visible)
                     return false;
             }

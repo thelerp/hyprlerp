@@ -1,13 +1,12 @@
 #include "InputMethodPopup.hpp"
 #include "InputManager.hpp"
-#include "../Compositor.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../protocols/FractionalScale.hpp"
 #include "../protocols/InputMethodV2.hpp"
 #include "../protocols/core/Compositor.hpp"
 #include "../output/Monitor.hpp"
 #include "../state/MonitorState.hpp"
-#include "../render/Renderer.hpp"
+#include "../output/Damage.hpp"
 #include <algorithm>
 
 namespace {
@@ -79,7 +78,7 @@ void CInputPopup::damageEntire() {
         return;
     }
     CBox box = globalBox();
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 }
 
 void CInputPopup::damageSurface() {
@@ -91,7 +90,7 @@ void CInputPopup::damageSurface() {
     }
 
     Vector2D pos = globalBox().pos();
-    Render::renderer()->damageSurface(m_surface->resource(), pos.x, pos.y);
+    Monitor::Damage::surface(m_surface->resource(), pos.x, pos.y);
 }
 
 void CInputPopup::updateBox() {
@@ -195,6 +194,6 @@ bool CInputPopup::shouldBeRendered() {
     if (!OWNER)
         return false;
 
-    const auto KB_FOCUS = Seat::mgr()->m_state.keyboardFocus;
+    const auto KB_FOCUS = Seat::mgr()->state().keyboardFocus;
     return KB_FOCUS && KB_FOCUS == OWNER->resource();
 }

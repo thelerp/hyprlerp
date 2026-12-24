@@ -1,4 +1,5 @@
 #include "FloatingInternal.hpp"
+#include "../../../../output/Damage.hpp"
 
 #include "../../Algorithm.hpp"
 #include "../../../../animation/AnimationManager.hpp"
@@ -54,7 +55,7 @@ namespace {
 
 void CDefaultFloatingAlgorithm::damagePreview() {
     if (!m_previewDamagedBox.empty())
-        Render::renderer()->damageBox(m_previewDamagedBox);
+        Monitor::Damage::box(m_previewDamagedBox);
 
     if (m_previewAlpha->value() <= 0.F) {
         m_previewDamagedBox = {};
@@ -68,7 +69,7 @@ void CDefaultFloatingAlgorithm::damagePreview() {
     }
 
     m_previewDamagedBox = CUR_BOX.copy().expand(2);
-    Render::renderer()->damageBox(m_previewDamagedBox);
+    Monitor::Damage::box(m_previewDamagedBox);
 }
 
 void CDefaultFloatingAlgorithm::resetPreview() {

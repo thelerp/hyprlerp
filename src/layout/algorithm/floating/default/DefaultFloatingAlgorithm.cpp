@@ -1,4 +1,5 @@
 #include "DefaultFloatingAlgorithm.hpp"
+#include "../../../../output/Damage.hpp"
 #include "FloatingInternal.hpp"
 
 #include "../../Algorithm.hpp"
@@ -6,7 +7,6 @@
 #include "../../../target/WindowTarget.hpp"
 #include "../../../space/Space.hpp"
 
-#include "../../../../Compositor.hpp"
 #include "../../../../animation/AnimationManager.hpp"
 #include "../../../../config/ConfigManager.hpp"
 #include "../../../../config/ConfigValue.hpp"
@@ -21,6 +21,7 @@
 #include "../../../../protocols/SessionManagement.hpp"
 #include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
+#include "../../../../desktop/view/window/Window.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,7 +55,7 @@ CDefaultFloatingAlgorithm::CDefaultFloatingAlgorithm() {
 CDefaultFloatingAlgorithm::~CDefaultFloatingAlgorithm() {
     try {
         if (!m_previewDamagedBox.empty() && Render::renderer() && (!Core::compositor() || !Core::compositor()->m_isShuttingDown))
-            Render::renderer()->damageBox(m_previewDamagedBox);
+            Monitor::Damage::box(m_previewDamagedBox);
         if (Core::compositor() && Core::compositor()->m_isShuttingDown) {
             flushSpaceTargets();
             flushRememberedSizes();

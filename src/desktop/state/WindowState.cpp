@@ -1,10 +1,11 @@
 #include "WindowState.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../fullscreen/FullscreenController.hpp"
-#include "../../render/Renderer.hpp"
+#include "../../output/Damage.hpp"
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowFullscreenPolicy.hpp"
 #include "../view/window/WindowPresentation.hpp"
+#include "../../output/Damage.hpp"
 
 #include <algorithm>
 #include <ranges>
@@ -66,15 +67,15 @@ void CWindowState::moveToZ(PHLWINDOW w, bool top) {
 
     auto moveSingleToZ = [&](PHLWINDOW pw) -> void {
         if (!top && pw->mapped())
-            Render::renderer()->damageWindow(pw, true);
+            Monitor::Damage::window(pw, true);
 
         if (top)
             moveToTop(pw);
         else
             moveToBottom(pw);
 
-        if (top && pw->mapped())
-            Render::renderer()->damageWindow(pw);
+        if (pw->mapped())
+            Monitor::Damage::window(pw);
     };
 
     // move transient stack together for both Wayland and X11

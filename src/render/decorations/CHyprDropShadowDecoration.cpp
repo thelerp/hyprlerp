@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include "../BackdropHash.hpp"
-#include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../pass/ShadowPassElement.hpp"
@@ -14,6 +13,8 @@
 #include "../pass/RectPassElement.hpp"
 #include "../pass/TextureMatteElement.hpp"
 #include "../../state/MonitorState.hpp"
+#include "../../desktop/view/window/Window.hpp"
+#include "../../output/Damage.hpp"
 
 CHyprDropShadowDecoration::CHyprDropShadowDecoration(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow), m_window(pWindow) {
     ;
@@ -123,13 +124,13 @@ void CHyprDropShadowDecoration::damageEntire() {
     }
 
     for (auto const& m : State::monitorState()->monitors()) {
-        if (!Render::renderer()->shouldRenderWindow(PWINDOW, m)) {
+        if (!PWINDOW->presentation().visibleOn(m)) {
             const CRegion monitorRegion({m->m_position, m->m_size});
             shadowRegion.subtract(monitorRegion);
         }
     }
 
-    Render::renderer()->damageRegion(shadowRegion);
+    Monitor::Damage::region(shadowRegion);
 }
 
 void CHyprDropShadowDecoration::updateWindow(PHLWINDOW pWindow) {

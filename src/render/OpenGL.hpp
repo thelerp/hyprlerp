@@ -20,7 +20,7 @@
 
 #include <cairo/cairo.h>
 
-#include "render/SyncFDManager.hpp"
+#include "SyncFDManager.hpp"
 #include "types.hpp"
 #include "Shader.hpp"
 #include "Texture.hpp"
@@ -301,21 +301,20 @@ namespace Render::GL {
             m_halfMipCache.evict(texID);
         }
 
-        void                                      destroyMonitorResources(PHLMONITORREF);
+        bool                    saveBufferForMirror(CRenderContext& ctx, const CBox&);
 
-        bool                                      saveBufferForMirror(CRenderContext& ctx, const CBox&);
+        void                    applyScreenShader(const std::string& path);
 
-        void                                      applyScreenShader(const std::string& path);
+        void                    renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off);
 
-        void                                      renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off);
+        std::vector<SDRMFormat> getDRMFormats();
+        std::vector<uint64_t>   getDRMFormatModifiers(DRMFormat format);
+        EGLImageKHR             createEGLImage(const Aquamarine::SDMABUFAttrs& attrs, const NColorManagement::SColorRepresentation& representation = {});
 
-        std::vector<SDRMFormat>                   getDRMFormats();
-        std::vector<uint64_t>                     getDRMFormatModifiers(DRMFormat format);
-        EGLImageKHR                               createEGLImage(const Aquamarine::SDMABUFAttrs& attrs, const NColorManagement::SColorRepresentation& representation = {});
+        bool                    initShaders(const std::string& path = "");
 
-        bool                                      initShaders(const std::string& path = "");
+        WP<CShader>             useShader(WP<CShader> prog);
 
-        WP<CShader>                               useShader(WP<CShader> prog);
         void                                      useRawProgram(GLuint prog);
 
         bool                                      explicitSyncSupported();
@@ -327,22 +326,15 @@ namespace Render::GL {
         WP<CShader>                               getShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant);
         bool                                      hasShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant) const;
 
-        bool                                      m_shadersInitialized = false;
-        SP<SPreparedShaders>                      m_shaders;
-
-        Hyprutils::OS::CFileDescriptor            m_gbmFD;
-        gbm_device*                               m_gbmDevice  = nullptr;
-        EGLContext                                m_eglContext = nullptr;
         EGLDisplay                                m_eglDisplay = nullptr;
-        EGLDeviceEXT                              m_eglDevice  = nullptr;
 
-        std::map<PHLMONITORREF, SP<IFramebuffer>> m_monitorBGFBs;
         std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
         std::vector<SP<IFramebuffer>>             m_liquidFinalFBPool;
         uint32_t                                  m_liquidScratchIdleFrames = 0;
         std::chrono::steady_clock::time_point     m_liquidScratchLastUsed   = {};
         GLuint                                    m_liquidLinearSampler     = 0;
 
+        void                                      destroyMonitorResources(PHLMONITORREF pMonitor);
         void                                      scheduleIdleVramTrim();
         void                                      trimIdleCaches(const PHLMONITOR& monitor = nullptr, bool aggressive = false);
 
@@ -403,7 +395,15 @@ namespace Render::GL {
         };
 
       private:
-        CFramebufferBindingGuard* m_bindingGuard = nullptr;
+        bool                           m_shadersInitialized = false;
+        SP<SPreparedShaders>           m_shaders;
+
+        Hyprutils::OS::CFileDescriptor m_gbmFD;
+        gbm_device*                    m_gbmDevice  = nullptr;
+        EGLContext                     m_eglContext = nullptr;
+        EGLDeviceEXT                   m_eglDevice  = nullptr;
+
+        CFramebufferBindingGuard*      m_bindingGuard = nullptr;
 
         struct {
             GLint   x      = 0;
@@ -457,8 +457,6 @@ namespace Render::GL {
         void                           initDRMFormats();
         void                           initEGL(bool gbm);
         EGLDeviceEXT                   eglDeviceFromDRMFD(int drmFD);
-        void                           addLastPressToHistory(const Vector2D& pos, bool killing, bool touch);
-
         // hyprlerp: shadowed texture unit bindings & idle VRAM trim timer
         static constexpr size_t                    MAX_SHADOWED_TEX_UNITS     = 8;
         static constexpr size_t                    MAX_PRIMARIES_CACHE_ENTRIES = 64;
@@ -472,17 +470,6 @@ namespace Render::GL {
             std::array<GLfloat, 9> matrix = {};
         };
         std::vector<SPrimariesCacheEntry> m_primariesConversionCache;
-
-        // for the final shader
-        std::array<CTimer, POINTER_PRESSED_HISTORY_LENGTH>   m_pressedHistoryTimers    = {};
-        std::array<Vector2D, POINTER_PRESSED_HISTORY_LENGTH> m_pressedHistoryPositions = {};
-        GLint                                                m_pressedHistoryKilled    = 0;
-        GLint                                                m_pressedHistoryTouched   = 0;
-
-        struct {
-            CHyprSignalListener mouseButton;
-            CHyprSignalListener touchDown;
-        } m_listeners;
 
         //
         std::optional<std::vector<uint64_t>> getModsForFormat(EGLint format);

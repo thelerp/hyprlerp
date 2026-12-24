@@ -7,6 +7,7 @@
 
 #include "../../helpers/memory/Memory.hpp"
 #include "../../helpers/memory/ManagerRegistry.hpp"
+#include "../../helpers/signal/Signal.hpp"
 
 namespace IPC::Socket2 {
     struct SEvent {
@@ -31,6 +32,7 @@ namespace IPC::Socket2 {
         };
 
         UP<IImplementation>                          m_impl;
+        CHyprSignalListener                          m_submapListener;
         std::vector<SPendingEvent>                   m_pending;
         std::unordered_map<std::string, std::string> m_lastDelivered;
         uint64_t                                     m_flushSeq = 0;

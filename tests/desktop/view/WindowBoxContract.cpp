@@ -157,8 +157,6 @@ namespace {
             Fullscreen::controller()       = makeUnique<Fullscreen::CFullscreenController>();
             Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
             Render::renderer()             = makeUnique<TestMocks::CNullRenderer>(nullptr);
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation  = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "box-contract-presentation");
             PROTO::compositor    = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "box-contract-compositor");

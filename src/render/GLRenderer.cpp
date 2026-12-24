@@ -31,6 +31,7 @@
 #include "./gl/GLTexture.hpp"
 #include "./gl/blur/Factory.hpp"
 #include "./gl/blur/Provider.hpp"
+#include "../output/Damage.hpp"
 
 #include <cstdint>
 #include <ranges>
@@ -567,7 +568,7 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
         const auto  PWORKSPACE            = w->presentation().workspace();
         const bool  ON_ACTIVE_WORKSPACE   = PWORKSPACE && (PWORKSPACE == pMonitor->m_activeWorkspace || PWORKSPACE == pMonitor->m_activeSpecialWorkspace);
         const bool  FLOATING_USES_PREBLUR = w->isFloating() && !w->presentation().onSpecialWorkspace() && !XRAY_RULE.hasValue() && floatingWindowHasBackdropOnly(pMonitor, w);
-        if (!ON_ACTIVE_WORKSPACE || !w->mapped() || w->isHidden() || !w->presentation().renderPresentation().alphaVisible || !shouldRenderWindow(w, pMonitor) ||
+        if (!ON_ACTIVE_WORKSPACE || !w->mapped() || w->isHidden() || !w->presentation().renderPresentation().alphaVisible || !w->presentation().visibleOn(pMonitor) ||
             ((w->isFloating() || w->presentation().onSpecialWorkspace()) && !XRAY && !FLOATING_USES_PREBLUR) || !w->shouldBlur())
             continue;
 
@@ -587,7 +588,7 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
     if (!hasWindows)
         return;
 
-    Render::renderer()->damageMonitor(pMonitor);
+    Monitor::Damage::monitor(pMonitor);
     pMonitor->m_blurFBShouldRender = true;
 }
 

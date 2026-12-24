@@ -13,6 +13,7 @@
 #define private   public
 #define protected public
 #include <src/render/Renderer.hpp>
+#include <src/output/Damage.hpp>
 #include <src/render/SceneResources.hpp>
 #include <src/output/MonitorResources.hpp>
 #include <src/input/InputManager.hpp>
@@ -48,6 +49,7 @@
 #include <src/layout/target/WindowTarget.hpp>
 #include <src/keybinds/Key.hpp>
 #include <src/Compositor.hpp>
+#include <src/desktop/view/window/Window.hpp>
 #include <src/desktop/state/FocusState.hpp>
 #include <src/state/MonitorState.hpp>
 #include <src/state/workspace/State.hpp>
@@ -298,7 +300,7 @@ static SDispatchResult armCursorRender(const std::string& name, int pixels) {
         RECORDING->complete = true;
         RECORDING->result   = probeCursorRender(event.context->get(), MONITOR, pixels);
     });
-    Render::renderer()->damageMonitor(MONITOR);
+    Monitor::Damage::monitor(MONITOR);
     MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
     return {};
 }
@@ -882,11 +884,11 @@ static SDispatchResult armPopupOpacity(const std::string& cls, float parentFade,
                 probePopupOpacity(event.context->get(), WINDOW, parentFade, popupOnly ? Render::RENDER_PASS_POPUP : Render::RENDER_PASS_ALL, redirected, presentationMode, ready);
             RECORDING->complete = ready;
             if (const auto MONITOR = WINDOW->m_monitor.lock(); !ready && MONITOR) {
-                Render::renderer()->damageMonitor(MONITOR);
+                Monitor::Damage::monitor(MONITOR);
                 MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
             }
         });
-    Render::renderer()->damageMonitor(WINDOW->m_monitor.lock());
+    Monitor::Damage::monitor(WINDOW->m_monitor.lock());
     return {};
 }
 
@@ -1470,7 +1472,7 @@ static SDispatchResult clearSurfaceFocus(std::string in) {
 }
 
 static SDispatchResult checkKeyboardFocusWindow(std::string in) {
-    const auto KBSURF = Seat::mgr()->m_state.keyboardFocus.lock();
+    const auto KBSURF = Seat::mgr()->state().keyboardFocus.lock();
     if (!KBSURF)
         return {.success = false, .error = "No keyboard focus"};
 
@@ -1485,7 +1487,7 @@ static SDispatchResult checkKeyboardFocusWindow(std::string in) {
 }
 
 static SDispatchResult checkKeyboardFocusLayer(std::string in) {
-    const auto KBSURF = Seat::mgr()->m_state.keyboardFocus.lock();
+    const auto KBSURF = Seat::mgr()->state().keyboardFocus.lock();
     if (!KBSURF)
         return {.success = false, .error = "No keyboard focus"};
 
@@ -1835,7 +1837,7 @@ static SDispatchResult checkTypedLayerRule(std::string in) {
 }
 
 static SDispatchResult checkPointerFocusWindow(std::string in) {
-    const auto POINTERSURF = Seat::mgr()->m_state.pointerFocus.lock();
+    const auto POINTERSURF = Seat::mgr()->state().pointerFocus.lock();
     if (!POINTERSURF)
         return {.success = false, .error = "No pointer focus"};
 
@@ -1850,7 +1852,7 @@ static SDispatchResult checkPointerFocusWindow(std::string in) {
 }
 
 static SDispatchResult checkPointerFocusLayer(std::string in) {
-    const auto POINTERSURF = Seat::mgr()->m_state.pointerFocus.lock();
+    const auto POINTERSURF = Seat::mgr()->state().pointerFocus.lock();
 
     if (!POINTERSURF)
         return {.success = false, .error = "No pointer focus"};
@@ -2214,11 +2216,11 @@ static int luaCheckKeyboardFocusLayer(lua_State* L) {
 }
 
 static int luaCheckKeyboardFocusNone(lua_State* L) {
-    return luaResult(L, {.success = Seat::mgr()->m_state.keyboardFocus.expired(), .error = "Expected no keyboard focus"});
+    return luaResult(L, {.success = Seat::mgr()->state().keyboardFocus.expired(), .error = "Expected no keyboard focus"});
 }
 
 static int luaCheckPointerFocusNone(lua_State* L) {
-    return luaResult(L, {.success = Seat::mgr()->m_state.pointerFocus.expired(), .error = "Expected no pointer focus"});
+    return luaResult(L, {.success = Seat::mgr()->state().pointerFocus.expired(), .error = "Expected no pointer focus"});
 }
 
 static int luaAddWindowRule(lua_State* L) {

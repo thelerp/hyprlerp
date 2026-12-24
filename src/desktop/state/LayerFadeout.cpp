@@ -1,4 +1,5 @@
 #include "LayerFadeout.hpp"
+#include "../../protocols/core/Compositor.hpp"
 #include "../rule/BlurRuleEffects.hpp"
 #include "../view/LayerSurface.hpp"
 #include "../../config/ConfigValue.hpp"
@@ -7,7 +8,7 @@
 #include "../../output/Monitor.hpp"
 #include "../../protocols/LayerShell.hpp"
 #include "../../render/Framebuffer.hpp"
-#include "../../render/Renderer.hpp"
+#include "../../output/Damage.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@ static int layerZIndex(PHLLS layer) {
 
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
-        Render::renderer()->damageMonitor(MONITOR);
+        Monitor::Damage::monitor(MONITOR);
 }
 
 CBox CLayerFadeout::currentVisibleBox() const {
@@ -49,7 +50,7 @@ void CLayerFadeout::damageFadeoutBox() {
     const CBox curr = currentVisibleBox().expand(64.0);
     const CBox box  = m_lastDamageBox ? unionBoxes(*m_lastDamageBox, curr) : curr;
     m_lastDamageBox = curr;
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 }
 
 SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> snapshot, float sourceAlpha) {

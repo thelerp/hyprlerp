@@ -2,7 +2,6 @@
 #include "../helpers/MiscFunctions.hpp"
 #include "../desktop/rule/Engine.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
-#include "../Compositor.hpp"
 #include "../ipc/s1/S1.hpp"
 #include "../plugins/PluginSystem.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
@@ -12,6 +11,8 @@
 #include "../layout/target/Target.hpp"
 #include "../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "event/EventBus.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../desktop/state/WindowState.hpp"
 #include <dlfcn.h>
 #include <filesystem>
 #if defined(__linux__)
@@ -482,7 +483,7 @@ APICALL bool HyprlandAPI::removeLayerEffect(HANDLE handle, uint16_t idx) {
     return true;
 }
 
-APICALL bool HyprlandAPI::addEvent(HANDLE handle, SP<Event::CEventBus::CCustomEvent> event) {
+APICALL bool HyprlandAPI::addEvent(HANDLE handle, SP<Event::CCustomEvent> event) {
     auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)

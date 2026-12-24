@@ -9,7 +9,6 @@
 #include "../space/Space.hpp"
 #include "../target/WindowTarget.hpp"
 
-#include "../../Compositor.hpp"
 #include "../../ipc/s2/S2.hpp"
 #include "../../seat/SeatManager.hpp"
 #include "../../eventLoop/EventLoopManager.hpp"
@@ -19,8 +18,10 @@
 #include "../../desktop/state/FocusState.hpp"
 #include "../../desktop/state/WindowState.hpp"
 #include "../../desktop/view/Group.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../state/MonitorState.hpp"
+#include "../../desktop/view/window/Window.hpp"
+#include "../../desktop/state/ViewState.hpp"
+#include "../../keybinds/Manager.hpp"
 
 #include <cmath>
 #include <limits>
@@ -550,8 +551,8 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
         : 0.0;
 
     PHLMONITOR   rateMonitor = (DRAG_WINDOW && DRAG_WINDOW->m_monitor) ? DRAG_WINDOW->m_monitor.lock() : nullptr;
-    if (!rateMonitor && Render::renderer())
-        rateMonitor = Render::renderer()->m_mostHzMonitor.lock();
+    if (!rateMonitor)
+        rateMonitor = State::monitorState()->mostHzMonitor();
     const double REFRESH_HZ    = (rateMonitor && rateMonitor->m_refreshRate > 0.f) ? sc<double>(rateMonitor->m_refreshRate) : 60.0;
     const double MSMONITOR     = 1000.0 / REFRESH_HZ;
     bool         canSkipUpdate = true;

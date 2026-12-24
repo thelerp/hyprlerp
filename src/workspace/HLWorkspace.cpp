@@ -5,7 +5,6 @@
 #include "../desktop/view/LayerSurface.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/history/WorkspaceHistoryTracker.hpp"
-#include "../Compositor.hpp"
 #include "../config/shared/parserUtils/ParserUtils.hpp"
 #include "../config/shared/animation/AnimationTree.hpp"
 #include "../config/shared/workspace/WorkspaceRuleManager.hpp"
@@ -28,6 +27,8 @@
 #include "../workspace/filter/WorkspaceFilter.hpp"
 #include "../workspace/query/Query.hpp"
 #include "../workspace/SpecialWorkspace.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../desktop/state/WindowState.hpp"
 
 #include <hyprutils/animation/AnimatedVariable.hpp>
 #include <hyprutils/string/String.hpp>

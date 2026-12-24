@@ -69,6 +69,9 @@
 #include "hyprtoolkit/Host.hpp"
 #include "init/Managers.hpp"
 #include "render/decorations/ToolkitDecorationController.hpp"
+#include "desktop/view/window/Window.hpp"
+#include "output/Damage.hpp"
+#include "pointer/cursor/CursorVisibilityController.hpp"
 
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/string/VarList2.hpp>
@@ -198,6 +201,13 @@ void CCompositor::restoreNofile() {
 
 bool CCompositor::supportsDrmSyncobjTimeline() const {
     return m_drm.syncobjSupport || m_drmRenderNode.syncObjSupport;
+}
+
+bool CCompositor::isSessionActive() const {
+    if (m_aqBackend->hasSession() && !m_aqBackend->session->active)
+        return false;
+
+    return m_sessionActive;
 }
 
 bool CCompositor::shouldManageSdEnv() const {
@@ -542,7 +552,7 @@ void CCompositor::initAllSignals() {
 
                 for (auto const& m : State::monitorState()->monitors()) {
                     m->m_activeMonitorRule = {}; // rules were lost
-                    Render::renderer()->damageMonitor(m);
+                    Monitor::Damage::monitor(m);
                 }
 
                 Config::monitorRuleMgr()->scheduleReload();
@@ -647,7 +657,6 @@ void CCompositor::cleanup() {
             Render::renderer()->destroyMonitorResources(m);
         }
     }
-
     XWayland::xwayland().reset();
 
     wl_display_destroy_clients(Core::compositor()->m_wlDisplay);
@@ -735,7 +744,7 @@ void CCompositor::startCompositor() {
 
     LOG(Log::DEBUG, "Running on WAYLAND_DISPLAY: {}", m_wlDisplaySocket);
 
-    Render::renderer()->setCursorFromName("left_ptr");
+    Pointer::Cursor::visibility()->requestFromName("left_ptr");
 
 #ifdef USES_SYSTEMD
     if (NSystemd::sdBooted() > 0) {
@@ -779,9 +788,10 @@ void CCompositor::performUserChecks() {
             Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_NO_GUIUTILS), CHyprColor{}, 15000, ICON_WARNING);
     }
 
-    if (Render::renderer()->m_failedAssetsNo > 0) {
-        Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_FAILED_ASSETS, {{"count", std::to_string(Render::renderer()->m_failedAssetsNo)}}),
-                                                 CHyprColor{1.0, 0.1, 0.1, 1.0}, 15000, ICON_ERROR);
+    if (Render::renderer()->failedAssetsCount() > 0) {
+        Notification::overlay()->addNotification(
+            I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_FAILED_ASSETS, {{"count", std::to_string(Render::renderer()->failedAssetsCount())}}), CHyprColor{1.0, 0.1, 0.1, 1.0},
+            15000, ICON_ERROR);
     }
 
     if (const auto N = Config::mgr()->deprecationNotices(); !N.empty()) {

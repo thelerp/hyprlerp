@@ -7,7 +7,6 @@
 #include "../permissions/DynamicPermissionManager.hpp"
 #include "../protocols/ColorManagement.hpp"
 #include "../protocols/LayerShell.hpp"
-#include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
 #include "../render/scene/SceneSelection.hpp"
@@ -22,6 +21,9 @@
 #include "../render/pass/RectPassElement.hpp"
 #include "helpers/cm/ColorManagement.hpp"
 #include "../fullscreen/FullscreenController.hpp"
+#include "../desktop/state/WindowState.hpp"
+#include "../desktop/state/LayerState.hpp"
+#include "../output/Damage.hpp"
 #include <hyprutils/math/Region.hpp>
 #include <hyprgraphics/egl/Egl.hpp>
 #include <hyprland-workspace-image-capture-source-v1.hpp>
@@ -141,7 +143,7 @@ eScreenshareError CScreenshareFrame::share(SP<IHLBuffer> buffer, const CRegion& 
         const auto PMONITOR = m_session->monitor();
         if (PMONITOR)
             PMONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
-        Render::renderer()->damageMonitor(PMONITOR);
+        Monitor::Damage::monitor(PMONITOR);
     }
 
     // Export the full buffer region plus any client-supplied damage clamped to the buffer bounds.
@@ -320,7 +322,7 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
             if (!w->m_ruleApplicator->noScreenShare().valueOrDefault())
                 continue;
 
-            if (!Render::renderer()->shouldRenderWindow(w, PMONITOR))
+            if (!w->presentation().visibleOn(PMONITOR))
                 continue;
 
             if (w->isHidden())
@@ -418,7 +420,7 @@ static bool isPointOccludedAboveWindow(const PHLWINDOW& pWindow, const PHLMONITO
         if (rank < targetRank || (rank == targetRank && !passedTarget))
             continue;
 
-        if (pMonitor && !Render::renderer()->shouldRenderWindow(w, pMonitor))
+        if (pMonitor && !(w)->presentation().visibleOn(pMonitor))
             continue;
 
         if (w->getFullWindowBoundingBox().containsPoint(pos))
@@ -439,7 +441,7 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
 
     Render::renderer()->prepareOffscreenRenderContext(ctx, m_bufferSize, true);
 
-    const bool WINDOW_VISIBLE  = Render::renderer()->shouldRenderWindow(PWINDOW);
+    const bool WINDOW_VISIBLE  = PWINDOW->presentation().visible();
     ctx.m_blockSurfaceFeedback = WINDOW_VISIBLE; // block the feedback to avoid spamming the surface if it's visible
     Render::renderer()->renderWindow(ctx, PWINDOW, PMONITOR, PWINDOW->presentation().renderPresentation(nullptr), NOW, false, Render::RENDER_PASS_ALL, true, true);
 
@@ -453,7 +455,7 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
     if (!PWINDOW->getFullWindowBoundingBox().containsPoint(pointerPos))
         return;
 
-    if (const auto pointerSurfaceResource = Seat::mgr() ? Seat::mgr()->m_state.pointerFocus.lock() : nullptr) {
+    if (const auto pointerSurfaceResource = Seat::mgr() ? Seat::mgr()->state().pointerFocus.lock() : nullptr) {
         if (windowForSurface(pointerSurfaceResource) != PWINDOW)
             return;
     } else if (isPointOccludedAboveWindow(PWINDOW, PMONITOR, pointerPos)) {
@@ -518,8 +520,9 @@ void CScreenshareFrame::render(Render::CRenderContext& ctx) {
     bool windowShareDenied = m_session->m_type == SHARE_WINDOW && m_session->m_window->m_ruleApplicator && m_session->m_window->m_ruleApplicator->noScreenShare().valueOrDefault();
     Render::renderer()->startRenderPass(ctx);
     if (PERM == PERMISSION_RULE_ALLOW_MODE_DENY || windowShareDenied) {
-        CBox texbox = CBox{m_bufferSize / 2.F, Render::renderer()->m_screencopyDeniedTexture->m_size}.translate(-Render::renderer()->m_screencopyDeniedTexture->m_size / 2.F);
-        Render::renderer()->draw(ctx, CTexPassElement::SRenderData{.tex = Render::renderer()->m_screencopyDeniedTexture, .box = texbox}, texbox);
+        const auto DENIEDTEX = Render::renderer()->screencopyDeniedTexture();
+        CBox       texbox    = CBox{m_bufferSize / 2.F, DENIEDTEX->m_size}.translate(-DENIEDTEX->m_size / 2.F);
+        Render::renderer()->draw(ctx, CTexPassElement::SRenderData{.tex = DENIEDTEX, .box = texbox}, texbox);
         return;
     }
 

@@ -1,5 +1,6 @@
 #include "ScanoutController.hpp"
 #include "Monitor.hpp"
+#include "MonitorColorController.hpp"
 #include "MonitorFrameScheduler.hpp"
 #include "MonitorWindowTransaction.hpp"
 #include "OutputCommitCoordinator.hpp"
@@ -1009,7 +1010,8 @@ void CScanoutController::handleDSleave() {
     setPipelinedScanoutSurface(nullptr);
     m_monitor.m_lastScanout.reset();
     m_failedScanout.reset();
-    m_monitor.m_previousFSWindow.reset(); // recalc fs settings
+    if (m_monitor.m_colorController)
+        m_monitor.m_colorController->invalidate(); // recalc fs settings
     m_monitor.m_directScanoutIsActive = false;
 
     // reset DRM format, but only if needed since it might modeset

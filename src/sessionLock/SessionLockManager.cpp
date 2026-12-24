@@ -3,13 +3,13 @@
 #include "../config/ConfigValue.hpp"
 #include "../protocols/FractionalScale.hpp"
 #include "../protocols/SessionLock.hpp"
-#include "../render/Renderer.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/SessionLock.hpp"
 #include "../seat/SeatManager.hpp"
 #include "../input/InputManager.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../state/MonitorState.hpp"
+#include "../output/Damage.hpp"
 #include <algorithm>
 #include <format>
 #include <ranges>
@@ -32,7 +32,7 @@ SSessionLockSurface::SSessionLockSurface(SP<CSessionLockSurface> surface_) : sur
         const auto PMONITOR = State::monitorState()->query().id(iMonitorID).run();
 
         if (PMONITOR)
-            Render::renderer()->damageMonitor(PMONITOR);
+            Monitor::Damage::monitor(PMONITOR);
     });
 
     listeners.destroy = surface_->m_events.destroy.listen([this] {
@@ -49,7 +49,7 @@ SSessionLockSurface::SSessionLockSurface(SP<CSessionLockSurface> surface_) : sur
             Input::mgr()->simulateMouseMovement();
 
         if (PMONITOR)
-            Render::renderer()->damageMonitor(PMONITOR);
+            Monitor::Damage::monitor(PMONITOR);
     });
 }
 
@@ -130,10 +130,8 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
         if (Input::mgr())
             Input::mgr()->refocus();
 
-        if (Render::renderer()) {
-            for (auto const& m : State::monitorState()->monitors())
-                Render::renderer()->damageMonitor(m);
-        }
+        for (auto const& m : State::monitorState()->monitors())
+            Monitor::Damage::monitor(m);
     });
 
     m_sessionLock->listeners.destroy = pLock->m_events.destroyed.listen([this] {
@@ -141,10 +139,8 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
         if (Desktop::focusState())
             Desktop::focusState()->rawSurfaceFocus(nullptr);
 
-        if (Render::renderer()) {
-            for (auto const& m : State::monitorState()->monitors())
-                Render::renderer()->damageMonitor(m);
-        }
+        for (auto const& m : State::monitorState()->monitors())
+            Monitor::Damage::monitor(m);
     });
 
     m_events.lock.emit();
@@ -325,10 +321,8 @@ void CSessionLockManager::forceUnlock() {
 
     if (Desktop::focusState())
         Desktop::focusState()->rawSurfaceFocus(nullptr);
-    if (Render::renderer()) {
-        for (auto const& m : State::monitorState()->monitors())
-            Render::renderer()->damageMonitor(m);
-    }
+    for (auto const& m : State::monitorState()->monitors())
+        Monitor::Damage::monitor(m);
 
     if (Input::mgr())
         Input::mgr()->refocus();

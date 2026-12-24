@@ -1,12 +1,12 @@
 #include "Overlay.hpp"
 #include "config/ConfigValue.hpp"
-#include "../Compositor.hpp"
 #include "../render/pass/RectPassElement.hpp"
 #include "../render/pass/TexPassElement.hpp"
 #include "../render/Renderer.hpp"
 #include "../animation/AnimationManager.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../state/MonitorState.hpp"
+#include "../output/Damage.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -181,7 +181,10 @@ void CMonitorOverlay::frameData(PHLMONITOR pMonitor) {
     }
 
     // anim data too
-    const auto PMONITORFORTICKS = Render::renderer()->m_mostHzMonitor ? Render::renderer()->m_mostHzMonitor.lock() : Desktop::focusState()->monitor();
+    auto PMONITORFORTICKS = State::monitorState()->mostHzMonitor();
+    if (!PMONITORFORTICKS)
+        PMONITORFORTICKS = Desktop::focusState()->monitor();
+
     if (PMONITORFORTICKS && PMONITORFORTICKS == pMonitor) {
         const auto TICKLIMIT = std::max<size_t>(1, sc<size_t>(std::ceil(std::max(1.F, PMONITORFORTICKS->m_refreshRate))));
 
@@ -489,10 +492,10 @@ void COverlay::draw(Render::CRenderContext& ctx) {
 
     if (cacheUpdated || newDrawnBox != m_lastDrawnBox) {
         if (m_lastDrawnBox.width > 0 && m_lastDrawnBox.height > 0)
-            Render::renderer()->damageBox(m_lastDrawnBox);
+            Monitor::Damage::box(m_lastDrawnBox);
 
         if (newDrawnBox.width > 0 && newDrawnBox.height > 0)
-            Render::renderer()->damageBox(newDrawnBox);
+            Monitor::Damage::box(newDrawnBox);
 
         m_lastDrawnBox = newDrawnBox;
     }

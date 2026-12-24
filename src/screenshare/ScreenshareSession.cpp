@@ -1,10 +1,11 @@
 #include "ScreenshareManager.hpp"
 #include "WorkspaceCaptureSource.hpp"
-#include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
 #include "../ipc/s2/S2.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../event/EventBus.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../output/Damage.hpp"
 
 using namespace Screenshare;
 
@@ -70,7 +71,7 @@ CScreenshareSession::CScreenshareSession(SP<CWorkspaceCaptureSource> workspace, 
             m_events.constraintsChanged.emit();
 
         PMONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
-        Render::renderer()->damageMonitor(PMONITOR);
+        Monitor::Damage::monitor(PMONITOR);
     });
 
     init();

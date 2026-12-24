@@ -7,6 +7,7 @@
 
 #include "../../eventLoop/EventLoopManager.hpp"
 #include "Unix.hpp"
+#include "../../event/EventBus.hpp"
 
 using namespace IPC;
 using namespace IPC::Socket2;
@@ -19,7 +20,7 @@ UP<CSocket2>& IPC::Socket2::sock() {
 }
 
 CSocket2::CSocket2() : m_impl(makeUnique<CUnixImpl>()) {
-    ;
+    m_submapListener = Event::bus()->m_events.keybinds.submap.listen([this](const std::string& submap) { postEvent({.event = "submap", .data = submap}); });
 }
 
 CSocket2::~CSocket2() {

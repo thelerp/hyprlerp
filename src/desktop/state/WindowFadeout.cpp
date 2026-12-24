@@ -11,6 +11,7 @@
 #include "../../output/Monitor.hpp"
 #include "../../output/MonitorWindowTransaction.hpp"
 #include "../../render/Framebuffer.hpp"
+#include "../../output/Damage.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../render/decorations/DecorationPositioner.hpp"
 
@@ -44,7 +45,7 @@ static bool shouldBlurWindow(PHLWINDOW window) {
 
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
-        Render::renderer()->damageMonitor(MONITOR);
+        Monitor::Damage::monitor(MONITOR);
 }
 
 SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFramebuffer> snapshot, SP<Render::IFramebuffer> workspaceSnapshot, std::optional<CBox> sourceBox) {
@@ -113,7 +114,7 @@ void CWindowFadeout::damageFadeoutBox() {
 
     const CBox box  = m_lastDamageBox ? unionBoxes(*m_lastDamageBox, curr) : curr;
     m_lastDamageBox = curr;
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 }
 
 static void attachFadeoutDamageCallbacks(const SP<CWindowFadeout>& fadeout, PHLANIMVAR<Vector2D>& pos, PHLANIMVAR<Vector2D>& size, PHLANIMVAR<float>& alpha) {
@@ -197,7 +198,7 @@ SP<CWindowFadeout> CWindowFadeout::createForSizeChange(PHLWINDOW window, SP<Rend
     fadeout->m_alpha->setUpdateCallback([WEAK](auto) {
         if (const auto FADEOUT = WEAK.lock()) {
             if (const auto WIN = FADEOUT->followedWindow(); WIN && Render::decorationPositioner())
-                Render::renderer()->damageWindow(WIN);
+                Monitor::Damage::window(WIN);
             else
                 damageFadeoutMonitor(FADEOUT->monitor());
         }

@@ -1,4 +1,5 @@
 #include "TitleBar.hpp"
+#include "../../../output/Damage.hpp"
 #include "DecorStyle.hpp"
 #include "WindowMath.hpp"
 
@@ -249,7 +250,7 @@ void CTitleBar::damageEntire() {
     const auto     radii    = w->presentation().rounding();
     const float    topRound = std::max(radii.topLeft, radii.topRight);
     CBox           dmg      = {win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound};
-    Render::renderer()->damageBox(dmg.expand(1.0));
+    Monitor::Damage::box(dmg.expand(1.0));
 }
 
 eDecorationLayer CTitleBar::getDecorationLayer() {

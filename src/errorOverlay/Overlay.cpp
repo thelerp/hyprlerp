@@ -1,5 +1,4 @@
 #include "Overlay.hpp"
-#include "../Compositor.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../config/shared/animation/AnimationTree.hpp"
 #include "../desktop/state/FocusState.hpp"
@@ -10,6 +9,9 @@
 #include "../render/pass/RectPassElement.hpp"
 #include "../render/pass/TexPassElement.hpp"
 #include "../state/MonitorState.hpp"
+#include "../output/Damage.hpp"
+#include "../desktop/view/LayerArrangement.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 
 #include <algorithm>
 #include <format>
@@ -63,9 +65,19 @@ COverlay::COverlay() {
         if (!m_isCreated)
             return;
 
-        Render::renderer()->damageMonitor(Desktop::focusState()->monitor());
+        Monitor::Damage::monitor(Desktop::focusState()->monitor());
         updateReservedArea(mon);
         m_monitorChanged = true;
+    });
+
+    m_listeners.monitorFocusedDeferred = Event::bus()->m_events.monitor.focused.listen([](PHLMONITOR mon) {
+        EventLoop::mgr()->doLater([]() {
+            if (!ErrorOverlay::overlay()->active())
+                return;
+            for (auto& m : State::monitorState()->monitors()) {
+                Desktop::View::arrangeLayersForMonitor(m->m_id);
+            }
+        });
     });
 
     m_listeners.renderPre = Event::bus()->m_events.render.pre.listen([this](PHLMONITOR mon) {
@@ -73,7 +85,7 @@ COverlay::COverlay() {
             return;
 
         if (m_fadeOpacity->isBeingAnimated() || m_monitorChanged)
-            Render::renderer()->damageBox(m_damageBox);
+            Monitor::Damage::box(m_damageBox);
     });
 }
 
@@ -152,7 +164,7 @@ void COverlay::createQueued() {
     m_queued        = "";
     m_queuedDestroy = false;
 
-    Render::renderer()->damageMonitor(PMONITOR);
+    Monitor::Damage::monitor(PMONITOR);
 
     updateReservedArea(PMONITOR);
 }
@@ -172,7 +184,7 @@ void COverlay::updateReservedArea(PHLMONITOR monitor) {
     }
 
     for (const auto& m : State::monitorState()->monitors()) {
-        Render::renderer()->arrangeLayersForMonitor(m->m_id);
+        Desktop::View::arrangeLayersForMonitor(m->m_id);
     }
 }
 
@@ -221,7 +233,7 @@ void COverlay::draw(Render::CRenderContext& ctx) {
     m_damageBox.y      = sc<int>(PMONITOR->m_position.y + (TOPBAR ? 0 : PMONITOR->m_transformedSize.y - m_damageBox.height));
 
     if (m_fadeOpacity->isBeingAnimated() || m_monitorChanged)
-        Render::renderer()->damageBox(m_damageBox);
+        Monitor::Damage::box(m_damageBox);
 
     m_monitorChanged = false;
 

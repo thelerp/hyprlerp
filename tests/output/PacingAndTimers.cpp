@@ -215,7 +215,6 @@ class CPacingAndTimersTest : public ::testing::Test {
         EventLoop::mgr()    = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
         Render::renderer()  = makeUnique<CTimerPacingRenderer>();
         PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "pacing-timers-test");
-        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
         m_output                            = makeShared<CTimerPacingOutput>();
         m_monitor                           = makeShared<CMonitor>(m_output);

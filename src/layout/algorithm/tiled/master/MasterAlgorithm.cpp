@@ -7,17 +7,17 @@
 #include "../../../target/WindowTarget.hpp"
 
 #include "../../../../config/ConfigValue.hpp"
-#include "../../../../config/shared/actions/ConfigActions.hpp"
+#include "../../../../actions/Actions.hpp"
 #include "../../../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../../../desktop/state/FocusState.hpp"
 #include "../../../../desktop/state/WindowState.hpp"
 #include "../../../../output/Monitor.hpp"
 #include "../../../../pointer/PointerController.hpp"
-#include "../../../../Compositor.hpp"
-#include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
 #include "../../../../fullscreen/FullscreenController.hpp"
 #include "../../../../fullscreen/handler/FullscreenHandler.hpp"
+#include "../../../../desktop/view/window/Window.hpp"
+#include "../../../../output/Damage.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <hyprutils/string/VarList2.hpp>
@@ -536,9 +536,7 @@ Config::ErrorResult CMasterAlgorithm::layoutMsg(const std::string_view& sv) {
         Desktop::focusState()->fullWindowFocus(target->window(), Desktop::FOCUS_REASON_KEYBIND);
         Pointer::pointerController()->warpTo(target->position().middle());
 
-        Input::mgr()->m_forcedFocus = target->window();
-        Input::mgr()->simulateMouseMovement();
-        Input::mgr()->m_forcedFocus.reset();
+        Input::mgr()->refocusForced(target->window());
     };
 
     CVarList2  vars(std::string{sv}, 0, 's');
@@ -668,7 +666,7 @@ Config::ErrorResult CMasterAlgorithm::layoutMsg(const std::string_view& sv) {
             return noTarget("no window");
 
         if (PWINDOW->layoutTarget()->floating()) {
-            Config::Actions::swapNext(true);
+            Actions::swapNext(true);
             return {};
         }
 
@@ -685,7 +683,7 @@ Config::ErrorResult CMasterAlgorithm::layoutMsg(const std::string_view& sv) {
             return noTarget("no window");
 
         if (PWINDOW->layoutTarget()->floating()) {
-            Config::Actions::swapNext(false);
+            Actions::swapNext(false);
             return {};
         }
 
@@ -1042,7 +1040,7 @@ void CMasterAlgorithm::calculateWorkspace() {
         return;
 
     Hyprutils::Utils::CScopeGuard x([this] {
-        Render::renderer()->damageMonitor(m_parent->space()->workspace()->m_monitor.lock());
+        Monitor::Damage::monitor(m_parent->space()->workspace()->m_monitor.lock());
 
         if (!m_forceWarps)
             return;

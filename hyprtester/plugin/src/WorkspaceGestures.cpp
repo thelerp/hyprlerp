@@ -71,7 +71,7 @@ namespace WorkspaceGestures {
             for (const auto ID : g_contacts[i])
                 TOUCH->m_touchEvents.up.emit(ITouch::SUpEvent{.touchID = ID});
             TOUCH->m_events.destroy.emit();
-            Pointer::mgr()->detachTouch(TOUCH);
+            Input::mgr()->deviceEventRouter().detachTouch(TOUCH);
             std::erase_if(Input::mgr()->m_touchData.consumedTouches, [&](const auto& contact) { return contact.device == TOUCH; });
         }
         g_contacts = {};
@@ -354,7 +354,7 @@ namespace WorkspaceGestures {
             touch->m_self        = touch;
             touch->m_hlName      = std::format("hyprtester-swipe-touch-{}", i);
             touch->m_boundOutput = g_monitor->m_name;
-            Pointer::mgr()->attachTouch(touch);
+            Input::mgr()->deviceEventRouter().attachTouch(touch);
         }
         return 0;
     }
@@ -416,7 +416,7 @@ namespace WorkspaceGestures {
         lua_newtable(L);
         boolField(L, "consumed", std::ranges::any_of(DATA.consumedTouches, [&](const auto& contact) { return contact.device == g_touches[DEVICE] && contact.id == ID; }));
         boolField(L, "owner", DATA.workspaceSwipe && DATA.workspaceSwipe->device == g_touches[DEVICE] && DATA.workspaceSwipe->id == ID);
-        boolField(L, "client_focus", !Seat::mgr()->m_state.touchFocus.expired());
+        boolField(L, "client_focus", !Seat::mgr()->state().touchFocus.expired());
         numberField(L, "focus_events", g_touchFocusEvents);
         return 1;
     }

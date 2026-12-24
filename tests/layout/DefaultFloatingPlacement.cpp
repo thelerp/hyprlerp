@@ -173,8 +173,6 @@ namespace {
             Layout::mgr()                  = makeUnique<Layout::CLayoutManager>();
             Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
             Render::renderer()             = makeUnique<CNullRenderer>();
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "placement-test-presentation");
             PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "placement-test-compositor");

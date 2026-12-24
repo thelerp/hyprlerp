@@ -239,8 +239,6 @@ namespace {
             CConfigValueBase::flushCaches();
 
             Render::renderer() = makeUnique<CBlurTestRenderer>(10.F);
-            if (Render::renderer()->m_cursorTicker)
-                wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
             m_monitor                    = makeShared<Monitor::CMonitor>(makeShared<CTestOutput>());
             m_monitor->m_self            = m_monitor;

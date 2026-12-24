@@ -18,6 +18,7 @@
 #include "../Renderer.hpp"
 #include "../WindowRenderPresentation.hpp"
 #include "../../state/MonitorState.hpp"
+#include "../../output/Damage.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -121,9 +122,7 @@ void CHyprBorderDecoration::updateWindow(PHLWINDOW) {
         // Two logical border sizes can render to the same width, but imply different negative gaps.
         if (SIZE_CHANGED && EXTENT > 0 && !m_window->layoutTarget()->floating()) {
             // Recompute the existing allocation even for a covering scrolling-maximized window.
-            const auto                          WAS_QUEUED = Fullscreen::controller()->m_windowPosSettingQueued;
-            const Hyprutils::Utils::CScopeGuard RESTORE([WAS_QUEUED] { Fullscreen::controller()->m_windowPosSettingQueued = WAS_QUEUED; });
-            Fullscreen::controller()->m_windowPosSettingQueued = true;
+            const auto ALLOW = Fullscreen::controller()->allowWindowPosSetting();
             m_window->layoutTarget()->recalc();
         }
         return;
@@ -158,13 +157,13 @@ void CHyprBorderDecoration::damageEntire() {
         if (borderExtents.intersection(monitorBox).empty())
             continue;
 
-        if (!Render::renderer()->shouldRenderWindow(m_window.lock(), m)) {
+        if (!m_window->presentation().visibleOn(m)) {
             const CRegion monitorRegion(monitorBox);
             borderRegion.subtract(monitorRegion);
         }
     }
 
-    Render::renderer()->damageRegion(borderRegion);
+    Monitor::Damage::region(borderRegion);
 }
 
 eDecorationLayer CHyprBorderDecoration::getDecorationLayer() {

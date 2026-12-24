@@ -1,12 +1,13 @@
 #include "XDGActivation.hpp"
 #include "../token/TokenManager.hpp"
-#include "../Compositor.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../seat/SeatManager.hpp"
 #include "../output/Monitor.hpp"
 #include "../workspace/HLWorkspace.hpp"
 #include "core/Compositor.hpp"
 #include "core/Seat.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../desktop/state/ViewState.hpp"
 #include <algorithm>
 
 static constexpr const size_t               MAX_TOKENS_IN_CACHE   = 1024;
@@ -76,9 +77,9 @@ CXDGActivationToken::CXDGActivationToken(SP<CXdgActivationTokenV1> resource_) : 
         if (canActivate && m_hasSurface) {
             const auto SURF        = m_surface.lock();
             const auto TOKENCLIENT = m_resource->client();
-            const bool FOCUSMATCH  = (Seat::mgr()->m_state.keyboardFocusResource && Seat::mgr()->m_state.keyboardFocusResource->client() == TOKENCLIENT) ||
-                (Seat::mgr()->m_state.pointerFocusResource && Seat::mgr()->m_state.pointerFocusResource->client() == TOKENCLIENT) ||
-                (Seat::mgr()->m_state.touchFocusResource && Seat::mgr()->m_state.touchFocusResource->client() == TOKENCLIENT);
+            const bool FOCUSMATCH  = (Seat::mgr()->state().keyboardFocusResource && Seat::mgr()->state().keyboardFocusResource->client() == TOKENCLIENT) ||
+                (Seat::mgr()->state().pointerFocusResource && Seat::mgr()->state().pointerFocusResource->client() == TOKENCLIENT) ||
+                (Seat::mgr()->state().touchFocusResource && Seat::mgr()->state().touchFocusResource->client() == TOKENCLIENT);
 
             if (!SURF || SURF->client() != TOKENCLIENT || !FOCUSMATCH)
                 canActivate = false;
@@ -95,7 +96,7 @@ CXDGActivationToken::CXDGActivationToken(SP<CXdgActivationTokenV1> resource_) : 
 
         // send done with a new token
         const auto& TOKEN = PROTO::activation->m_sentTokens.emplace_back(
-            makeUnique<CHyprlandActivationToken>(m_resource->client(), canActivate, Seat::mgr()->m_state.lastUserInputGen, std::move(wsTarget)));
+            makeUnique<CHyprlandActivationToken>(m_resource->client(), canActivate, Seat::mgr()->state().lastUserInputGen, std::move(wsTarget)));
 
         LOG(Log::DEBUG, "assigned new xdg-activation token {}", TOKEN->token());
 
@@ -147,8 +148,8 @@ void CXDGActivationProtocol::bindManager(wl_client* client, void* data, uint32_t
         if (std::chrono::steady_clock::now() > EXPIRES_AT) {
             LOG(Log::DEBUG, "xdg-activation token {} expired, downgrading to urgent", token);
             canActivate = false;
-        } else if (canActivate && Seat::mgr()->m_state.lastUserInputGen > MINTED_GEN && Seat::mgr()->m_state.lastUserInputClient != MINTING_CLIENT &&
-                   Seat::mgr()->m_state.lastUserInputClient != surf->client()) {
+        } else if (canActivate && Seat::mgr()->state().lastUserInputGen > MINTED_GEN && Seat::mgr()->state().lastUserInputClient != MINTING_CLIENT &&
+                   Seat::mgr()->state().lastUserInputClient != surf->client()) {
             LOG(Log::DEBUG, "xdg-activation token {} superseded by user input in another client, downgrading to urgent", token);
             canActivate = false;
         }
