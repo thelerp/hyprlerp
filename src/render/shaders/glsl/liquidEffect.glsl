@@ -461,14 +461,18 @@ vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseU
     vec3  col = liquidApplyFaceMatrix(refracted, luma);
 
     if (!p.isControl && !p.isClear) {
-        float bleedH    = 55.0 * sizeFrac;
-        vec2  bleedPx   = g * (liquidQc(depthDp, bleedH, bleedH) * dpScale);
-        vec4  cBleed    = texture(bgTex, liquidRefractedUV(baseUV, bleedPx, dx, dy, uvMin, uvMax));
-        vec3  bleedRgb  = liquidYccComposite(liquidUnpremul(cBleed), 0.75, 0.125, 1.10, vec4(0.0));
-        float faceLuma  = clamp(dot(col, vec3(0.2125, 0.7154, 0.0721)), 0.0, 1.0);
-        float bleedTerm = liquidDark > 0.5 ? (1.0 - faceLuma) : faceLuma;
-        float bleedW    = pow(bleedTerm * bleedTerm, 2.0) * 0.24 * strength;
-        col             = mix(col, bleedRgb, clamp(bleedW, 0.0, 0.45));
+        float bleedH   = 55.0 * sizeFrac;
+        float bleedAmt = liquidQc(depthDp, bleedH, bleedH);
+        if (bleedAmt > 1e-3) {
+            float bleedEnv  = bleedAmt / max(bleedH, 1.0);
+            vec2  bleedPx   = g * (bleedAmt * dpScale);
+            vec4  cBleed    = texture(bgTex, liquidRefractedUV(baseUV, bleedPx, dx, dy, uvMin, uvMax));
+            vec3  bleedRgb  = liquidYccComposite(liquidUnpremul(cBleed), 0.75, 0.125, 1.10, vec4(0.0));
+            float faceLuma  = clamp(dot(col, vec3(0.2125, 0.7154, 0.0721)), 0.0, 1.0);
+            float bleedTerm = liquidDark > 0.5 ? (1.0 - faceLuma) : faceLuma;
+            float bleedW    = pow(bleedTerm * bleedTerm, 2.0) * 0.24 * bleedEnv * strength;
+            col             = mix(col, bleedRgb, clamp(bleedW, 0.0, 0.45));
+        }
     }
 
     col = liquidApplyRingShadow(col, hasAnalytic, analyticExt, analyticRadii, gRaw, depthDp, dpScale, strength, p);
