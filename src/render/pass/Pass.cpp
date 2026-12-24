@@ -1,4 +1,5 @@
 #include "Pass.hpp"
+#include "../BlurPolicy.hpp"
 #include "../SceneResources.hpp"
 #include "../OpenGL.hpp"
 #include "../transformer/Transformer.hpp"
@@ -75,9 +76,8 @@ namespace {
         outVariant   = std::nullopt;
         outStrength  = 1.F;
         auto resolve = [&](std::optional<eBlurType> blurVariant, bool liquid, float blurMask, float blurStrength, float alpha) {
-            outVariant            = blurVariant ? blurVariant : (liquid ? std::optional<eBlurType>{eBlurType::BLUR_LIQUID} : std::nullopt);
-            const float blurScale = (!liquid && blurMask > 0.F) ? blurMask : blurStrength;
-            outStrength           = alpha * std::clamp(blurScale, 0.F, 1.F);
+            outVariant  = BlurPolicy::resolveVariant(blurVariant, liquid);
+            outStrength = BlurPolicy::resolveStrength(alpha, liquid, blurMask, blurStrength);
         };
         switch (el->type()) {
             case EK_SURFACE: {
@@ -698,17 +698,14 @@ void CRenderPass::planBackdropScopes(CRenderContext& ctx) {
     RASSERT(planner.empty(), "Unclosed backdrop scope marker");
 }
 
-CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
-    const auto  pMonitor   = ctx.m_data.pMonitor;
-    static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
+CRenderPass::SPassScanResult CRenderPass::scanPassElements(CRenderContext& ctx, const CBox& monBounds) {
+    const auto      pMonitor = ctx.m_data.pMonitor;
+    SPassScanResult scan;
+    bool            conditionalPreBlur = false;
 
-    // single pass: cache blur results and gather aggregate info
-    const CBox monBounds = {{}, pMonitor->m_transformedSize};
-    bool       willBlur = false, willDisableSimplification = false, willPrecomputeBlur = false, requiresFullDamage = false, conditionalPreBlur = false;
-    CRegion    blurRegion;
-    auto&      elBlurRegions = m_elBlurRegions;
-    elBlurRegions.assign(m_passElements.size(), CRegion{});
+    m_elBlurRegions.assign(m_passElements.size(), CRegion{});
     SRenderModifData* scanModif = hasActiveRenderModif(ctx.m_data.renderModif) ? &ctx.m_data.renderModif : nullptr;
+
     for (size_t i = 0; i < m_passElements.size(); ++i) {
         auto& el = m_passElements[i];
         if (el.element->type() == EK_HINTS) {
@@ -732,16 +729,16 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
                 blurReg.intersect(monBounds);
             }
             if (!blurReg.empty()) {
-                willBlur = true;
-                blurRegion.add(blurReg);
-                elBlurRegions[i] = std::move(blurReg);
+                scan.willBlur = true;
+                scan.blurRegion.add(blurReg);
+                m_elBlurRegions[i] = std::move(blurReg);
             } else {
                 el.element->needsLiveBlurCached = false;
             }
         }
 
         if (el.element->needsPrecomputeBlurCached)
-            willPrecomputeBlur = true;
+            scan.willPrecomputeBlur = true;
 
         if (ctx.readOnlyEffects() && el.element->type() == EK_PRE_BLUR) {
             conditionalPreBlur = true;
@@ -749,18 +746,248 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         }
 
         if (el.element->disableSimplification(ctx))
-            willDisableSimplification = true;
+            scan.willDisableSimplification = true;
 
         if (el.element->requiresFullDamage(ctx))
-            requiresFullDamage = true;
+            scan.requiresFullDamage = true;
     }
 
-    if (conditionalPreBlur && willPrecomputeBlur)
-        requiresFullDamage = true;
+    if (conditionalPreBlur && scan.willPrecomputeBlur)
+        scan.requiresFullDamage = true;
 
-    const bool preBlurActive = !ctx.readOnlyEffects() || willPrecomputeBlur;
+    scan.preBlurActive = !ctx.readOnlyEffects() || scan.willPrecomputeBlur;
+    return scan;
+}
 
-    m_damage = *PDEBUGPASS ? CRegion{CBox{{}, {INT32_MAX, INT32_MAX}}} : requiresFullDamage ? CRegion{monBounds} : damage_.copy();
+std::vector<uint64_t> CRenderPass::computeBackdropHashes(CRenderContext& ctx, const CBox& monBounds, bool willBlur) {
+    const auto            pMonitor = ctx.m_data.pMonitor;
+    std::vector<uint64_t> hashes;
+    if (!willBlur || ctx.readOnlyEffects() || ctx.m_mode != RENDER_MODE_NORMAL || hasActiveRenderModif(ctx.m_data.renderModif) || !pMonitor)
+        return hashes;
+
+    const auto mon = pMonitor.lock();
+    struct SBlurTarget {
+        size_t index       = 0;
+        size_t cutoffIndex = 0;
+        CBox   queryBox;
+    };
+
+    std::vector<SBlurTarget> blurTargets;
+    std::vector<size_t>      scopeStarts;
+    bool                     activeRenderModif = false;
+
+    for (size_t i = 0; i < m_passElements.size(); ++i) {
+        const auto& el   = m_passElements[i];
+        const auto  type = el.element->type();
+        if (type == EK_BACKDROP_SCOPE) {
+            const auto* marker = static_cast<const CBackdropScopePassElement*>(el.element.get());
+            if (marker->action() == CBackdropScopePassElement::eAction::BEGIN)
+                scopeStarts.push_back(i);
+            else if (!scopeStarts.empty())
+                scopeStarts.pop_back();
+            continue;
+        }
+        if (type == EK_HINTS) {
+            const auto* hints = static_cast<const CRendererHintsPassElement*>(el.element.get());
+            if (hints->m_data.renderModif.has_value())
+                activeRenderModif = hasActiveRenderModif(*hints->m_data.renderModif);
+            continue;
+        }
+        if (activeRenderModif || !el.element->needsLiveBlurCached || m_elBlurRegions[i].empty())
+            continue;
+
+        std::optional<eBlurType> variant;
+        float                    strength = 1.F;
+        elementBlurCacheParams(el.element.get(), variant, strength);
+        CRegion queryReg = m_elBlurRegions[i].copy();
+        Render::renderer()->expandBlurDamage(ctx, variant, queryReg);
+        queryReg.intersect(monBounds);
+        if (queryReg.empty())
+            continue;
+
+        blurTargets.push_back({.index = i, .cutoffIndex = scopeStarts.empty() ? i : scopeStarts.back(), .queryBox = queryReg.getExtents()});
+    }
+
+    if (blurTargets.empty())
+        return hashes;
+
+    hashes.assign(m_passElements.size(), 0);
+    const size_t                     lastBlurIdx = blurTargets.back().index;
+    std::vector<SBelowBackdropEntry> belowEntries;
+    belowEntries.reserve(lastBlurIdx);
+
+    // Hash all elements below regardless of partial-damage culling so shifting damage keeps cache keys stable.
+    SRenderModifData* belowModif = nullptr;
+    for (size_t j = 0; j < lastBlurIdx; ++j) {
+        auto&      below = m_passElements[j];
+        const auto btype = below.element->type();
+        if (btype == EK_HINTS) {
+            auto* hints = static_cast<CRendererHintsPassElement*>(below.element.get());
+            if (hints->m_data.renderModif.has_value())
+                belowModif = hasActiveRenderModif(*hints->m_data.renderModif) ? &(*hints->m_data.renderModif) : nullptr;
+            continue;
+        }
+        if (btype == EK_BACKDROP_SCOPE || btype == EK_PRE_BLUR)
+            continue;
+
+        SBelowBackdropEntry entry;
+        if (prepareBelowBackdropEntry(entry, j, below.element.get(), ctx, mon, belowModif))
+            belowEntries.push_back(entry);
+    }
+
+    for (const auto& target : blurTargets) {
+        uint64_t h         = BH::SEED;
+        bool     cacheable = true;
+        for (const auto& entry : belowEntries) {
+            if (entry.index >= target.cutoffIndex)
+                break;
+            if (!entry.unbounded && entry.physBB.intersection(target.queryBox).empty())
+                continue;
+            if (!entry.cacheable) {
+                cacheable = false;
+                break;
+            }
+            BH::mix(h, entry.baseHash);
+            if (entry.needsSelfBackdropHash) {
+                const uint64_t selfHash = hashes[entry.index];
+                if (selfHash == 0) {
+                    cacheable = false;
+                    break;
+                }
+                BH::mix(h, selfHash);
+            }
+        }
+        if (cacheable)
+            hashes[target.index] = h ? h : 1ULL;
+    }
+    return hashes;
+}
+
+void CRenderPass::planBlurDamage(CRenderContext& ctx, const CBox& monBounds, const SPassScanResult& scan, std::vector<bool>& expandedBlurEl) {
+    const auto  pMonitor   = ctx.m_data.pMonitor;
+    static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
+
+    m_backdropHashes.clear();
+    m_cachedBlurEl.assign(m_passElements.size(), false);
+    expandedBlurEl.assign(m_passElements.size(), false);
+
+    if (!scan.willBlur || *PDEBUGPASS) {
+        ctx.m_data.finalDamage = m_damage;
+        if (scan.willBlur)
+            m_backdropHashes = computeBackdropHashes(ctx, monBounds, scan.willBlur);
+        return;
+    }
+
+    // Expand damage per active blur variant and intersect with that variant's own blur region
+    // so lighter variants do not inherit wider halos from heavier blur elements.
+    CRegion affectedBlur;
+    {
+        std::vector<std::pair<std::optional<eBlurType>, CRegion>> variantRegions;
+        for (size_t i = 0; i < m_passElements.size(); ++i) {
+            if (m_elBlurRegions[i].empty())
+                continue;
+            std::optional<eBlurType> v;
+            float                    s = 1.F;
+            elementBlurCacheParams(m_passElements[i].element.get(), v, s);
+            auto it = std::ranges::find_if(variantRegions, [&](const auto& entry) { return entry.first == v; });
+            if (it == variantRegions.end())
+                variantRegions.emplace_back(v, m_elBlurRegions[i]);
+            else
+                it->second.add(m_elBlurRegions[i]);
+        }
+        for (const auto& [v, region] : variantRegions) {
+            CRegion exp = m_damage.copy();
+            Render::renderer()->expandBlurDamage(ctx, v, exp);
+            exp.intersect(region);
+            affectedBlur.add(exp);
+        }
+    }
+
+    if (affectedBlur.empty()) {
+        ctx.m_data.finalDamage = m_damage;
+        return;
+    }
+
+    m_backdropHashes = computeBackdropHashes(ctx, monBounds, scan.willBlur);
+
+    // Subtract opaque occluders above each live-blurred element to match simplify().
+    const bool           canSimplify = !ctx.m_data.noSimplify && !scan.willDisableSimplification;
+    std::vector<CRegion> visibleBlurRegions(m_passElements.size());
+    CRegion              occludedAbove;
+    for (size_t idx = m_passElements.size(); idx-- > 0;) {
+        auto& el = m_passElements[idx];
+        if (el.element->type() == EK_PRE_BLUR && scan.preBlurActive) {
+            occludedAbove.clear();
+            continue;
+        }
+        if (!m_elBlurRegions[idx].empty())
+            visibleBlurRegions[idx] = canSimplify ? m_elBlurRegions[idx].copy().subtract(occludedAbove) : m_elBlurRegions[idx];
+        if (canSimplify) {
+            const auto& opaque = getOpaquePhys(el, ctx, pMonitor->m_scale);
+            if (!opaque.empty())
+                occludedAbove.add(opaque);
+        }
+    }
+
+    // On a blur cache miss, expand to the element's full visible blur region so partial
+    // damage doesn't sample stale foreground pixels from currentFB across the boundary.
+    // Cached blur elements whose backdrop hash and validRegion already cover the active
+    // damage need no blur-radius expansion on m_damage or finalDamage.
+    CRegion uncachedAffected;
+    CRegion expandedUncached;
+    bool    grew = true;
+    while (grew) {
+        grew = false;
+
+        const CRegion activeDamage = expandedUncached.empty() ? m_damage : expandedUncached.copy().add(m_damage);
+        for (size_t i = 0; i < m_passElements.size(); ++i) {
+            if (expandedBlurEl[i] || visibleBlurRegions[i].empty())
+                continue;
+
+            const CRegion hitAffected = affectedBlur.copy().intersect(visibleBlurRegions[i]);
+            const CRegion hitActive   = activeDamage.copy().intersect(visibleBlurRegions[i]);
+            if (hitAffected.empty() && hitActive.empty())
+                continue;
+
+            const uint64_t           hash = m_backdropHashes.empty() ? 0 : m_backdropHashes[i];
+            std::optional<eBlurType> variant;
+            float                    strength = 1.F;
+            elementBlurCacheParams(m_passElements[i].element.get(), variant, strength);
+
+            const CRegion checkReg = hitActive.empty() ? hitAffected : hitActive;
+            if (hash != 0 && Render::renderer()->hasCachedBlurBackdrop(ctx, variant, hash, strength, checkReg)) {
+                m_cachedBlurEl[i] = true;
+                continue;
+            }
+
+            expandedBlurEl[i] = true;
+            m_cachedBlurEl[i] = false;
+            uncachedAffected.add(visibleBlurRegions[i]);
+            affectedBlur.add(visibleBlurRegions[i]);
+            CRegion elExp = visibleBlurRegions[i].copy();
+            Render::renderer()->expandBlurDamage(ctx, variant, elExp, 1.5F);
+            elExp.expand(variant == eBlurType::BLUR_LIQUID ? (8.F + Render::GL::KAWASE_LIQUID_OVERFILL_PX) : 8.F);
+            expandedUncached.add(elExp);
+            grew = true;
+        }
+    }
+
+    if (uncachedAffected.empty()) {
+        ctx.m_data.finalDamage = m_damage;
+    } else {
+        ctx.m_data.finalDamage = uncachedAffected.copy().add(m_damage);
+        m_damage               = expandedUncached.add(m_damage);
+    }
+}
+
+CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
+    const auto  pMonitor   = ctx.m_data.pMonitor;
+    static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
+
+    const CBox            monBounds = {{}, pMonitor->m_transformedSize};
+    const SPassScanResult scan      = scanPassElements(ctx, monBounds);
+
+    m_damage = *PDEBUGPASS ? CRegion{CBox{{}, {INT32_MAX, INT32_MAX}}} : scan.requiresFullDamage ? CRegion{monBounds} : damage_.copy();
     if (*PDEBUGPASS) {
         m_occludedRegions.clear();
         m_totalLiveBlurRegion = CRegion{};
@@ -781,215 +1008,8 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         m_debugData.lastWindowText    = Render::renderer()->renderText("lastWindow", Colors::WHITE, 12);
     }
 
-    auto computeBackdropHashes = [&]() -> std::vector<uint64_t> {
-        std::vector<uint64_t> hashes;
-        if (!willBlur || ctx.readOnlyEffects() || ctx.m_mode != RENDER_MODE_NORMAL || hasActiveRenderModif(ctx.m_data.renderModif) || !pMonitor)
-            return hashes;
-
-        const auto mon = pMonitor.lock();
-        struct SBlurTarget {
-            size_t index       = 0;
-            size_t cutoffIndex = 0;
-            CBox   queryBox;
-        };
-
-        std::vector<SBlurTarget> blurTargets;
-        std::vector<size_t>      scopeStarts;
-        bool                     activeRenderModif = false;
-
-        for (size_t i = 0; i < m_passElements.size(); ++i) {
-            const auto& el   = m_passElements[i];
-            const auto  type = el.element->type();
-            if (type == EK_BACKDROP_SCOPE) {
-                const auto* marker = static_cast<const CBackdropScopePassElement*>(el.element.get());
-                if (marker->action() == CBackdropScopePassElement::eAction::BEGIN)
-                    scopeStarts.push_back(i);
-                else if (!scopeStarts.empty())
-                    scopeStarts.pop_back();
-                continue;
-            }
-            if (type == EK_HINTS) {
-                const auto* hints = static_cast<const CRendererHintsPassElement*>(el.element.get());
-                if (hints->m_data.renderModif.has_value())
-                    activeRenderModif = hasActiveRenderModif(*hints->m_data.renderModif);
-                continue;
-            }
-            if (activeRenderModif || !el.element->needsLiveBlurCached || elBlurRegions[i].empty())
-                continue;
-
-            std::optional<eBlurType> variant;
-            float                    strength = 1.F;
-            elementBlurCacheParams(el.element.get(), variant, strength);
-            CRegion queryReg = elBlurRegions[i].copy();
-            Render::renderer()->expandBlurDamage(ctx, variant, queryReg);
-            queryReg.intersect(monBounds);
-            if (queryReg.empty())
-                continue;
-
-            blurTargets.push_back({.index = i, .cutoffIndex = scopeStarts.empty() ? i : scopeStarts.back(), .queryBox = queryReg.getExtents()});
-        }
-
-        if (blurTargets.empty())
-            return hashes;
-
-        hashes.assign(m_passElements.size(), 0);
-        const size_t                     lastBlurIdx = blurTargets.back().index;
-        std::vector<SBelowBackdropEntry> belowEntries;
-        belowEntries.reserve(lastBlurIdx);
-
-        // Hash all elements below regardless of partial-damage culling so shifting damage keeps cache keys stable.
-        SRenderModifData* belowModif = nullptr;
-        for (size_t j = 0; j < lastBlurIdx; ++j) {
-            auto&      below = m_passElements[j];
-            const auto btype = below.element->type();
-            if (btype == EK_HINTS) {
-                auto* hints = static_cast<CRendererHintsPassElement*>(below.element.get());
-                if (hints->m_data.renderModif.has_value())
-                    belowModif = hasActiveRenderModif(*hints->m_data.renderModif) ? &(*hints->m_data.renderModif) : nullptr;
-                continue;
-            }
-            if (btype == EK_BACKDROP_SCOPE || btype == EK_PRE_BLUR)
-                continue;
-
-            SBelowBackdropEntry entry;
-            if (prepareBelowBackdropEntry(entry, j, below.element.get(), ctx, mon, belowModif))
-                belowEntries.push_back(entry);
-        }
-
-        for (const auto& target : blurTargets) {
-            uint64_t h         = BH::SEED;
-            bool     cacheable = true;
-            for (const auto& entry : belowEntries) {
-                if (entry.index >= target.cutoffIndex)
-                    break;
-                if (!entry.unbounded && entry.physBB.intersection(target.queryBox).empty())
-                    continue;
-                if (!entry.cacheable) {
-                    cacheable = false;
-                    break;
-                }
-                BH::mix(h, entry.baseHash);
-                if (entry.needsSelfBackdropHash) {
-                    const uint64_t selfHash = hashes[entry.index];
-                    if (selfHash == 0) {
-                        cacheable = false;
-                        break;
-                    }
-                    BH::mix(h, selfHash);
-                }
-            }
-            if (cacheable)
-                hashes[target.index] = h ? h : 1ULL;
-        }
-        return hashes;
-    };
-
-    auto& backdropHashes = m_backdropHashes;
-    backdropHashes.clear();
-    auto& cachedBlurEl = m_cachedBlurEl;
-    cachedBlurEl.assign(m_passElements.size(), false);
-    std::vector<bool> expandedBlurEl(m_passElements.size(), false);
-    if (willBlur && !*PDEBUGPASS) {
-        // Expand damage per active blur variant so Liquid elements don't inherit heavier Kawase halos.
-        CRegion affectedBlur;
-        {
-            std::vector<std::optional<eBlurType>> activeVariants;
-            for (size_t i = 0; i < m_passElements.size(); ++i) {
-                if (elBlurRegions[i].empty())
-                    continue;
-                std::optional<eBlurType> v;
-                float                    s = 1.F;
-                elementBlurCacheParams(m_passElements[i].element.get(), v, s);
-                if (!std::ranges::contains(activeVariants, v))
-                    activeVariants.push_back(v);
-            }
-            for (const auto& v : activeVariants) {
-                CRegion exp = m_damage.copy();
-                Render::renderer()->expandBlurDamage(ctx, v, exp);
-                affectedBlur.add(exp);
-            }
-            affectedBlur.intersect(blurRegion);
-        }
-
-        if (!affectedBlur.empty()) {
-            backdropHashes = computeBackdropHashes();
-
-            // Subtract opaque occluders above each live-blurred element to match simplify().
-            const bool           canSimplify = !ctx.m_data.noSimplify && !willDisableSimplification;
-            std::vector<CRegion> visibleBlurRegions(m_passElements.size());
-            CRegion              occludedAbove;
-            for (size_t idx = m_passElements.size(); idx-- > 0;) {
-                auto& el = m_passElements[idx];
-                if (el.element->type() == EK_PRE_BLUR && preBlurActive) {
-                    occludedAbove.clear();
-                    continue;
-                }
-                if (!elBlurRegions[idx].empty())
-                    visibleBlurRegions[idx] = canSimplify ? elBlurRegions[idx].copy().subtract(occludedAbove) : elBlurRegions[idx];
-                if (canSimplify) {
-                    const auto& opaque = getOpaquePhys(el, ctx, pMonitor->m_scale);
-                    if (!opaque.empty())
-                        occludedAbove.add(opaque);
-                }
-            }
-
-            // On a blur cache miss, expand to the element's full visible blur region so partial
-            // damage doesn't sample stale foreground pixels from currentFB across the boundary.
-            // Cached blur elements whose backdrop hash and validRegion already cover the active
-            // damage need no blur-radius expansion on m_damage or finalDamage.
-            CRegion           uncachedAffected;
-            CRegion           expandedUncached;
-            bool              grew = true;
-            while (grew) {
-                grew = false;
-
-                const CRegion activeDamage = expandedUncached.empty() ? m_damage : expandedUncached.copy().add(m_damage);
-                for (size_t i = 0; i < m_passElements.size(); ++i) {
-                    if (expandedBlurEl[i] || visibleBlurRegions[i].empty())
-                        continue;
-
-                    const CRegion hitAffected = affectedBlur.copy().intersect(visibleBlurRegions[i]);
-                    const CRegion hitActive   = activeDamage.copy().intersect(visibleBlurRegions[i]);
-                    if (hitAffected.empty() && hitActive.empty())
-                        continue;
-
-                    const uint64_t           hash = backdropHashes.empty() ? 0 : backdropHashes[i];
-                    std::optional<eBlurType> variant;
-                    float                    strength = 1.F;
-                    elementBlurCacheParams(m_passElements[i].element.get(), variant, strength);
-
-                    const CRegion checkReg = hitActive.empty() ? hitAffected : hitActive;
-                    if (hash != 0 && Render::renderer()->hasCachedBlurBackdrop(ctx, variant, hash, strength, checkReg)) {
-                        cachedBlurEl[i] = true;
-                        continue;
-                    }
-
-                    expandedBlurEl[i] = true;
-                    cachedBlurEl[i]   = false;
-                    uncachedAffected.add(visibleBlurRegions[i]);
-                    affectedBlur.add(visibleBlurRegions[i]);
-                    CRegion elExp = visibleBlurRegions[i].copy();
-                    Render::renderer()->expandBlurDamage(ctx, variant, elExp, 1.5F);
-                    elExp.expand(variant == eBlurType::BLUR_LIQUID ? (8.F + Render::GL::KAWASE_LIQUID_OVERFILL_PX) : 8.F);
-                    expandedUncached.add(elExp);
-                    grew = true;
-                }
-            }
-
-            if (uncachedAffected.empty()) {
-                ctx.m_data.finalDamage = m_damage;
-            } else {
-                ctx.m_data.finalDamage = uncachedAffected.copy().add(m_damage);
-                m_damage               = expandedUncached.add(m_damage);
-            }
-        } else {
-            ctx.m_data.finalDamage = m_damage;
-        }
-    } else {
-        ctx.m_data.finalDamage = m_damage;
-        if (willBlur)
-            backdropHashes = computeBackdropHashes();
-    }
+    std::vector<bool> expandedBlurEl;
+    planBlurDamage(ctx, monBounds, scan, expandedBlurEl);
 
     if (ctx.m_data.renderingTransformedSource) {
         for (auto& el : m_passElements) {
@@ -997,7 +1017,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
             el.elementDamage = m_damage;
         }
     } else
-        simplify(ctx, willBlur, cachedBlurEl, ctx.m_data.noSimplify || willDisableSimplification, preBlurActive);
+        simplify(ctx, scan.willBlur, m_cachedBlurEl, ctx.m_data.noSimplify || scan.willDisableSimplification, scan.preBlurActive);
 
     if (ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && pMonitor) {
         const auto mon = pMonitor.lock();
@@ -1018,9 +1038,9 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     planBackdropScopes(ctx);
 
     if (ctx.sceneResources())
-        ctx.sceneResources()->setBlurQueued(willPrecomputeBlur);
+        ctx.sceneResources()->setBlurQueued(scan.willPrecomputeBlur);
     else if (ctx.m_data.pMonitor)
-        ctx.m_data.pMonitor->m_blurFBShouldRender = willPrecomputeBlur;
+        ctx.m_data.pMonitor->m_blurFBShouldRender = scan.willPrecomputeBlur;
 
     if (m_passElements.empty())
         return {};
@@ -1048,7 +1068,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         }
 
         ctx.m_data.damage         = el.elementDamage;
-        ctx.m_backdropHash        = backdropHashes.empty() ? 0 : backdropHashes[i];
+        ctx.m_backdropHash        = m_backdropHashes.empty() ? 0 : m_backdropHashes[i];
         ctx.m_allowKawaseOverfill = i < expandedBlurEl.size() && expandedBlurEl[i];
         Render::renderer()->draw(ctx, el.element, el.elementDamage);
         ctx.m_allowKawaseOverfill = false;

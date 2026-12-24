@@ -49,7 +49,19 @@ namespace Render {
         std::vector<bool>              m_cachedBlurEl;
         std::vector<SRenderModifData*> m_elemModif;
 
-        const CRegion&                 getOpaquePhys(SPassElementData& el, CRenderContext& ctx, double scale);
+        struct SPassScanResult {
+            CRegion blurRegion;
+            bool    willBlur                  = false;
+            bool    willDisableSimplification = false;
+            bool    willPrecomputeBlur        = false;
+            bool    requiresFullDamage        = false;
+            bool    preBlurActive             = false;
+        };
+
+        const CRegion&        getOpaquePhys(SPassElementData& el, CRenderContext& ctx, double scale);
+        SPassScanResult       scanPassElements(CRenderContext& ctx, const CBox& monBounds);
+        std::vector<uint64_t> computeBackdropHashes(CRenderContext& ctx, const CBox& monBounds, bool willBlur);
+        void                  planBlurDamage(CRenderContext& ctx, const CBox& monBounds, const SPassScanResult& scan, std::vector<bool>& expandedBlurEl);
         void expandUncachedBlurHalo(size_t idx, IPassElement* el, CRenderContext& ctx, const std::vector<bool>& cachedBlurEl, const CBox& monBounds, const CRegion& initialDamage,
                                     CRegion& activeDamage, SRenderModifData* modif = nullptr);
         void simplify(CRenderContext& ctx, bool willBlur, const std::vector<bool>& cachedBlurEl, bool trackModifs = false, bool preBlurActive = false);

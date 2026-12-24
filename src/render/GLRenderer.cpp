@@ -1,4 +1,5 @@
 #include "GLRenderer.hpp"
+#include "BlurPolicy.hpp"
 #include "decorations/CHyprInnerGlowDecoration.hpp"
 #include <aquamarine/output/Output.hpp>
 #include "../config/ConfigValue.hpp"
@@ -460,7 +461,7 @@ IGLBlurProvider* CHyprGLRenderer::getVariantProvider(Render::eBlurType type) {
 }
 
 SP<IFramebuffer> CHyprGLRenderer::blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
-    const auto variant = context.blurVariant ? context.blurVariant : (context.liquid ? std::optional<eBlurType>{eBlurType::BLUR_LIQUID} : std::nullopt);
+    const auto variant = BlurPolicy::resolveVariant(context.blurVariant, context.liquid);
     if (variant.has_value()) {
         if (auto* provider = getVariantProvider(*variant))
             return provider->blur(ctx, source, strength, originalDamage, context);

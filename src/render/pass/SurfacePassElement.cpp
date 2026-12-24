@@ -1,4 +1,5 @@
 #include "SurfacePassElement.hpp"
+#include "../BlurPolicy.hpp"
 #include "../OcclusionCull.hpp"
 #include "../../desktop/rule/BlurRuleEffects.hpp"
 #include "../OpenGL.hpp"
@@ -153,7 +154,7 @@ bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
 
     const bool NEWOPTIM = Render::renderer()->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
     const bool FORCE_LIVE =
-        m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
+        Render::BlurPolicy::requiresLiveBlur(m_data.blockBlurOptimization, m_data.liquid, m_data.useBlurShapes, m_data.blurMask, m_data.blurVariant, m_data.blurStrength);
 
     return BLUR && (FORCE_LIVE || !NEWOPTIM);
 }
@@ -178,7 +179,7 @@ bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
 
     const bool NEWOPTIM = Render::renderer()->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
     const bool FORCE_LIVE =
-        m_data.blockBlurOptimization || m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F;
+        Render::BlurPolicy::requiresLiveBlur(m_data.blockBlurOptimization, m_data.liquid, m_data.useBlurShapes, m_data.blurMask, m_data.blurVariant, m_data.blurStrength);
 
     return BLUR && NEWOPTIM && !FORCE_LIVE;
 }
@@ -195,21 +196,8 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
     if (m_data.useBlurShapes) {
         if (m_data.blurShapes.empty() || !m_data.surface || m_data.surface->m_current.size.x <= 0 || m_data.surface->m_current.size.y <= 0)
             return {};
-        const Vector2D scale = TEX_BOX.size() / m_data.surface->m_current.size;
-        CRegion        roi;
-        for (const auto& sh : m_data.blurShapes) {
-            CBox b = {
-                TEX_BOX.x + sh.box.x * scale.x,
-                TEX_BOX.y + sh.box.y * scale.y,
-                sh.box.width * scale.x,
-                sh.box.height * scale.y,
-            };
-            b.expand(2.0);
-            b = b.intersection(TEX_BOX);
-            if (b.width >= 1.0 && b.height >= 1.0)
-                roi.add(b);
-        }
-        return roi;
+        const CBox srcBox = Render::BlurPolicy::surfaceSourceBox(m_data.surface, m_data.pWindow, m_data.mainSurface);
+        return Render::BlurPolicy::mapBlurShapes(m_data.blurShapes, srcBox, TEX_BOX, TEX_BOX, nullptr, nullptr);
     }
 
     // Clip blur_input_region layers to their padded input region so hidden/click-through areas don't break occlusion.
@@ -217,7 +205,7 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
         m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
         if (!m_data.surface->m_current.input.empty()) {
             CRegion roi = m_data.surface->m_current.input;
-            roi.expand(72.0);
+            roi.expand(Render::BlurPolicy::inputRoiPad(m_data.liquid));
             roi.intersect(0, 0, m_data.surface->m_current.size.x, m_data.surface->m_current.size.y);
             roi.scale(TEX_BOX.size() / m_data.surface->m_current.size);
             roi.translate(TEX_BOX.pos());
@@ -240,20 +228,10 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
     auto        PSURFACE = Desktop::View::CWLSurface::fromResource(m_data.surface);
     const float ALPHA    = m_data.alpha * m_data.fadeAlpha * (PSURFACE ? PSURFACE->m_alphaModifier * PSURFACE->m_overallOpacity : 1.F);
     if (m_data.blurMask <= 0.F && ALPHA >= 1.F && m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
-        CBox srcBox = {{}, m_data.surface->m_current.size};
-        if (m_data.mainSurface && m_data.pWindow) {
-            if (const auto CROP = m_data.pWindow->clientGeometryCrop(); CROP && CROP->width > 0 && CROP->height > 0)
-                srcBox = *CROP;
-        }
-        pixman_box32_t pb  = {sc<int>(std::floor(srcBox.x)), sc<int>(std::floor(srcBox.y)), sc<int>(std::ceil(srcBox.x + srcBox.width)),
-                              sc<int>(std::ceil(srcBox.y + srcBox.height))};
-        CRegion        inv = m_data.surface->m_current.opaque;
-        inv.invert(&pb).intersect(srcBox);
+        const CBox srcBox = Render::BlurPolicy::surfaceSourceBox(m_data.surface, m_data.pWindow, m_data.mainSurface);
+        CRegion    inv    = Render::BlurPolicy::inverseOpaqueRegion(m_data.surface, srcBox, TEX_BOX);
         if (inv.empty())
             return {};
-        if (srcBox.x != 0 || srcBox.y != 0)
-            inv.translate(-srcBox.pos());
-        inv.scale(TEX_BOX.size() / srcBox.size());
         inv.translate(TEX_BOX.pos());
         inv.intersect(TEX_BOX);
         return inv;

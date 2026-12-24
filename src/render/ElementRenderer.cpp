@@ -1,4 +1,5 @@
 #include "ElementRenderer.hpp"
+#include "BlurPolicy.hpp"
 #include "BackdropHash.hpp"
 #include "OcclusionCull.hpp"
 #include "../desktop/rule/BlurRuleEffects.hpp"
@@ -410,19 +411,8 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         sparseLayerRegion = Render::GL::LayerAlphaMask::nonEmptyRegion(m_data.pLS, TEXTURE, m_data.surface, windowBox);
         if (sparseLayerRegion.has_value()) {
             if (m_data.useBlurShapes && !m_data.blurShapes.empty() && m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
-                const Vector2D shapeScale = windowBox.size() / m_data.surface->m_current.size;
-                for (const auto& sh : m_data.blurShapes) {
-                    CBox b{
-                        windowBox.x + sh.box.x * shapeScale.x,
-                        windowBox.y + sh.box.y * shapeScale.y,
-                        sh.box.width * shapeScale.x,
-                        sh.box.height * shapeScale.y,
-                    };
-                    b.expand(2.0);
-                    b = b.intersection(windowBox);
-                    if (b.width >= 1.0 && b.height >= 1.0)
-                        sparseLayerRegion->add(b);
-                }
+                const CBox srcBox = BlurPolicy::surfaceSourceBox(m_data.surface, m_data.pWindow, m_data.mainSurface);
+                sparseLayerRegion->add(BlurPolicy::mapBlurShapes(m_data.blurShapes, srcBox, windowBox, windowBox, nullptr, nullptr));
             }
             sparseLayerRegion->intersect(m_renderData.damage);
             if (sparseLayerRegion->empty()) {
@@ -744,9 +734,6 @@ void IElementRenderer::preDrawSurface(CRenderContext& ctx, WP<CSurfacePassElemen
 }
 
 namespace {
-    constexpr float BLUR_INPUT_ROI_PAD   = 72.F;
-    constexpr float LIQUID_INPUT_ROI_PAD = 8.F;
-
     // Intersect a live-blurred layer's blur bounds (and Liquid SDF box) with its input region.
     // Returns false when nothing overlaps the current damage and the blur pass can be skipped.
     bool clipBlurToInputRegion(const CTexPassElement::SRenderData& data, SRenderModifData& renderModif, const CBox& surfaceBox, CRegion& inverseOpaque, CBox* liquidBox) {
@@ -760,9 +747,7 @@ namespace {
 
         if (!surface->m_current.input.empty()) {
             CRegion roi = surface->m_current.input;
-            // Liquid key-color glass shapes live strictly inside the input region; a tight 8px pad
-            // avoids inflating 9-pass FP16 JFA SDF buffers by +60% with empty drop-shadow margin.
-            roi.expand(liquidBox ? LIQUID_INPUT_ROI_PAD : BLUR_INPUT_ROI_PAD);
+            roi.expand(BlurPolicy::inputRoiPad(liquidBox != nullptr));
             roi.intersect(0, 0, surface->m_current.size.x, surface->m_current.size.y);
             roi.scale(Vector2D{data.box.width / surface->m_current.size.x, data.box.height / surface->m_current.size.y});
             roi.translate(data.box.pos());
@@ -854,28 +839,14 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
         const auto& box     = element->m_data.box;
         CRegion     inverseOpaque;
         if (element->m_data.a >= 1.f && surface && surface->m_current.size.x > 0 && surface->m_current.size.y > 0 && box.width > 0 && box.height > 0) {
-            CBox srcBox = {{}, surface->m_current.size};
-            if (const auto WLSURF = Desktop::View::CWLSurface::fromResource(surface)) {
-                if (const auto WIN = Desktop::View::CWindow::fromView(WLSURF->view()); WIN && WIN->wlSurface() && WIN->wlSurface()->resource() == surface) {
-                    if (const auto CROP = WIN->clientGeometryCrop(); CROP && CROP->width > 0 && CROP->height > 0)
-                        srcBox = *CROP;
-                }
-            }
-            pixman_box32_t pb = {sc<int>(std::floor(srcBox.x)), sc<int>(std::floor(srcBox.y)), sc<int>(std::ceil(srcBox.x + srcBox.width)),
-                                 sc<int>(std::ceil(srcBox.y + srcBox.height))};
-            inverseOpaque     = surface->m_current.opaque;
-            inverseOpaque.invert(&pb).intersect(srcBox);
-
+            const CBox srcBox = BlurPolicy::surfaceSourceBox(surface);
+            inverseOpaque     = BlurPolicy::inverseOpaqueRegion(surface, srcBox, box);
             if (inverseOpaque.empty()) {
                 element->m_data.blur = false;
                 transformClipRegion();
                 draw(ctx, element, damage);
                 return;
             }
-
-            if (srcBox.x != 0 || srcBox.y != 0)
-                inverseOpaque.translate(-srcBox.pos());
-            inverseOpaque.scale({box.width / srcBox.width, box.height / srcBox.height});
         } else
             inverseOpaque = {0, 0, box.width, box.height};
 
@@ -918,38 +889,10 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             std::vector<SBlurShape> transformedShapes;
             if (element->m_data.useBlurShapes) {
                 if (surface && surface->m_current.size.x > 0 && surface->m_current.size.y > 0) {
-                    CBox shapeSrcBox = {{}, surface->m_current.size};
-                    if (const auto WLSURF = Desktop::View::CWLSurface::fromResource(surface)) {
-                        if (const auto WIN = Desktop::View::CWindow::fromView(WLSURF->view()); WIN && WIN->wlSurface() && WIN->wlSurface()->resource() == surface) {
-                            if (const auto CROP = WIN->clientGeometryCrop(); CROP && CROP->width > 0 && CROP->height > 0)
-                                shapeSrcBox = *CROP;
-                        }
-                    }
-                    const double sx = box.width / shapeSrcBox.width;
-                    const double sy = box.height / shapeSrcBox.height;
-                    const double sr = 0.5 * (sx + sy);
-                    const float  ms = m_renderData.renderModif.combinedScale();
-                    CRegion      shapeRegion;
-                    transformedShapes.reserve(std::min(element->m_data.blurShapes.size(), MAX_BLUR_SHAPES));
-                    for (const auto& sh : element->m_data.blurShapes) {
-                        if (transformedShapes.size() >= MAX_BLUR_SHAPES)
-                            break;
-                        CBox b{box.x + (sh.box.x - shapeSrcBox.x) * sx, box.y + (sh.box.y - shapeSrcBox.y) * sy, sh.box.width * sx, sh.box.height * sy};
-                        m_renderData.renderModif.applyToBox(b);
-                        if (b.width < 1.0 || b.height < 1.0)
-                            continue;
-                        transformedShapes.push_back(SBlurShape{
-                            .box           = b,
-                            .radius        = sh.radius * sc<float>(sr * ms),
-                            .roundingPower = sh.roundingPower,
-                            .alpha         = sh.alpha,
-                        });
-                        CBox padded = b.copy().expand(2.0).intersection(blurSurfaceBox);
-                        if (padded.width >= 1.0 && padded.height >= 1.0)
-                            shapeRegion.add(padded);
-                    }
-                    blurShapeSplitRegion = shapeRegion;
-                    inverseOpaque.intersect(shapeRegion);
+                    const CBox shapeSrcBox = BlurPolicy::surfaceSourceBox(surface);
+                    blurShapeSplitRegion =
+                        BlurPolicy::mapBlurShapes(element->m_data.blurShapes, shapeSrcBox, box, blurSurfaceBox, &m_renderData.renderModif, &transformedShapes);
+                    inverseOpaque.intersect(blurShapeSplitRegion);
                 } else {
                     inverseOpaque.clear();
                 }
@@ -966,8 +909,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 draw(ctx, element, damage);
                 return;
             }
-            const float BLUR_SCALE               = (!element->m_data.liquid && element->m_data.blurMask > 0.F) ? element->m_data.blurMask : element->m_data.blurStrength;
-            const float BLUR_STRENGTH            = element->m_data.a * std::clamp(BLUR_SCALE, 0.F, 1.F);
+            const float BLUR_STRENGTH = BlurPolicy::resolveStrength(element->m_data.a, element->m_data.liquid, element->m_data.blurMask, element->m_data.blurStrength);
             const bool  WANT_DIRECT_LIQ          = element->m_data.liquid && !element->m_data.blurAlphaMatte && !element->m_data.motionBlur.enabled;
             bool        skippedFinish            = false;
             blurredFB                            = Render::renderer()->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,

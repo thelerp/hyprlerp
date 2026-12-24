@@ -1,4 +1,5 @@
 #include "TexPassElement.hpp"
+#include "../BlurPolicy.hpp"
 #include "../../helpers/MotionBlur.hpp"
 #include "../Renderer.hpp"
 #include <cmath>
@@ -31,7 +32,7 @@ bool CTexPassElement::usesLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.liveBlurOverride.has_value())
         return m_data.blur && *m_data.liveBlurOverride;
 
-    if (m_data.blur && (m_data.liquid || m_data.useBlurShapes || m_data.blurMask > 0.F || m_data.blurVariant.has_value() || m_data.blurStrength < 0.999F))
+    if (m_data.blur && Render::BlurPolicy::requiresLiveBlur(false, m_data.liquid, m_data.useBlurShapes, m_data.blurMask, m_data.blurVariant, m_data.blurStrength))
         return true;
 
     return m_data.blur &&

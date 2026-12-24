@@ -6,6 +6,10 @@
 #include <array>
 #include <vector>
 
+namespace Monitor {
+    struct SBlurScratchPyramid;
+}
+
 namespace Render::GL {
     class CHyprOpenGLImpl;
 
@@ -73,13 +77,27 @@ namespace Render::GL {
             bool     cacheableMaterial     = false;
         };
 
-        SBlurParams                    resolveBlurParams(const CRenderContext& ctx, float strength) const;
-        SMonitorBlurCache*             findCache(const PHLMONITOR& pMonitor);
-        const SMonitorBlurCache*       findCache(const PHLMONITOR& pMonitor) const;
-        SMonitorBlurCache*             acquireCache(CRenderContext& ctx, DRMFormat format, int baseShift, bool needHalfFinish);
-        float                          kawaseRadius(const CRenderContext& ctx) const;
-        float                          damageRadius() const;
-        float                          damageRadius(const CRenderContext& ctx) const;
+        struct SKawaseCacheLookup {
+            SP<CGLFramebuffer> cacheFB;
+            CRegion            targetDamage;
+            bool               hit = false;
+        };
+
+        SBlurParams              resolveBlurParams(const CRenderContext& ctx, float strength) const;
+        SMonitorBlurCache*       findCache(const PHLMONITOR& pMonitor);
+        const SMonitorBlurCache* findCache(const PHLMONITOR& pMonitor) const;
+        SMonitorBlurCache*       acquireCache(CRenderContext& ctx, DRMFormat format, int baseShift, bool needHalfFinish);
+        SKawaseCacheLookup       lookupBlurCache(CRenderContext& ctx, const SBlurParams& params, DRMFormat pyramidFormat, const CBox& monitorBox, const CRegion& outputDamage,
+                                                 SMonitorBlurCache* cache, Monitor::SBlurScratchPyramid& scratch, bool canUseCache) const;
+        SP<CGLFramebuffer>       runPreparePass(CRenderContext& ctx, const SBlurParams& params, const SP<CGLFramebuffer>& source, const CRegion& workingDamage,
+                                                const Mat3x3& glMatrix);
+        SP<CGLFramebuffer>       runFinishPass(CRenderContext& ctx, const SBlurParams& params, const SBlurMaterialContext& materialContext,
+                                               const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB, const SP<CGLFramebuffer>& outputFB,
+                                               const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox, const Mat3x3& glMatrix,
+                                               bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache);
+        float                    kawaseRadius(const CRenderContext& ctx) const;
+        float                    damageRadius() const;
+        float                    damageRadius(const CRenderContext& ctx) const;
         uint64_t                       computeCacheParamsHash(const CRenderContext& ctx, const SBlurParams& params) const;
 
         CHyprOpenGLImpl&               m_impl;
