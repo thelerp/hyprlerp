@@ -64,6 +64,8 @@ namespace Core {
         void                     restoreNofile();
         bool                     setWatchdogFd(int fd);
         bool                     writeWatchdogFd(std::string);
+        bool                     requestSeamlessLogout();
+        bool                     isSeamlessLogoutPending() const;
 
         bool                     m_sessionActive          = true;
         bool                     m_dpmsStateOn            = true;
@@ -98,10 +100,17 @@ namespace Core {
         void                           removeLockFile();
         void                           setMallocThreshold();
         void                           openSafeModeBox();
+        void                           initSeamlessLogoutFd();
+        void                           cancelSeamlessLogout();
+        void                           finishSeamlessLogout();
 
-        uint64_t                       m_hyprlandPID    = 0;
-        wl_event_source*               m_critSigSource  = nullptr;
-        rlimit                         m_originalNofile = {};
+        uint64_t                       m_hyprlandPID               = 0;
+        wl_event_source*               m_critSigSource             = nullptr;
+        wl_event_source*               m_seamlessLogoutEventSource = nullptr;
+        wl_event_source*               m_seamlessLogoutTimer       = nullptr;
+        int                            m_seamlessLogoutFd          = -1;
+        bool                           m_seamlessLogoutPending     = false;
+        rlimit                         m_originalNofile            = {};
         Hyprutils::OS::CFileDescriptor m_watchdogWriteFd;
 
         struct {

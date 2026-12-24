@@ -1402,11 +1402,15 @@ ActionResult Actions::moveCursor(const Vector2D& pos) {
 }
 
 ActionResult Actions::exit() {
-    Event::bus()->m_events.exit.emit();
+    if (Core::compositor()->m_finalRequests) {
+        Event::bus()->m_events.exit.emit();
+        return {};
+    }
 
-    if (Core::compositor()->m_finalRequests)
+    if (Core::compositor()->requestSeamlessLogout())
         return {};
 
+    Event::bus()->m_events.exit.emit();
     Core::compositor()->stopCompositor();
     return {};
 }

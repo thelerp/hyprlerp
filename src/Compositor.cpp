@@ -26,6 +26,7 @@
 #include "state/MonitorState.hpp"
 #include "state/workspace/State.hpp"
 #include <aquamarine/output/Output.hpp>
+#include <charconv>
 #include <ctime>
 #include <random>
 #include <print>
@@ -79,6 +80,7 @@
 #include <aquamarine/input/Input.hpp>
 
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -276,11 +278,139 @@ CCompositor::CCompositor(bool onlyConfig) : m_onlyConfigVerification(onlyConfig)
 
     setRandomSplash();
     bumpNofile();
+    initSeamlessLogoutFd();
 }
 
 CCompositor::~CCompositor() {
     if (!m_isShuttingDown && !m_onlyConfigVerification)
         cleanup();
+    cancelSeamlessLogout();
+}
+
+void CCompositor::initSeamlessLogoutFd() {
+    const char* logoutFdEnv = getenv("GREETD_SEAMLESS_LOGOUT_FD");
+    if (!logoutFdEnv || !*logoutFdEnv)
+        return;
+
+    const std::string_view sv{logoutFdEnv};
+    int                    parsedFd = -1;
+    const auto [ptr, ec]            = std::from_chars(sv.data(), sv.data() + sv.size(), parsedFd);
+    if (ec == std::errc{} && ptr == sv.data() + sv.size() && parsedFd >= 3) {
+        int       sockType = 0;
+        socklen_t optLen   = sizeof(sockType);
+        const int fdFlags  = ::fcntl(parsedFd, F_GETFD);
+        if (fdFlags != -1 && ::getsockopt(parsedFd, SOL_SOCKET, SO_TYPE, &sockType, &optLen) == 0 && sockType == SOCK_SEQPACKET) {
+            (void)::fcntl(parsedFd, F_SETFD, fdFlags | FD_CLOEXEC);
+            const int flFlags = ::fcntl(parsedFd, F_GETFL);
+            if (flFlags != -1)
+                (void)::fcntl(parsedFd, F_SETFL, flFlags | O_NONBLOCK);
+            m_seamlessLogoutFd = parsedFd;
+        }
+    }
+    unsetenv("GREETD_SEAMLESS_LOGOUT_FD");
+}
+
+void CCompositor::cancelSeamlessLogout() {
+    m_seamlessLogoutPending = false;
+    if (m_seamlessLogoutEventSource) {
+        wl_event_source_remove(m_seamlessLogoutEventSource);
+        m_seamlessLogoutEventSource = nullptr;
+    }
+    if (m_seamlessLogoutTimer) {
+        wl_event_source_remove(m_seamlessLogoutTimer);
+        m_seamlessLogoutTimer = nullptr;
+    }
+    if (m_seamlessLogoutFd >= 0) {
+        ::close(m_seamlessLogoutFd);
+        m_seamlessLogoutFd = -1;
+    }
+}
+
+void CCompositor::finishSeamlessLogout() {
+    cancelSeamlessLogout();
+    if (!m_isShuttingDown) {
+        Event::bus()->m_events.exit.emit();
+        stopCompositor();
+    }
+}
+
+bool CCompositor::isSeamlessLogoutPending() const {
+    return m_seamlessLogoutPending;
+}
+
+bool CCompositor::requestSeamlessLogout() {
+    if (m_seamlessLogoutPending)
+        return true;
+
+    if (m_isShuttingDown || !m_sessionActive || m_seamlessLogoutFd < 0 || !m_wlEventLoop)
+        return false;
+
+    static constexpr char REQ = 'L';
+    ssize_t               ret = 0;
+    do {
+        ret = ::send(m_seamlessLogoutFd, &REQ, 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+    } while (ret < 0 && errno == EINTR);
+
+    if (ret != 1) {
+        LOG(Log::WARN, "Seamless logout: failed to signal GREETD_SEAMLESS_LOGOUT_FD (fd={}, errno={}); exiting directly", m_seamlessLogoutFd, errno);
+        cancelSeamlessLogout();
+        return false;
+    }
+
+    m_seamlessLogoutPending = true;
+
+    m_seamlessLogoutEventSource = wl_event_loop_add_fd(
+        m_wlEventLoop, m_seamlessLogoutFd, WL_EVENT_READABLE | WL_EVENT_HANGUP | WL_EVENT_ERROR,
+        [](int fd, uint32_t mask, void* data) -> int {
+            auto* self = static_cast<CCompositor*>(data);
+            if (!self || !self->m_seamlessLogoutPending)
+                return 0;
+
+            if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+                LOG(Log::DEBUG, "Seamless logout: socket closed by greetd; proceeding with exit");
+                self->finishSeamlessLogout();
+                return 0;
+            }
+
+            char    buf[16];
+            ssize_t n = 0;
+            do {
+                n = ::recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
+            } while (n < 0 && errno == EINTR);
+
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                return 0;
+
+            LOG(Log::DEBUG, "Seamless logout: received greetd ACK (n={}); proceeding with exit", n);
+            self->finishSeamlessLogout();
+            return 0;
+        },
+        this);
+
+    m_seamlessLogoutTimer = wl_event_loop_add_timer(
+        m_wlEventLoop,
+        [](void* data) -> int {
+            auto* self = static_cast<CCompositor*>(data);
+            if (!self || !self->m_seamlessLogoutPending)
+                return 0;
+            LOG(Log::WARN, "Seamless logout: timed out waiting for greetd ACK; proceeding with exit");
+            self->finishSeamlessLogout();
+            return 0;
+        },
+        this);
+
+    if (!m_seamlessLogoutEventSource || !m_seamlessLogoutTimer) {
+        cancelSeamlessLogout();
+        return false;
+    }
+
+    // Slightly above greetd's 5s Frame-1 readiness fallback so greetd drives
+    // normal retirement while guaranteeing exit cannot hang indefinitely.
+    static constexpr int SEAMLESS_LOGOUT_TIMEOUT_MS = 6000;
+    wl_event_source_timer_update(m_seamlessLogoutTimer, SEAMLESS_LOGOUT_TIMEOUT_MS);
+
+    LOG(Log::DEBUG, "Seamless logout: signalled GREETD_SEAMLESS_LOGOUT_FD (fd={}), holding exit until greeter takes over", m_seamlessLogoutFd);
+    return true;
 }
 
 void CCompositor::setRandomSplash() {
@@ -606,6 +736,8 @@ void CCompositor::cleanEnvironment() {
 void CCompositor::stopCompositor() {
     LOG(Log::DEBUG, "Hyprland is stopping!");
 
+    cancelSeamlessLogout();
+
     // this stops the wayland loop, wl_display_run
     wl_display_terminate(m_wlDisplay);
     m_isShuttingDown = true;
@@ -614,6 +746,8 @@ void CCompositor::stopCompositor() {
 void CCompositor::cleanup() {
     if (!m_wlDisplay)
         return;
+
+    cancelSeamlessLogout();
 
     writeWatchdogFd("end");
 

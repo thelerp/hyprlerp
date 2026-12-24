@@ -75,13 +75,15 @@ void CHyprlandInstance::runHyprlandThread(bool safeMode, bool lockedCrash) {
     } else {
         m_hlPid = forkRet;
 
-        if (const char* readyFdEnv = std::getenv("GREETD_SEAMLESS_READY_FD"); readyFdEnv && *readyFdEnv) {
-            const std::string_view sv{readyFdEnv};
-            int                    parsedFd = -1;
-            const auto [ptr, ec]            = std::from_chars(sv.data(), sv.data() + sv.size(), parsedFd);
-            if (ec == std::errc{} && ptr == sv.data() + sv.size() && parsedFd > 2)
-                ::close(parsedFd);
-            ::unsetenv("GREETD_SEAMLESS_READY_FD");
+        for (const char* envName : {"GREETD_SEAMLESS_READY_FD", "GREETD_SEAMLESS_LOGOUT_FD"}) {
+            if (const char* fdEnv = std::getenv(envName); fdEnv && *fdEnv) {
+                const std::string_view sv{fdEnv};
+                int                    parsedFd = -1;
+                const auto [ptr, ec]            = std::from_chars(sv.data(), sv.data() + sv.size(), parsedFd);
+                if (ec == std::errc{} && ptr == sv.data() + sv.size() && parsedFd > 2)
+                    ::close(parsedFd);
+                ::unsetenv(envName);
+            }
         }
     }
 
