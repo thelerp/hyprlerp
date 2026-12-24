@@ -59,7 +59,6 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     const bool createdTex = !m_tex;
     if (createdTex) {
         m_everCleared = false;
-        m_cleared     = false;
         m_tex         = Render::renderer()->createTexture();
         m_tex->allocate({w, h}, drmFormat);
         m_tex->bind();
@@ -204,16 +203,7 @@ void CGLFramebuffer::bind() {
         glViewport(0, 0, m_size.x, m_size.y);
     }
 
-    if (!m_everCleared) {
-        m_everCleared = true;
-        m_cleared     = true;
-        glClearColor(0, 0, 0, 0);
-        if (Render::GL::gl())
-            Render::GL::gl()->disableScissor();
-        else
-            glDisable(GL_SCISSOR_TEST);
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
+    clearAfterInvalidation();
 }
 
 void CGLFramebuffer::unbind() {
@@ -242,7 +232,6 @@ void CGLFramebuffer::release() {
         m_tex.reset();
 
     m_everCleared = false;
-    m_cleared     = false;
     m_invalidated = false;
     m_size        = Vector2D();
 }
@@ -396,11 +385,8 @@ void CGLFramebuffer::invalidate(std::span<const GLenum> attachments) {
         }
     }
 
-    // m_cleared tracks the color attachment only, see clearAfterInvalidation()
-    if (std::ranges::contains(attachments, sc<GLenum>(GL_COLOR_ATTACHMENT0))) {
-        m_cleared     = false;
+    if (std::ranges::contains(attachments, sc<GLenum>(GL_COLOR_ATTACHMENT0)))
         m_invalidated = true;
-    }
 }
 
 void CGLFramebuffer::clearAfterInvalidation() {
@@ -408,7 +394,6 @@ void CGLFramebuffer::clearAfterInvalidation() {
         return;
 
     m_everCleared = true;
-    m_cleared     = true;
     glClearColor(0, 0, 0, 0);
     if (Render::GL::gl())
         Render::GL::gl()->disableScissor();

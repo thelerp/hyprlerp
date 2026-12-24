@@ -40,7 +40,6 @@ namespace Render::GL {
       private:
         GLuint m_fb          = -1;
         bool   m_tempBuf     = false;
-        bool   m_cleared     = false;
         bool   m_everCleared = true;
         bool   m_invalidated = false;
         bool   m_mipmapped   = false;

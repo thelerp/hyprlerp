@@ -412,7 +412,14 @@ namespace Render::GL {
             GLsizei height = 0;
         } m_lastViewport;
 
-        CBox                             m_lastScissorBox  = {};
+        struct SScissorBox {
+            GLint   x      = 0;
+            GLint   y      = 0;
+            GLsizei width  = 0;
+            GLsizei height = 0;
+            bool    operator==(const SScissorBox&) const = default;
+        };
+        SScissorBox                      m_lastScissorBox  = {};
         bool                             m_scissorBoxValid = false;
 
         std::array<bool, CAP_STATUS_END> m_capStatus = {};
