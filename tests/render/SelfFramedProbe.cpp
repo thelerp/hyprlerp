@@ -131,3 +131,14 @@ TEST(RenderSelfFramedProbe, blankInitialFrameIsInconclusive) {
     };
     EXPECT_EQ(analyzeStrips(strips).verdict, eSelfFramedVerdict::INCONCLUSIVE);
 }
+
+TEST(RenderSelfFramedProbe, shapedVerdictRequiresFloatingAndConfirmation) {
+    // Transient single-frame SHAPED verdicts must not immediately strip borders/corners.
+    EXPECT_FALSE(shouldApplyShapedVerdict(true, 0));
+    EXPECT_FALSE(shouldApplyShapedVerdict(true, 1));
+    EXPECT_TRUE(shouldApplyShapedVerdict(true, 2));
+
+    // Tiled windows occupy rectangular slots and never suppress compositor frame as shaped CSD.
+    EXPECT_FALSE(shouldApplyShapedVerdict(false, 1));
+    EXPECT_FALSE(shouldApplyShapedVerdict(false, 2));
+}

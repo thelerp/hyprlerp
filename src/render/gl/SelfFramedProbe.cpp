@@ -64,6 +64,9 @@ namespace Render::GL::SelfFramedProbe {
             Clock::time_point lastProbeTime     = {};
             int               inconclusiveCount = 0;
             int               adjustCount       = 0;
+            uint8_t           shapedStreak      = 0;
+            uint32_t          lastTiledEdges    = 0;
+            bool              lastFloating      = false;
             bool              lastOpaqueEmpty   = false;
             bool              probed            = false;
             bool              confirmed         = false;
@@ -231,6 +234,9 @@ namespace Render::GL::SelfFramedProbe {
             if (!Desktop::View::validMapped(window) || window->backend().isX11() || !window->backend().clientDecorated())
                 return false;
 
+            if (window->m_ruleApplicator->RGBX().valueOrDefault())
+                return false;
+
             const auto wlSurf = window->wlSurface();
             const auto root   = wlSurf ? wlSurf->resource() : nullptr;
             if (!root || !root->m_mapped)
@@ -259,6 +265,9 @@ namespace Render::GL::SelfFramedProbe {
             CBox       logicalCrop = (rawGeom.w >= 1.0 && rawGeom.h >= 1.0) ? rawGeom.intersection(CBox{{}, state.size}) : CBox{{}, state.size};
             if (logicalCrop.w < 1.0 || logicalCrop.h < 1.0)
                 logicalCrop = CBox{{}, state.size};
+
+            if (!state.opaque.empty() && CRegion{logicalCrop}.subtract(state.opaque).empty())
+                return false;
 
             const double scale  = std::max(1, state.scale);
             const CBox   source = state.viewport.hasSource ? state.viewport.source : CBox{{}, state.bufferSize / scale};
@@ -289,6 +298,7 @@ namespace Render::GL::SelfFramedProbe {
             entry.lastProbeTime = Clock::now();
 
             if (res.verdict == eSelfFramedVerdict::INCONCLUSIVE) {
+                entry.shapedStreak = 0;
                 ++entry.inconclusiveCount;
                 if (entry.inconclusiveCount >= MAX_INCONCLUSIVE)
                     entry.confirmed = true;
@@ -298,6 +308,7 @@ namespace Render::GL::SelfFramedProbe {
             entry.inconclusiveCount = 0;
 
             if (res.verdict == eSelfFramedVerdict::EDGE_TO_EDGE) {
+                entry.shapedStreak = 0;
                 window->setCsdContentInset({});
                 window->setSelfFramedCSD(false);
                 return;
@@ -318,7 +329,8 @@ namespace Render::GL::SelfFramedProbe {
                     const bool same = std::abs(prev.left - logicalInset.left) <= 1.0 && std::abs(prev.top - logicalInset.top) <= 1.0 &&
                         std::abs(prev.right - logicalInset.right) <= 1.0 && std::abs(prev.bottom - logicalInset.bottom) <= 1.0;
 
-                    entry.confirmed = true;
+                    entry.shapedStreak = 0;
+                    entry.confirmed    = true;
                     window->setSelfFramedCSD(false);
                     if (!same && entry.adjustCount < MAX_INSET_ADJUSTMENTS) {
                         ++entry.adjustCount;
@@ -328,7 +340,22 @@ namespace Render::GL::SelfFramedProbe {
                 }
             }
 
-            // Non-rectangular shaped CSD window: suppress compositor frame instead of cropping.
+            // Tiled windows occupy rectangular slots; never strip compositor frame for a shaped verdict.
+            if (!window->isFloating()) {
+                entry.shapedStreak = 0;
+                entry.confirmed    = true;
+                window->setCsdContentInset({});
+                window->setSelfFramedCSD(false);
+                return;
+            }
+
+            // Require a second confirmation probe before locking SHAPED so transient startup frames don't strip corners.
+            entry.shapedStreak = std::min<uint8_t>(entry.shapedStreak + 1, 2);
+            if (!shouldApplyShapedVerdict(true, entry.shapedStreak)) {
+                entry.confirmed = false;
+                return;
+            }
+
             entry.confirmed = true;
             window->setCsdContentInset({});
             window->setSelfFramedCSD(true);
@@ -459,11 +486,17 @@ namespace Render::GL::SelfFramedProbe {
             entry.lastRawSampleBox = sampleBox;
             entry.lastLogicalSize  = window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
             entry.lastTexID        = tex->m_texID;
+            entry.lastFloating     = window->isFloating();
+            entry.lastTiledEdges   = window->backend().tiledEdges();
             entry.lastOpaqueEmpty  = opaqueEmpty;
 
             // Wake VFR once to harvest the fence on the next vblank.
             Monitor::Damage::window(window);
         }
+    }
+
+    bool shouldApplyShapedVerdict(bool isFloating, uint8_t consecutiveShapedHits) {
+        return isFloating && consecutiveShapedHits >= 2;
     }
 
     SProbeResult analyzeStrips(const SScanStrips& strips) {
@@ -610,12 +643,18 @@ namespace Render::GL::SelfFramedProbe {
         if (entry.probed && entry.lastLogicalSize != goalSize)
             entry.adjustCount = 0;
 
-        // Re-probe on geometry changes or when wl_surface.set_opaque_region toggles.
-        const bool geometryOrOpaqueChanged = entry.probed && (entry.lastTexSize != tex->m_size || entry.lastRawSampleBox != sampleBox || entry.lastOpaqueEmpty != opaqueEmpty);
-        if (geometryOrOpaqueChanged) {
+        if (!window->isFloating() && window->isSelfFramedCSD())
+            window->setSelfFramedCSD(false);
+
+        // Re-probe on geometry, floating/tiled, or wl_surface.set_opaque_region changes.
+        const bool stateChanged = entry.probed &&
+            (entry.lastTexSize != tex->m_size || entry.lastRawSampleBox != sampleBox || entry.lastOpaqueEmpty != opaqueEmpty || entry.lastFloating != window->isFloating() ||
+             entry.lastTiledEdges != window->backend().tiledEdges());
+        if (stateChanged) {
             entry.probed            = false;
             entry.confirmed         = false;
             entry.inconclusiveCount = 0;
+            entry.shapedStreak      = 0;
         }
 
         const auto now = Clock::now();
@@ -631,9 +670,10 @@ namespace Render::GL::SelfFramedProbe {
             return;
         }
 
-        // One confirmation probe after an initial EDGE_TO_EDGE result for toolkits that switch frames post-map.
+        // Confirmation probe after an initial EDGE_TO_EDGE or unconfirmed SHAPED result.
         if (!entry.confirmed && (tex->m_texID != entry.lastTexID || now - entry.lastProbeTime >= CONFIRM_DELAY)) {
-            entry.confirmed = true;
+            if (entry.shapedStreak == 0)
+                entry.confirmed = true;
             kickProbe(window, tex, sampleBox, pxPerLogical, opaqueEmpty, entry);
         }
     }

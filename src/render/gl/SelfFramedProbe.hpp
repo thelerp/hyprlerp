@@ -48,6 +48,7 @@ namespace Render::GL::SelfFramedProbe {
     constexpr uint8_t CONTENT_EDGE_MIN_ALPHA     = 128;
 
     SProbeResult      analyzeStrips(const SScanStrips& strips);
+    bool              shouldApplyShapedVerdict(bool isFloating, uint8_t consecutiveShapedHits);
 
     // Async PBO probe for CSD windows with client-drawn transparent margins.
     // Call with an active GL context during main-surface rendering.
