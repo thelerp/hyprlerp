@@ -767,9 +767,34 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     SP<CGLFramebuffer> PPREPAREDFB;
 
     if (!cacheHit) {
+        const int  baseShift = PARAMS.baseShift;
+        const auto upStep    = [&](int64_t srcLevel) -> float { return std::ceil((0.5F * BLUR_RADIUS + 0.5F) * sc<float>(1 << (srcLevel + baseShift))); };
+        const auto downStep  = [&](int64_t dstLevel) -> float { return std::ceil((BLUR_RADIUS + 0.5F) * sc<float>(1 << (dstLevel - 1 + baseShift))); };
+
+        std::array<float, 9> upRad{};
+        std::array<float, 9> downRad{};
+        const int64_t        minUpPass = halfResFinish ? 1 : 0;
+
+        if (BLUR_PASSES > 0) {
+            if (singlePassLiquidDown) {
+                downRad[1] = 0.0F;
+            } else if (BLUR_PASSES == 1 && (singlePassHalfUp || fusedFinishInUp)) {
+                upRad[1]   = 0.0F;
+                downRad[1] = upStep(1);
+            } else {
+                upRad[minUpPass] = 0.0F;
+                for (int64_t i = minUpPass + 1; i < BLUR_PASSES; ++i)
+                    upRad[i] = upRad[i - 1] + upStep(i);
+                downRad[BLUR_PASSES] = upRad[BLUR_PASSES - 1] + upStep(BLUR_PASSES);
+                for (int64_t i = BLUR_PASSES - 1; i >= 1; --i)
+                    downRad[i] = downRad[i + 1] + downStep(i + 1);
+            }
+        }
+
         CRegion     workingDamage{kawaseTargetDamage};
         const float kRad          = kawaseRadius(ctx);
-        const float maxWorkingRad = std::max(kRad > 0.F ? (kRad + 4.F) : 0.F, PARAMS.samplePad);
+        const float pyramidRad    = BLUR_PASSES > 0 ? (downRad[1] + 4.F) : 0.F;
+        const float maxWorkingRad = std::max({kRad > 0.F ? (kRad + 4.F) : 0.F, PARAMS.samplePad, pyramidRad});
         if (maxWorkingRad > 0.F)
             workingDamage.expand(maxWorkingRad);
         workingDamage.intersect(MONITORBOX);
@@ -795,28 +820,6 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
 
             auto levelFB  = [&](int64_t idx) -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.levels[sc<size_t>(idx)]); };
             auto halfUpFB = [&]() -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.halfUp); };
-
-            const int  baseShift = PARAMS.baseShift;
-            const auto upStep    = [&](int64_t srcLevel) -> float { return std::ceil((0.5F * BLUR_RADIUS + 0.5F) * sc<float>(1 << (srcLevel + baseShift))); };
-            const auto downStep  = [&](int64_t dstLevel) -> float { return std::ceil((BLUR_RADIUS + 0.5F) * sc<float>(1 << (dstLevel - 1 + baseShift))); };
-
-            std::array<float, 9> upRad{};
-            std::array<float, 9> downRad{};
-            const int64_t        minUpPass = halfResFinish ? 1 : 0;
-
-            if (singlePassLiquidDown) {
-                downRad[1] = 0.0F;
-            } else if (BLUR_PASSES == 1 && (singlePassHalfUp || fusedFinishInUp)) {
-                upRad[1]   = 0.0F;
-                downRad[1] = upStep(1);
-            } else {
-                upRad[minUpPass] = 0.0F;
-                for (int64_t i = minUpPass + 1; i < BLUR_PASSES; ++i)
-                    upRad[i] = upRad[i - 1] + upStep(i);
-                downRad[BLUR_PASSES] = upRad[BLUR_PASSES - 1] + upStep(BLUR_PASSES);
-                for (int64_t i = BLUR_PASSES - 1; i >= 1; --i)
-                    downRad[i] = downRad[i + 1] + downStep(i + 1);
-            }
 
             const auto damageAtRadius = [&](float rad) -> CRegion {
                 const float clampedRad = maxWorkingRad > 0.F ? std::min(rad, maxWorkingRad) : rad;

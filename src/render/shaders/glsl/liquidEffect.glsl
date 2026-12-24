@@ -54,7 +54,7 @@ float liquidHash(vec2 p) {
 }
 
 vec3 liquidUnpremul(vec4 c) {
-    return c.rgb / max(c.a, 1e-3);
+    return clamp(c.rgb / max(c.a, 1e-3), vec3(0.0), vec3(4.0));
 }
 
 // Quarter-circle displacement profile: amount at depth=0, smoothly 0 at depth=height.

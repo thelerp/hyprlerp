@@ -797,14 +797,26 @@ namespace {
         const auto& monState = State::monitorState();
         if (!monState || monState->monitors().empty())
             return {};
-        SLiquidScales out{0.0F, 0.0F, 1.0F};
+        SLiquidScales out{0.0F, 0.0F, 0.0F};
         for (const auto& mon : monState->monitors()) {
             if (!mon)
                 continue;
             out.monitor    = std::max(out.monitor, liquidMonitorScale(mon->m_transformedSize, mon->m_scale));
             out.dispersion = std::max(out.dispersion, liquidDispersionScale(mon->m_transformedSize));
+            out.pixel      = std::max(out.pixel, liquidPixelScale(mon->m_scale));
         }
-        return {out.monitor > 0.0F ? out.monitor : 1.0F, out.dispersion > 0.0F ? out.dispersion : 1.0F, 1.0F};
+        return {out.monitor > 0.0F ? out.monitor : 1.0F, out.dispersion > 0.0F ? out.dispersion : 1.0F, out.pixel > 0.0F ? out.pixel : 1.0F};
+    }
+
+    // Worst-case refraction/bleed sampling reach in physical pixels matching liquidEffect.glsl.
+    float liquidOpticalSampleRadius(eLiquidStyle style, float strength, float dispersion, float pxScale) noexcept {
+        const float effStrength = std::clamp(strength, 0.0F, 1.0F);
+        if (effStrength <= 0.0F)
+            return 0.0F;
+        const float dpScale = std::max(pxScale * 1.5F, 0.5F);
+        const float effDisp = (style == eLiquidStyle::CONTROL) ? 0.0F : std::clamp(dispersion, 0.0F, 0.5F);
+        const float maxDp   = (style == eLiquidStyle::CONTROL) ? 80.0F : (64.0F * (1.0F + effDisp));
+        return std::ceil(maxDp * effStrength * dpScale) + 2.0F;
     }
 }
 
@@ -837,13 +849,17 @@ int64_t CLiquidBlurMaterial::blurSizeForDamage(const CRenderContext& ctx, int64_
 float CLiquidBlurMaterial::sampleRadius() const {
     const auto cfg    = readLiquidConfig();
     const auto scales = maxActiveLiquidScales();
-    return liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, cfg.dispersion * scales.dispersion);
+    const float disp  = cfg.dispersion * scales.dispersion;
+    return std::max(liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, disp),
+                    liquidOpticalSampleRadius(m_style, cfg.strength, disp, scales.pixel));
 }
 
 float CLiquidBlurMaterial::sampleRadius(const CRenderContext& ctx) const {
     const auto cfg    = readLiquidConfig();
     const auto scales = liquidScalesFor(ctx);
-    return liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, cfg.dispersion * scales.dispersion);
+    const float disp  = cfg.dispersion * scales.dispersion;
+    return std::max(liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, disp),
+                    liquidOpticalSampleRadius(m_style, cfg.strength, disp, scales.pixel));
 }
 
 void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContext& context) {
