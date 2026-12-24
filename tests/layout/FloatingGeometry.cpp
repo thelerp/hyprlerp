@@ -1,3 +1,4 @@
+#include <desktop/view/window/WindowGeometry.hpp>
 #include <layout/algorithm/Algorithm.hpp>
 #include <layout/algorithm/floating/default/DefaultFloatingAlgorithm.hpp>
 #include <layout/algorithm/tiled/dwindle/DwindleAlgorithm.hpp>
@@ -140,4 +141,96 @@ TEST_F(FloatingGeometry, GeometryChangesNotifyTheCurrentSpace) {
     m_target->setSpace(m_space);
     floating().recenter(m_target);
     EXPECT_EQ(m_target->position(), ORIGINAL_BOX);
+}
+
+TEST(FloatingCommittedSize, ReconcilesCellSnappedPostConfigureCommitsAndPreservesClientIdleCentering) {
+    using namespace Desktop::View::WindowGeometry;
+
+    SFloatingCommittedSizeInput base{
+        .committedSize           = {1195.0, 576.0},
+        .lastCommittedSize       = {1195.0, 576.0},
+        .goalSize                = {1195.0, 595.0},
+        .isMapped                = true,
+        .isHidden                = false,
+        .isX11                   = false,
+        .isFloating              = true,
+        .isFullscreenOrMaximized = false,
+        .isEdgeTiled             = false,
+        .sizeChangePending       = false,
+        .animatingIn             = false,
+        .isBeingDragged          = false,
+        .hasPendingResize        = false,
+        .wasPendingResize        = true,
+    };
+
+    // Case 1: foot acked a 1195x595 configure and snapped down to 1195x576 rows -> reconcile flush with TOP_LEFT.
+    auto d = decideFloatingCommittedSize(base);
+    EXPECT_TRUE(d.shouldApply);
+    EXPECT_TRUE(d.updateLastCommitted);
+    EXPECT_EQ(d.anchor, eFloatingSizeAnchor::TOP_LEFT);
+
+    // Also reconcile on initial map while opening animation is still active so foot opens flush from frame 1.
+    auto opening        = base;
+    opening.animatingIn = true;
+    d                   = decideFloatingCommittedSize(opening);
+    EXPECT_TRUE(d.shouldApply);
+    EXPECT_EQ(d.anchor, eFloatingSizeAnchor::TOP_LEFT);
+
+    // Case 2: post-drag settle when user resized via top-left corner -> anchor bottom-right.
+    auto afterDrag             = base;
+    afterDrag.wasPendingResize = false;
+    d                          = decideFloatingCommittedSize(afterDrag, eFloatingSizeAnchor::BOTTOM_RIGHT);
+    EXPECT_TRUE(d.shouldApply);
+    EXPECT_EQ(d.anchor, eFloatingSizeAnchor::BOTTOM_RIGHT);
+
+    // Case 3: truly client-initiated idle resize (e.g. Calculator/Settings mode switch) -> horizontally centered.
+    auto clientIdle              = base;
+    clientIdle.wasPendingResize  = false;
+    clientIdle.lastCommittedSize = {400.0, 500.0};
+    clientIdle.goalSize          = {400.0, 500.0};
+    clientIdle.committedSize     = {680.0, 500.0};
+    d                            = decideFloatingCommittedSize(clientIdle);
+    EXPECT_TRUE(d.shouldApply);
+    EXPECT_EQ(d.anchor, eFloatingSizeAnchor::CENTER_X_TOP);
+
+    // Case 4: already matches goal within 1px -> no-op.
+    auto matched          = base;
+    matched.committedSize = {1195.0, 595.5};
+    d                     = decideFloatingCommittedSize(matched);
+    EXPECT_FALSE(d.shouldApply);
+    EXPECT_TRUE(d.updateLastCommitted);
+
+    // Case 5: guards (pending resize, fullscreen/maximized, edge-tiled, tiled, dragged, sizeChangePending, X11).
+    {
+        auto g            = base;
+        g.hasPendingResize = true;
+        auto r            = decideFloatingCommittedSize(g);
+        EXPECT_FALSE(r.shouldApply);
+        EXPECT_FALSE(r.updateLastCommitted);
+    }
+    for (auto mutate : {
+             +[](SFloatingCommittedSizeInput& g) { g.isFullscreenOrMaximized = true; },
+             +[](SFloatingCommittedSizeInput& g) { g.isEdgeTiled = true; },
+             +[](SFloatingCommittedSizeInput& g) { g.isFloating = false; },
+             +[](SFloatingCommittedSizeInput& g) { g.isBeingDragged = true; },
+             +[](SFloatingCommittedSizeInput& g) { g.sizeChangePending = true; },
+             +[](SFloatingCommittedSizeInput& g) { g.isX11 = true; },
+         }) {
+        auto g = base;
+        mutate(g);
+        EXPECT_FALSE(decideFloatingCommittedSize(g).shouldApply);
+    }
+}
+
+TEST(FloatingCommittedSize, AnchoredPositionsPinRequestedEdge) {
+    using namespace Desktop::View::WindowGeometry;
+    const Vector2D pos{200.0, 100.0};
+    const Vector2D goal{1200.0, 600.0};
+    const Vector2D next{1180.0, 576.0};
+
+    EXPECT_EQ(anchoredFloatingPosition(pos, goal, next, eFloatingSizeAnchor::TOP_LEFT), (Vector2D{200.0, 100.0}));
+    EXPECT_EQ(anchoredFloatingPosition(pos, goal, next, eFloatingSizeAnchor::TOP_RIGHT), (Vector2D{220.0, 100.0}));
+    EXPECT_EQ(anchoredFloatingPosition(pos, goal, next, eFloatingSizeAnchor::BOTTOM_LEFT), (Vector2D{200.0, 124.0}));
+    EXPECT_EQ(anchoredFloatingPosition(pos, goal, next, eFloatingSizeAnchor::BOTTOM_RIGHT), (Vector2D{220.0, 124.0}));
+    EXPECT_EQ(anchoredFloatingPosition(pos, goal, next, eFloatingSizeAnchor::CENTER_X_TOP), (Vector2D{210.0, 100.0}));
 }

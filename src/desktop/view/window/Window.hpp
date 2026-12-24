@@ -20,6 +20,7 @@
 #include "../surfaceTree/PopupOwner.hpp"
 #include "../surfaceTree/SubsurfaceOwner.hpp"
 #include "WindowBackend.hpp"
+#include "WindowGeometry.hpp"
 
 namespace EventLoop {
     class CEventLoopTimer;
@@ -256,6 +257,7 @@ namespace Desktop::View {
         bool                       suggestsFloat(bool pending = false) const;
         void                       acknowledgeClientGeometry(const CBox& logicalBox);
         void                       sendWindowSize(bool force = false);
+        void                       reconcileFloatingCommittedSize(WindowGeometry::eFloatingSizeAnchor anchor = WindowGeometry::eFloatingSizeAnchor::TOP_LEFT);
         NContentType::eContentType getContentType();
         void                       setContentType(NContentType::eContentType contentType);
         void                       deactivateGroupMembers();
@@ -335,8 +337,9 @@ namespace Desktop::View {
         // hyprlerp
         bool             m_selfFramedCSD = false;
         SCsdContentInset m_csdContentInset;
-        Vector2D         m_lastMaximizedSize;
-        Vector2D         m_lastCommittedClientSize;
+        Vector2D                            m_lastMaximizedSize;
+        Vector2D                            m_lastCommittedClientSize;
+        WindowGeometry::eFloatingSizeAnchor m_floatingResizeSettleAnchor = WindowGeometry::eFloatingSizeAnchor::TOP_LEFT;
 
       private:
         PHLMONITORREF m_prevMonitor;
@@ -390,7 +393,8 @@ namespace Desktop::View {
         void         onResizeRequest(eBackendResizeEdge edge);
         void         unmanagedSetGeometry(const CBox& box);
         Vector2D     committedClientSize() const;
-        void         applyClientInitiatedFloatingSize(const Vector2D& clientSize);
+        void         reconcileFloatingCommittedSizeInternal(WindowGeometry::eFloatingSizeAnchor anchor, bool wasPendingResize);
+        void         applyClientInitiatedFloatingSize(const Vector2D& clientSize, WindowGeometry::eFloatingSizeAnchor anchor = WindowGeometry::eFloatingSizeAnchor::CENTER_X_TOP);
         virtual void onInputBlockStateUpdated(bool blocked) override;
         // For hidden windows and stuff
         bool        m_hidden    = false;

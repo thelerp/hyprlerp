@@ -48,6 +48,7 @@ namespace Desktop::View {
         void                   setMaximized(bool maximized) override;
         void                   setTiled(bool tiled) override;
         void                   setTiledEdges(uint8_t edges) override;
+        uint8_t                tiledEdges() const override;
         void                   setResizing(bool resizing) override;
         bool                   setSuspended(bool suspended) override;
         void                   setMinimized(bool minimized) override;
@@ -93,6 +94,7 @@ namespace Desktop::View {
         bool                       m_initialCommit                = true;
         bool                       m_awaitingCommitAfterResizeAck = false;
         bool                       m_lastCommitWasPendingResize   = false;
+        uint8_t                    m_tiledEdges                   = TILED_EDGE_NONE;
 
         SClientGeometry            m_geometry;
         SGeometryHints             m_currentGeometryHints;

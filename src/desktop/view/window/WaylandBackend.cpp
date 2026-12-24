@@ -143,6 +143,7 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         m_initialCommit                = true;
         m_awaitingCommitAfterResizeAck = false;
         m_lastCommitWasPendingResize   = false;
+        m_tiledEdges                   = TILED_EDGE_NONE;
         m_pendingReportedSize.reset();
         m_configureFlushLock.reset();
         m_pendingConfigure.clear();
@@ -453,12 +454,18 @@ void CWaylandBackend::setTiled(bool tiled) {
 }
 
 void CWaylandBackend::setTiledEdges(uint8_t edges) {
+    m_tiledEdges = edges;
+
     const auto RESOURCE = m_resource.lock();
     if (!RESOURCE || !RESOURCE->m_toplevel)
         return;
 
     m_pendingConfigure.tiledEdges = edges;
     scheduleOrFlushConfigure();
+}
+
+uint8_t CWaylandBackend::tiledEdges() const {
+    return m_tiledEdges;
 }
 
 void CWaylandBackend::setResizing(bool resizing) {

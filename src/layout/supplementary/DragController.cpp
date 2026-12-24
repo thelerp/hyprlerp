@@ -484,8 +484,10 @@ bool CDragStateController::dragEnd() {
     if (m_dragThresholdReached && draggingTarget->floating())
         emitWindowGeom(draggingTarget);
 
-    m_wasDraggingWindow = false;
-    if (isResizeMode(m_dragMode))
+    m_wasDraggingWindow     = false;
+    const bool        WAS_RESIZE    = isResizeMode(m_dragMode);
+    const eRectCorner RESIZE_CORNER = m_grabbedCorner;
+    if (WAS_RESIZE)
         setClientResizingState(draggingTarget, false);
 
     m_dragMode            = MBIND_INVALID;
@@ -494,6 +496,18 @@ bool CDragStateController::dragEnd() {
     m_splitResizeActive   = false;
     m_lastGeomEvent.reset();
     m_forcedGrabbedCorner.reset();
+
+    if (WAS_RESIZE && draggingTarget->floating() && draggingTarget->window()) {
+        using Anchor = Desktop::View::WindowGeometry::eFloatingSizeAnchor;
+        Anchor anchor = Anchor::TOP_LEFT;
+        if (edgeLeft(RESIZE_CORNER) && edgeTop(RESIZE_CORNER))
+            anchor = Anchor::BOTTOM_RIGHT;
+        else if (edgeLeft(RESIZE_CORNER))
+            anchor = Anchor::TOP_RIGHT;
+        else if (edgeTop(RESIZE_CORNER))
+            anchor = Anchor::BOTTOM_LEFT;
+        draggingTarget->window()->reconcileFloatingCommittedSize(anchor);
+    }
     return true;
 }
 

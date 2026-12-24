@@ -155,6 +155,9 @@ namespace Desktop::View {
         virtual void             setTiledEdges(uint8_t edges) {
             setTiled(edges != TILED_EDGE_NONE);
         }
+        virtual uint8_t tiledEdges() const {
+            return TILED_EDGE_NONE;
+        }
         virtual void setResizing(bool resizing)   = 0;
         virtual bool setSuspended(bool suspended) = 0;
         virtual void setMinimized(bool minimized) = 0;

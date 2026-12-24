@@ -2032,22 +2032,7 @@ void CWindow::commitWindow(bool initialCommit) {
         return;
 
     if (!m_backend->isX11()) {
-        const Vector2D COMMITTED_SIZE   = committedClientSize();
-        const bool     HAS_VALID_SIZE   = COMMITTED_SIZE.x >= 5.0 && COMMITTED_SIZE.y >= 5.0;
-        const bool     IS_FLOATING_IDLE = !Fullscreen::controller()->isFullscreen(m_self.lock()) && m_target->floating() && !m_sizeChangePending &&
-            !m_presentation->animatingIn() && (!Layout::mgr() || !Layout::mgr()->dragController() || Layout::mgr()->dragController()->target() != m_target);
-        const bool     STILL_PENDING    = m_backend->hasPendingResize();
-        const bool     WAS_PENDING      = m_backend->lastCommitWasPendingResize();
-
-        if (!IS_FLOATING_IDLE || WAS_PENDING || STILL_PENDING || !HAS_VALID_SIZE) {
-            if (HAS_VALID_SIZE && !STILL_PENDING)
-                m_lastCommittedClientSize = COMMITTED_SIZE;
-        } else if (m_lastCommittedClientSize.x < 5.0 || m_lastCommittedClientSize.y < 5.0) {
-            m_lastCommittedClientSize = COMMITTED_SIZE;
-        } else if (std::abs(COMMITTED_SIZE.x - m_lastCommittedClientSize.x) > 1.0 || std::abs(COMMITTED_SIZE.y - m_lastCommittedClientSize.y) > 1.0) {
-            m_lastCommittedClientSize = COMMITTED_SIZE;
-            applyClientInitiatedFloatingSize(COMMITTED_SIZE);
-        }
+        reconcileFloatingCommittedSizeInternal(m_floatingResizeSettleAnchor, m_backend->lastCommitWasPendingResize());
 
         if (!Fullscreen::controller()->isFullscreen(m_self.lock()) && m_target->floating()) {
             const auto HINTS = m_backend->geometryHints(eBackendState::BACKEND_STATE_CURRENT);
@@ -2171,7 +2156,44 @@ Vector2D CWindow::committedClientSize() const {
     return SURF->m_current.size;
 }
 
-void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
+void CWindow::reconcileFloatingCommittedSize(WindowGeometry::eFloatingSizeAnchor anchor) {
+    if (!m_isMapped || isHidden() || m_backend->isX11())
+        return;
+
+    m_floatingResizeSettleAnchor = anchor;
+    reconcileFloatingCommittedSizeInternal(anchor, true);
+}
+
+void CWindow::reconcileFloatingCommittedSizeInternal(WindowGeometry::eFloatingSizeAnchor anchor, bool wasPendingResize) {
+    const Vector2D COMMITTED_SIZE = committedClientSize();
+    const auto     DECISION       = WindowGeometry::decideFloatingCommittedSize(
+        {
+            .committedSize           = COMMITTED_SIZE,
+            .lastCommittedSize       = m_lastCommittedClientSize,
+            .goalSize                = size(GEOMETRIC_GOAL),
+            .isMapped                = m_isMapped,
+            .isHidden                = isHidden(),
+            .isX11                   = false,
+            .isFloating              = m_target && m_target->floating(),
+            .isFullscreenOrMaximized = Fullscreen::controller()->isFullscreen(m_self.lock()),
+            .isEdgeTiled             = m_backend->tiledEdges() != TILED_EDGE_NONE,
+            .sizeChangePending       = m_sizeChangePending,
+            .animatingIn             = m_presentation->animatingIn(),
+            .isBeingDragged          = Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target() == m_target,
+            .hasPendingResize        = m_backend->hasPendingResize(),
+            .wasPendingResize        = wasPendingResize,
+        },
+        anchor);
+
+    if (DECISION.updateLastCommitted) {
+        m_lastCommittedClientSize    = COMMITTED_SIZE;
+        m_floatingResizeSettleAnchor = WindowGeometry::eFloatingSizeAnchor::TOP_LEFT;
+    }
+    if (DECISION.shouldApply)
+        applyClientInitiatedFloatingSize(COMMITTED_SIZE, DECISION.anchor);
+}
+
+void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize, WindowGeometry::eFloatingSizeAnchor anchor) {
     const Vector2D GOAL_SIZE = size(GEOMETRIC_GOAL);
     const Vector2D LO        = minSize().value_or(Vector2D{MIN_WINDOW_SIZE, MIN_WINDOW_SIZE}).getComponentMax({MIN_WINDOW_SIZE, MIN_WINDOW_SIZE});
     Vector2D       hi        = maxSize().value_or(Vector2D{INFINITY, INFINITY}).getComponentMax(LO);
@@ -2191,8 +2213,7 @@ void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
         return;
 
     const Vector2D GOAL_POS = CONTRACT.content.pos();
-    // Keep horizontally centered so header mode switchers stay under the pointer, and top-edge anchored.
-    CBox           newBox{{GOAL_POS.x + std::round((GOAL_SIZE.x - NEW_SIZE.x) / 2.0), GOAL_POS.y}, NEW_SIZE};
+    CBox           newBox{WindowGeometry::anchoredFloatingPosition(GOAL_POS, GOAL_SIZE, NEW_SIZE, anchor), NEW_SIZE};
 
     if (!WORK_AREA.empty()) {
         const CBox CLAMPED   = SWindowBoxContract::clampContentToWorkArea(newBox, WORK_AREA, EXTENTS, true);
@@ -2211,7 +2232,10 @@ void CWindow::applyClientInitiatedFloatingSize(const Vector2D& clientSize) {
     if (!Layout::mgr()->setClientGeom(newBox, m_target))
         m_target->setPositionGlobal(newBox);
 
-    m_target->warpPositionSize();
+    if (m_presentation->animatingIn())
+        m_realSize->setValueAndWarp(newBox.size());
+    else
+        m_target->warpPositionSize();
     if (m_pendingGeometry)
         flushPendingGeometry();
 

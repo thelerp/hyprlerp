@@ -293,4 +293,51 @@ namespace Desktop::View::WindowGeometry {
         box.translate(floatingOffset);
         return box;
     }
+
+    SFloatingCommittedSizeDecision decideFloatingCommittedSize(const SFloatingCommittedSizeInput& in, eFloatingSizeAnchor settleAnchor) {
+        SFloatingCommittedSizeDecision out;
+        if (!in.isMapped || in.isHidden || in.isX11)
+            return out;
+
+        const bool HAS_VALID_SIZE = in.committedSize.x >= 5.0 && in.committedSize.y >= 5.0;
+        if (!HAS_VALID_SIZE || in.hasPendingResize)
+            return out;
+
+        out.updateLastCommitted = true;
+
+        const bool CAN_RECONCILE =
+            in.isFloating && !in.isFullscreenOrMaximized && !in.isEdgeTiled && !in.sizeChangePending && !in.isBeingDragged;
+        if (!CAN_RECONCILE)
+            return out;
+
+        const bool HAS_LAST = in.lastCommittedSize.x >= 5.0 && in.lastCommittedSize.y >= 5.0;
+        const bool CLIENT_CHANGED_WHILE_IDLE = !in.wasPendingResize && !in.animatingIn && HAS_LAST &&
+            (std::abs(in.committedSize.x - in.lastCommittedSize.x) > 1.0 || std::abs(in.committedSize.y - in.lastCommittedSize.y) > 1.0);
+        if (CLIENT_CHANGED_WHILE_IDLE) {
+            out.shouldApply = true;
+            out.anchor      = eFloatingSizeAnchor::CENTER_X_TOP;
+            return out;
+        }
+
+        // Floating configure sizes are hints; snap the frame to discrete-step clients (e.g. cell-sized terminals) after ack.
+        const bool DIFFERS_FROM_GOAL =
+            std::abs(in.committedSize.x - in.goalSize.x) > 1.0 || std::abs(in.committedSize.y - in.goalSize.y) > 1.0;
+        if (DIFFERS_FROM_GOAL) {
+            out.shouldApply = true;
+            out.anchor      = settleAnchor;
+        }
+
+        return out;
+    }
+
+    Vector2D anchoredFloatingPosition(const Vector2D& goalPos, const Vector2D& goalSize, const Vector2D& newSize, eFloatingSizeAnchor anchor) {
+        switch (anchor) {
+            case eFloatingSizeAnchor::TOP_LEFT: return goalPos;
+            case eFloatingSizeAnchor::TOP_RIGHT: return {goalPos.x + (goalSize.x - newSize.x), goalPos.y};
+            case eFloatingSizeAnchor::BOTTOM_LEFT: return {goalPos.x, goalPos.y + (goalSize.y - newSize.y)};
+            case eFloatingSizeAnchor::BOTTOM_RIGHT: return {goalPos.x + (goalSize.x - newSize.x), goalPos.y + (goalSize.y - newSize.y)};
+            case eFloatingSizeAnchor::CENTER_X_TOP: return {goalPos.x + std::round((goalSize.x - newSize.x) / 2.0), goalPos.y};
+        }
+        return goalPos;
+    }
 }

@@ -88,6 +88,40 @@ namespace Desktop::View {
     };
 
     namespace WindowGeometry {
+        enum class eFloatingSizeAnchor : uint8_t {
+            TOP_LEFT,
+            TOP_RIGHT,
+            BOTTOM_LEFT,
+            BOTTOM_RIGHT,
+            CENTER_X_TOP,
+        };
+
+        struct SFloatingCommittedSizeInput {
+            Vector2D committedSize;
+            Vector2D lastCommittedSize;
+            Vector2D goalSize;
+            bool     isMapped                = false;
+            bool     isHidden                = false;
+            bool     isX11                   = false;
+            bool     isFloating              = false;
+            bool     isFullscreenOrMaximized = false;
+            bool     isEdgeTiled             = false;
+            bool     sizeChangePending       = false;
+            bool     animatingIn             = false;
+            bool     isBeingDragged          = false;
+            bool     hasPendingResize        = false;
+            bool     wasPendingResize        = false;
+        };
+
+        struct SFloatingCommittedSizeDecision {
+            bool                shouldApply         = false;
+            bool                updateLastCommitted = false;
+            eFloatingSizeAnchor anchor              = eFloatingSizeAnchor::TOP_LEFT;
+        };
+
+        SFloatingCommittedSizeDecision decideFloatingCommittedSize(const SFloatingCommittedSizeInput& in, eFloatingSizeAnchor settleAnchor = eFloatingSizeAnchor::TOP_LEFT);
+        Vector2D                       anchoredFloatingPosition(const Vector2D& goalPos, const Vector2D& goalSize, const Vector2D& newSize, eFloatingSizeAnchor anchor);
+
         CBox                clientGeometry(const CWindow& window);
         std::optional<CBox> clientCrop(const CWindow& window);
         Vector2D            surfaceOrigin(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_CURRENT);
