@@ -90,6 +90,7 @@ namespace Render {
 
         uint64_t m_backdropHash        = 0;
         bool     m_allowKawaseOverfill = false;
+        bool     m_blurAdaptiveMotion  = false;
 
       private:
         bool                m_active = false;

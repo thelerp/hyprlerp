@@ -1036,6 +1036,9 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         }
     }
 
+    if (ctx.m_blurAdaptiveMotion && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && pMonitor && !scan.blurRegion.empty())
+        pMonitor->m_lastMotionBlurRegion.add(scan.blurRegion);
+
     planBackdropScopes(ctx);
 
     if (ctx.sceneResources())

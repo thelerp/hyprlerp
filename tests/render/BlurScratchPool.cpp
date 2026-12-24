@@ -381,3 +381,72 @@ TEST_F(CBlurScratchPoolTest, PassShrinkAndIdleFramesReleaseUnusedScratchLevels) 
     m_resources->trimForDPMSOff();
     EXPECT_FALSE(scratch.hasAllocatedBuffers());
 }
+
+TEST(KawaseMultiSlotCache, PacksDisjointRegionsAndIsolatesOverlappingZLayers) {
+    constexpr size_t             MAX_SLOTS = CDualKawaseBlurProvider::MAX_CACHE_SLOTS;
+    std::vector<SKawaseSlotMeta> slots;
+
+    const CRegion dock{CBox{400, 1000, 1120, 80}};
+    const CRegion topBar{CBox{0, 0, 1920, 36}};
+    const CRegion win1{CBox{100, 100, 500, 600}};
+    const CRegion win2Overlap{CBox{300, 200, 500, 600}};
+    const CRegion win3Overlap{CBox{350, 250, 500, 600}};
+    const CRegion win4Overlap{CBox{380, 280, 500, 600}};
+    const CRegion win5Overlap{CBox{400, 300, 500, 600}};
+
+    // 1. First hash allocates slot 0.
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 101, dock, MAX_SLOTS), 0u);
+    slots.push_back({.entries = {{.belowHash = 101, .validRegion = dock}}, .lastUsedSeq = 1});
+
+    // 2. Disjoint hash packs into slot 0 with zero extra slot allocation.
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 102, topBar, MAX_SLOTS), 0u);
+    slots[0].entries.push_back({.belowHash = 102, .validRegion = topBar});
+    slots[0].lastUsedSeq = 2;
+
+    // 3. Another disjoint window also packs into slot 0.
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 103, win1, MAX_SLOTS), 0u);
+    slots[0].entries.push_back({.belowHash = 103, .validRegion = win1});
+    slots[0].lastUsedSeq = 3;
+
+    // 4. Overlapping window at a higher Z-level gets slot 1 instead of clobbering slot 0.
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 104, win2Overlap, MAX_SLOTS), 1u);
+    slots.push_back({.entries = {{.belowHash = 104, .validRegion = win2Overlap}}, .lastUsedSeq = 4});
+
+    // 5. Re-querying existing hashes finds their exact slots.
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 103, win1, MAX_SLOTS), 0u);
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 104, win2Overlap, MAX_SLOTS), 1u);
+
+    // 6. Grow up to MAX_CACHE_SLOTS (4) for deeply stacked overlapping glass windows.
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 105, win3Overlap, MAX_SLOTS), 2u);
+    slots.push_back({.entries = {{.belowHash = 105, .validRegion = win3Overlap}}, .lastUsedSeq = 5});
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 106, win4Overlap, MAX_SLOTS), 3u);
+    slots.push_back({.entries = {{.belowHash = 106, .validRegion = win4Overlap}}, .lastUsedSeq = 6});
+
+    // 7. Touch slot 0 so slot 1 becomes the LRU victim when a 5th overlapping Z-layer arrives.
+    slots[0].lastUsedSeq = 10;
+    EXPECT_EQ(selectKawaseCacheSlot(slots, 107, win5Overlap, MAX_SLOTS), 1u);
+}
+
+TEST(KawaseAdaptiveMotion, ReducesPassesDuringMotionAndCompensatesRadius) {
+    int64_t passes = 0;
+    float   radius = 0.F;
+
+    // Idle: passes and radius are unchanged.
+    adjustAdaptiveMotionBlur(3, 5.0F, false, passes, radius);
+    EXPECT_EQ(passes, 3);
+    EXPECT_FLOAT_EQ(radius, 5.0F);
+
+    // Motion with passes >= 2: drops 1 pass and compensates radius by 1.45x.
+    adjustAdaptiveMotionBlur(3, 5.0F, true, passes, radius);
+    EXPECT_EQ(passes, 2);
+    EXPECT_FLOAT_EQ(radius, 7.25F);
+
+    adjustAdaptiveMotionBlur(2, 4.0F, true, passes, radius);
+    EXPECT_EQ(passes, 1);
+    EXPECT_FLOAT_EQ(radius, 5.8F);
+
+    // Motion with passes <= 1: never drops below 1 pass (no-op).
+    adjustAdaptiveMotionBlur(1, 5.0F, true, passes, radius);
+    EXPECT_EQ(passes, 1);
+    EXPECT_FLOAT_EQ(radius, 5.0F);
+}

@@ -32,16 +32,20 @@ extern "C" {
 #include "../fullscreen/FullscreenController.hpp"
 #include "../screenshare/ScreenshareManager.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/state/FadingOutState.hpp"
+#include "../desktop/state/WindowState.hpp"
 #include "../protocols/LayerShell.hpp"
 #include "../protocols/core/Compositor.hpp"
 #include "../protocols/InputCapture.hpp"
 #include "../protocols/DRMSyncobj.hpp"
 #include "../protocols/LinuxDMABUF.hpp"
 #include "../errorOverlay/Overlay.hpp"
+#include "../layout/LayoutManager.hpp"
 #include "../layout/algorithm/Algorithm.hpp"
+#include "../layout/supplementary/DragController.hpp"
 #include "../layout/space/Space.hpp"
 #include "../desktop/DesktopTypes.hpp"
 #include "../event/EventBus.hpp"
@@ -656,7 +660,7 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
             copyDamage = scope->damage.copy();
             expandBlurDamage(ctx, copyDamage);
         }
-        copyDamage.expand(8.F);
+        copyDamage.expand(12.F);
         copyDamage.intersect(CBox{{}, ctx.m_data.pMonitor->m_transformedSize});
 
         if (!copyDamage.empty()) {
@@ -931,6 +935,33 @@ bool Render::canUseDamageLessFastPath(const SCursorOnlyCommitInput& in) {
     return true;
 }
 
+static bool computeMonitorBlurMotionActive(const PHLMONITOR& pMonitor) {
+    static auto PADAPTIVE = CConfigValue<Config::BOOL>("decoration:blur:adaptive_motion");
+    if (!*PADAPTIVE || !pMonitor)
+        return false;
+
+    if (Layout::mgr() && Layout::mgr()->dragController() && Layout::mgr()->dragController()->target()) {
+        if (const auto target = Layout::mgr()->dragController()->target(); target->window() && target->window()->m_monitor == pMonitor)
+            return true;
+    }
+
+    if (const auto ws = pMonitor->m_activeWorkspace; ws && (ws->m_renderOffset->isBeingAnimated() || ws->m_alpha->isBeingAnimated()))
+        return true;
+
+    if (Desktop::windowState()) {
+        for (const auto& w : Desktop::windowState()->windows()) {
+            if (!w || !w->mapped() || w->isHidden() || w->m_monitor != pMonitor)
+                continue;
+            if (!w->presentation().visibleOn(pMonitor))
+                continue;
+            if (w->positionAnimation()->isBeingAnimated() || w->sizeAnimation()->isBeingAnimated() || w->effects().hasActiveTransformers())
+                return true;
+        }
+    }
+
+    return false;
+}
+
 void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     if (m_renderingMonitor || m_context.active() || !pMonitor)
         return;
@@ -1127,6 +1158,17 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     if (pMonitor->m_zoomController.shouldDamageEntire(renderOptions.mouseZoomFactor))
         pMonitor->m_damage.damageEntire();
 
+    const bool adaptiveMotion = computeMonitorBlurMotionActive(pMonitor);
+    if (pMonitor->m_blurAdaptiveMotion && !adaptiveMotion) {
+        if (!pMonitor->m_lastMotionBlurRegion.empty()) {
+            pMonitor->m_damage.damage(pMonitor->m_lastMotionBlurRegion);
+            pMonitor->m_lastMotionBlurRegion.clear();
+        }
+    } else if (!adaptiveMotion) {
+        pMonitor->m_lastMotionBlurRegion.clear();
+    }
+    pMonitor->m_blurAdaptiveMotion = adaptiveMotion;
+
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
     Monitor::selectOverlayCandidate(*pMonitor);
 #endif
@@ -1160,7 +1202,8 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     finalDamage = damage;
 
-    auto& ctx = m_context;
+    auto& ctx                = m_context;
+    ctx.m_blurAdaptiveMotion = adaptiveMotion;
     // update damage in renderdata as we modified it
     setDamage(ctx, damage, finalDamage);
 

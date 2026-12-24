@@ -87,5 +87,8 @@ void CRenderContext::reset() {
     m_captureTonemap       = false;
     m_swapchainAcquired    = false;
     m_gl                   = {};
+    m_backdropHash         = 0;
+    m_allowKawaseOverfill  = false;
+    m_blurAdaptiveMotion   = false;
     m_active               = false;
 }

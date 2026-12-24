@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <format>
 #include <utility>
 
 using namespace Render;
@@ -57,36 +58,63 @@ namespace {
         return out;
     }
 
-    template <typename TCache>
-    auto* findCacheEntry(TCache& cache, uint64_t hash) {
-        for (auto& e : cache.entries) {
+    float cacheEvictMargin(int baseShift) {
+        return std::max(4.F, 4.F * sc<float>(1 << baseShift) + 2.F);
+    }
+
+    uint64_t combineCacheKey(uint64_t backdropHash, uint64_t paramsHash) {
+        if (backdropHash == 0)
+            return 0;
+        uint64_t key = backdropHash;
+        BH::mix(key, paramsHash);
+        return key ? key : 1ULL;
+    }
+
+    SKawaseCacheEntry* findSlotEntry(SKawaseSlotMeta& meta, uint64_t hash) {
+        for (auto& e : meta.entries) {
             if (e.belowHash == hash)
                 return &e;
         }
-        return static_cast<decltype(&cache.entries[0])>(nullptr);
+        return nullptr;
     }
 
-    template <typename TCache>
-    void evictBlurCacheRegion(TCache& cache, const CRegion& written, uint64_t keepHash) {
-        for (auto& e : cache.entries) {
+    const SKawaseCacheEntry* findSlotEntry(const SKawaseSlotMeta& meta, uint64_t hash) {
+        for (const auto& e : meta.entries) {
+            if (e.belowHash == hash)
+                return &e;
+        }
+        return nullptr;
+    }
+
+    void evictSlotRegion(SKawaseSlotMeta& meta, const CRegion& written, uint64_t keepHash) {
+        for (auto& e : meta.entries) {
             if (e.belowHash != keepHash)
                 e.validRegion.subtract(written);
         }
-        std::erase_if(cache.entries, [](const auto& e) { return e.validRegion.empty(); });
+        std::erase_if(meta.entries, [](const auto& e) { return e.validRegion.empty(); });
     }
 
-    template <typename TCache>
-    void recordCacheRegion(TCache& cache, uint64_t hash, const CRegion& targetDamage, const CBox& monitorBox) {
-        const float evictMargin = std::max(4.F, 4.F * sc<float>(1 << cache.baseShift) + 2.F);
-        evictBlurCacheRegion(cache, targetDamage.copy().expand(evictMargin).intersect(monitorBox), hash);
-        auto* entry = findCacheEntry(cache, hash);
+    void recordSlotRegion(SKawaseSlotMeta& meta, int baseShift, uint64_t hash, const CRegion& targetDamage, const CBox& monitorBox) {
+        const float evictMargin = cacheEvictMargin(baseShift);
+        evictSlotRegion(meta, targetDamage.copy().expand(evictMargin).intersect(monitorBox), hash);
+        auto* entry = findSlotEntry(meta, hash);
         if (!entry) {
-            if (cache.entries.size() >= 16)
-                cache.entries.erase(cache.entries.begin());
-            cache.entries.push_back({.belowHash = hash});
-            entry = &cache.entries.back();
+            if (meta.entries.size() >= 16)
+                meta.entries.erase(meta.entries.begin());
+            meta.entries.push_back({.belowHash = hash});
+            entry = &meta.entries.back();
         }
         entry->validRegion.add(targetDamage);
+    }
+
+    bool slotOverlapsRegion(const SKawaseSlotMeta& meta, const CRegion& paddedTarget) {
+        if (paddedTarget.empty())
+            return false;
+        for (const auto& e : meta.entries) {
+            if (!e.validRegion.copy().intersect(paddedTarget).empty())
+                return true;
+        }
+        return false;
     }
 
     Mat3x3 projForBlurFB(const Mat3x3& glMatrix, bool halfRes, int w, int h) {
@@ -111,8 +139,41 @@ int Render::GL::blurPyramidBaseShift(int monW, int monH) {
     return pyramidBaseShift(monW, monH);
 }
 
+void Render::GL::adjustAdaptiveMotionBlur(int64_t rawPasses, float rawRadius, bool adaptiveMotion, int64_t& outPasses, float& outRadius) {
+    outPasses = rawPasses;
+    outRadius = rawRadius;
+    if (adaptiveMotion && rawPasses >= 2) {
+        outPasses = rawPasses - 1;
+        outRadius = rawRadius * 1.45F;
+    }
+}
+
 SKawaseCacheStats Render::GL::kawaseCacheStats() {
     return {.hits = g_kawaseCacheHits, .misses = g_kawaseCacheMisses};
+}
+
+size_t Render::GL::selectKawaseCacheSlot(const std::vector<SKawaseSlotMeta>& slots, uint64_t belowHash, const CRegion& paddedTarget, size_t maxSlots) {
+    if (belowHash != 0) {
+        for (size_t i = 0; i < slots.size(); ++i) {
+            if (findSlotEntry(slots[i], belowHash))
+                return i;
+        }
+    }
+
+    for (size_t i = 0; i < slots.size(); ++i) {
+        if (!slotOverlapsRegion(slots[i], paddedTarget))
+            return i;
+    }
+
+    if (slots.size() < std::max<size_t>(1, maxSlots))
+        return slots.size();
+
+    size_t lruIdx = 0;
+    for (size_t i = 1; i < slots.size(); ++i) {
+        if (slots[i].lastUsedSeq < slots[lruIdx].lastUsedSeq)
+            lruIdx = i;
+    }
+    return lruIdx;
 }
 
 static SCMSettings blurIntermediateCMSettings(CRenderContext& ctx, bool toIntermediate) {
@@ -178,15 +239,17 @@ float CDualKawaseBlurProvider::kawaseRadius(const CRenderContext& ctx) const {
     static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
     static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
 
-    const auto  passes = m_material->blurPasses(ctx, *PBLURPASSES);
-    return passes > 0 ? dualKawaseDamageRadius(m_material->blurSizeForDamage(ctx, *PBLURSIZE), passes) : 0.F;
+    int64_t     passes = m_material->blurPasses(ctx, *PBLURPASSES);
+    float       size   = sc<float>(m_material->blurSizeForDamage(ctx, *PBLURSIZE));
+    adjustAdaptiveMotionBlur(passes, size, ctx.m_blurAdaptiveMotion, passes, size);
+    return passes > 0 ? dualKawaseDamageRadius(sc<int64_t>(std::ceil(size)), passes) : 0.F;
 }
 
 float CDualKawaseBlurProvider::damageRadius(const CRenderContext& ctx) const {
     return kawaseRadius(ctx) + m_material->sampleRadius(ctx);
 }
 
-CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(const CRenderContext& ctx, float strength) const {
+CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(const CRenderContext& ctx, float strength, bool allowAdaptive) const {
     static auto PBLURSIZE   = CConfigValue<Config::INTEGER>("decoration:blur:size");
     static auto PBLURPASSES = CConfigValue<Config::INTEGER>("decoration:blur:passes");
 
@@ -199,12 +262,12 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     params.monW    = std::max(1, sc<int>(params.monSize.x));
     params.monH    = std::max(1, sc<int>(params.monSize.y));
 
-    params.baseShift        = pyramidBaseShift(params.monW, params.monH);
-    const int64_t rawPasses = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
-    params.blurPasses       = rawPasses > 0 ? std::clamp<int64_t>(rawPasses, 1, std::max(1, 8 - params.baseShift)) : 0;
-
-    const float rawRadius = m_material->blurSize(ctx, *PBLURSIZE, strength);
-    params.blurRadius     = params.baseShift > 0 ? std::max(0.5F, rawRadius / sc<float>(1 << params.baseShift)) : rawRadius;
+    params.baseShift   = pyramidBaseShift(params.monW, params.monH);
+    int64_t rawPasses  = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
+    float   rawRadius  = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    adjustAdaptiveMotionBlur(rawPasses, rawRadius, allowAdaptive && ctx.m_blurAdaptiveMotion, rawPasses, rawRadius);
+    params.blurPasses = rawPasses > 0 ? std::clamp<int64_t>(rawPasses, 1, std::max(1, 8 - params.baseShift)) : 0;
+    params.blurRadius = params.baseShift > 0 ? std::max(0.5F, rawRadius / sc<float>(1 << params.baseShift)) : rawRadius;
 
     const float rawSample = m_material->sampleRadius(ctx);
     params.samplePad      = rawSample > 0.F ? (std::ceil(rawSample) + 2.F) : 0.F;
@@ -227,10 +290,9 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     params.fusedFinishInUp  = !params.rawBackdrop && halfResFinish && req.finishFragment == SH_FRAG_BLURFINISH && !params.identityFinish;
     params.singlePassHalfUp = halfResFinish && params.blurPasses == 1 && !params.rawBackdrop && !params.fusedFinishInUp;
     params.cachesFinished   = params.fusedFinishInUp;
-    // Give RAW_BACKDROP (Liquid Glass) its own dedicated half-res cache FB so
-    // BLUR_DEFAULT (translucent app sidebars, popups, notifications) writing to
-    // shared `scratch.levels[1]` never clobbers Liquid Glass's cached backdrop.
-    params.ownsHalfCache = params.cachesFinished || (params.rawBackdrop && halfResFinish);
+    // Keep BLUR_DEFAULT and BLUR_LIQUID in separate half-res cache pools so overlapping Z-layers
+    // and different blur variants never overwrite each other via shared scratch.levels[1].
+    params.ownsHalfCache = params.cacheableMaterial && halfResFinish;
     return params;
 }
 
@@ -276,49 +338,48 @@ uint64_t CDualKawaseBlurProvider::computeCacheParamsHash(const CRenderContext& c
     return paramsHash;
 }
 
+uint64_t CDualKawaseBlurProvider::staticFallbackCacheKey(const CRenderContext& ctx, const SBlurParams& params, float strength, uint64_t backdropHash) const {
+    if (!ctx.m_blurAdaptiveMotion || backdropHash == 0)
+        return 0;
+
+    const SBlurParams staticParams = resolveBlurParams(ctx, strength, false);
+    if (!staticParams.ownsHalfCache || staticParams.baseShift != params.baseShift || staticParams.cachesFinished != params.cachesFinished)
+        return 0;
+
+    return combineCacheKey(backdropHash, computeCacheParamsHash(ctx, staticParams));
+}
+
 bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint64_t backdropHash, float strength, const CRegion& region) const {
     const auto pMonitor = ctx.m_data.pMonitor;
     if (backdropHash == 0 || region.empty() || !pMonitor || ctx.readOnlyEffects() || ctx.m_mode != RENDER_MODE_NORMAL)
         return false;
 
     const SBlurParams PARAMS = resolveBlurParams(ctx, strength);
-    if (PARAMS.blurPasses <= 0 || !PARAMS.cacheableMaterial)
+    if (PARAMS.blurPasses <= 0 || !PARAMS.cacheableMaterial || !PARAMS.ownsHalfCache)
         return false;
 
     const auto* cache = findCache(pMonitor.lock());
-    if (!cache || cache->monitorSize != PARAMS.monSize || cache->baseShift != PARAMS.baseShift || cache->paramsHash != computeCacheParamsHash(ctx, PARAMS))
+    if (!cache || cache->monitorSize != PARAMS.monSize || cache->baseShift != PARAMS.baseShift)
         return false;
 
-    SP<IFramebuffer> cacheFB;
-    if (PARAMS.ownsHalfCache) {
-        cacheFB = cache->halfFinish;
-    } else {
-        const auto resources = pMonitor->resources();
-        if (!resources)
+    const CRegion needed   = paddedSampleRegion(region, PARAMS.samplePad, {{}, PARAMS.monSize});
+    const auto    hasEntry = [&](uint64_t cacheKey) {
+        if (cacheKey == 0)
             return false;
-        const auto& scratch = resources->blurScratch();
-        if (scratch.monitorSize != PARAMS.monSize || scratch.baseShift != PARAMS.baseShift)
-            return false;
-        if (PARAMS.singlePassHalfUp) {
-            if (scratch.halfUpOwnerId != m_providerId || scratch.halfUpGen != cache->cachedScratchGen)
-                return false;
-            cacheFB = scratch.halfUp;
-        } else {
-            if (scratch.levels1OwnerId != m_providerId || scratch.levels1Gen != cache->cachedScratchGen)
-                return false;
-            cacheFB = scratch.levels[1];
+        for (const auto& slot : cache->slots) {
+            if (!slot.fb || !slot.fb->isAllocated())
+                continue;
+            const auto* entry = findSlotEntry(slot.meta, cacheKey);
+            if (entry && needed.copy().subtract(entry->validRegion).empty())
+                return true;
         }
-    }
-
-    if (!cacheFB || !cacheFB->isAllocated())
         return false;
+    };
 
-    const auto* entry = findCacheEntry(*cache, backdropHash);
-    if (!entry)
-        return false;
+    if (const uint64_t staticKey = staticFallbackCacheKey(ctx, PARAMS, strength, backdropHash); hasEntry(staticKey))
+        return true;
 
-    const CRegion needed = paddedSampleRegion(region, PARAMS.samplePad, {{}, PARAMS.monSize});
-    return needed.copy().subtract(entry->validRegion).empty();
+    return hasEntry(combineCacheKey(backdropHash, computeCacheParamsHash(ctx, PARAMS)));
 }
 
 bool CDualKawaseBlurProvider::trimIdle(const PHLMONITOR& monitor, std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive) {
@@ -329,8 +390,11 @@ bool CDualKawaseBlurProvider::trimIdle(const PHLMONITOR& monitor, std::chrono::s
     }
 
     std::erase_if(m_caches, [&](SMonitorBlurCache& c) {
-        if (c.monitor.expired())
+        if (c.monitor.expired()) {
+            for (auto& slot : c.slots)
+                releaseBlurFB(slot.fb);
             return true;
+        }
         if (monitor && c.monitor != monitor)
             return false;
 
@@ -341,12 +405,21 @@ bool CDualKawaseBlurProvider::trimIdle(const PHLMONITOR& monitor, std::chrono::s
             }
         }
 
-        if (!aggressive && (now - c.lastUsed) < maxIdle)
-            return false;
+        if (aggressive) {
+            for (auto& slot : c.slots)
+                releaseBlurFB(slot.fb);
+            c.slots.clear();
+            return true;
+        }
 
-        releaseBlurFB(c.halfFinish);
-        c.entries.clear();
-        return true;
+        std::erase_if(c.slots, [&](SCacheSlot& slot) {
+            if ((now - slot.lastUsed) < maxIdle)
+                return false;
+            releaseBlurFB(slot.fb);
+            return true;
+        });
+
+        return c.slots.empty() && (now - c.lastUsed) >= maxIdle;
     });
     return !m_caches.empty() || anySharedRemaining;
 }
@@ -365,97 +438,121 @@ CDualKawaseBlurProvider::SMonitorBlurCache* CDualKawaseBlurProvider::acquireCach
     }
 
     const Vector2D monSize = pMonitor->m_transformedSize;
-    const int      monW    = std::max(1, sc<int>(monSize.x));
-    const int      monH    = std::max(1, sc<int>(monSize.y));
     if (found->monitorSize != monSize || found->format != format || found->baseShift != baseShift) {
-        releaseBlurFB(found->halfFinish);
-        found->entries.clear();
-        found->paramsHash       = 0;
-        found->cachedScratchGen = 0;
-        found->monitorSize      = monSize;
-        found->format           = format;
-        found->baseShift        = baseShift;
+        for (auto& slot : found->slots)
+            releaseBlurFB(slot.fb);
+        found->slots.clear();
+        found->monitorSize = monSize;
+        found->format      = format;
+        found->baseShift   = baseShift;
     }
 
-    if (needHalfFinish) {
-        const int baseDiv = 1 << (1 + baseShift);
-        const int halfW   = std::max(1, (monW + baseDiv - 1) >> (1 + baseShift));
-        const int halfH   = std::max(1, (monH + baseDiv - 1) >> (1 + baseShift));
-        if (!found->halfFinish)
-            found->halfFinish = makeShared<CGLFramebuffer>("kawase-half-finish");
-        if (!found->halfFinish->isAllocated() || sc<int>(found->halfFinish->m_size.x) != halfW || sc<int>(found->halfFinish->m_size.y) != halfH ||
-            found->halfFinish->m_drmFormat != format) {
-            if (!found->halfFinish->alloc(halfW, halfH, format))
-                return nullptr;
-            configureMipTexture(found->halfFinish->getTexture());
-            found->entries.clear();
-        }
-    } else
-        releaseBlurFB(found->halfFinish);
+    if (!needHalfFinish) {
+        for (auto& slot : found->slots)
+            releaseBlurFB(slot.fb);
+        found->slots.clear();
+    }
 
     found->lastUsed = std::chrono::steady_clock::now();
     m_impl.scheduleIdleVramTrim();
     return found;
 }
 
-CDualKawaseBlurProvider::SKawaseCacheLookup CDualKawaseBlurProvider::lookupBlurCache(CRenderContext& ctx, const SBlurParams& params, DRMFormat pyramidFormat,
+SP<CGLFramebuffer> CDualKawaseBlurProvider::ensureSlotFB(SMonitorBlurCache& cache, size_t slotIndex, DRMFormat format) {
+    if (slotIndex >= cache.slots.size())
+        cache.slots.resize(slotIndex + 1);
+
+    auto&     slot    = cache.slots[slotIndex];
+    const int monW    = std::max(1, sc<int>(cache.monitorSize.x));
+    const int monH    = std::max(1, sc<int>(cache.monitorSize.y));
+    const int baseDiv = 1 << (1 + cache.baseShift);
+    const int halfW   = std::max(1, (monW + baseDiv - 1) >> (1 + cache.baseShift));
+    const int halfH   = std::max(1, (monH + baseDiv - 1) >> (1 + cache.baseShift));
+
+    if (!slot.fb)
+        slot.fb = makeShared<CGLFramebuffer>(std::format("kawase-half-slot-{}", slotIndex));
+    if (!slot.fb->isAllocated() || sc<int>(slot.fb->m_size.x) != halfW || sc<int>(slot.fb->m_size.y) != halfH || slot.fb->m_drmFormat != format) {
+        if (!slot.fb->alloc(halfW, halfH, format))
+            return nullptr;
+        configureMipTexture(slot.fb->getTexture());
+        slot.meta.entries.clear();
+    }
+
+    slot.lastUsed         = std::chrono::steady_clock::now();
+    slot.meta.lastUsedSeq = ++cache.nextUseSeq;
+    return slot.fb;
+}
+
+CDualKawaseBlurProvider::SKawaseCacheLookup CDualKawaseBlurProvider::lookupBlurCache(CRenderContext& ctx, const SBlurParams& params, float strength,
                                                                                      const CBox& monitorBox, const CRegion& outputDamage, SMonitorBlurCache* cache,
-                                                                                     Monitor::SBlurScratchPyramid& scratch, bool canUseCache) const {
+                                                                                     bool canUseCache) const {
     SKawaseCacheLookup result;
-    bool               scratchCacheValid = true;
-    if (cache) {
-        if (params.ownsHalfCache) {
-            result.cacheFB = cache->halfFinish;
-        } else {
-            const bool scratchMatches = scratch.monitorSize == params.monSize && scratch.format == pyramidFormat && scratch.baseShift == params.baseShift;
-            if (params.singlePassHalfUp) {
-                scratchCacheValid = scratchMatches && scratch.halfUpOwnerId == m_providerId && scratch.halfUpGen == cache->cachedScratchGen && scratch.halfUp &&
-                    scratch.halfUp->isAllocated();
-                if (scratchCacheValid)
-                    result.cacheFB = dynamicPointerCast<CGLFramebuffer>(scratch.halfUp);
-            } else {
-                scratchCacheValid = scratchMatches && scratch.levels1OwnerId == m_providerId && scratch.levels1Gen == cache->cachedScratchGen && scratch.levels[1] &&
-                    scratch.levels[1]->isAllocated();
-                if (scratchCacheValid)
-                    result.cacheFB = dynamicPointerCast<CGLFramebuffer>(scratch.levels[1]);
+    const CRegion      cacheCheck = paddedSampleRegion(outputDamage, params.samplePad, monitorBox);
+    result.targetDamage           = cacheCheck;
+    if (!canUseCache || !cache || !params.ownsHalfCache)
+        return result;
+
+    // Reuse an already-cached full-quality static backdrop during adaptive motion when valid.
+    if (const uint64_t staticKey = staticFallbackCacheKey(ctx, params, strength, ctx.m_backdropHash); staticKey != 0) {
+        for (size_t i = 0; i < cache->slots.size(); ++i) {
+            auto& slot  = cache->slots[i];
+            auto* entry = findSlotEntry(slot.meta, staticKey);
+            if (!entry || !slot.fb || !slot.fb->isAllocated())
+                continue;
+            if (cacheCheck.copy().subtract(entry->validRegion).empty()) {
+                result.hit            = true;
+                result.slotIndex      = i;
+                result.cacheKey       = staticKey;
+                result.cacheFB        = slot.fb;
+                slot.lastUsed         = std::chrono::steady_clock::now();
+                slot.meta.lastUsedSeq = ++cache->nextUseSeq;
+                g_kawaseCacheHits++;
+                return result;
             }
         }
     }
 
-    const CRegion cacheCheck = paddedSampleRegion(outputDamage, params.samplePad, monitorBox);
-    result.targetDamage      = cacheCheck;
-    if (!canUseCache || !cache)
-        return result;
+    const uint64_t cacheKey   = combineCacheKey(ctx.m_backdropHash, computeCacheParamsHash(ctx, params));
+    const float    overfillPx = (ctx.m_allowKawaseOverfill && params.rawBackdrop && ctx.m_backdropCaptures.empty()) ? KAWASE_LIQUID_OVERFILL_PX : 2.F;
+    result.cacheKey           = cacheKey;
 
-    const uint64_t paramsHash = computeCacheParamsHash(ctx, params);
-    if (cache->paramsHash != paramsHash || !scratchCacheValid) {
-        cache->entries.clear();
-        cache->paramsHash = paramsHash;
-    }
+    for (size_t i = 0; i < cache->slots.size(); ++i) {
+        auto& slot  = cache->slots[i];
+        auto* entry = findSlotEntry(slot.meta, cacheKey);
+        if (!entry)
+            continue;
 
-    SKawaseCacheEntry* entry   = findCacheEntry(*cache, ctx.m_backdropHash);
-    CRegion            missing = entry ? cacheCheck.copy().subtract(entry->validRegion) : cacheCheck.copy();
-
-    if (missing.empty() && result.cacheFB && result.cacheFB->isAllocated()) {
-        result.hit = true;
-        g_kawaseCacheHits++;
-        if (!params.ownsHalfCache) {
-            if (params.singlePassHalfUp)
-                scratch.touchCachedHalfUp();
-            else
-                scratch.touchCachedLevels1();
+        result.slotIndex = i;
+        CRegion missing  = cacheCheck.copy().subtract(entry->validRegion);
+        if (missing.empty() && slot.fb && slot.fb->isAllocated()) {
+            result.hit            = true;
+            result.cacheFB        = slot.fb;
+            slot.lastUsed         = std::chrono::steady_clock::now();
+            slot.meta.lastUsedSeq = ++cache->nextUseSeq;
+            g_kawaseCacheHits++;
+            return result;
         }
-    } else {
+
         g_kawaseCacheMisses++;
-        // Pad by 2px normally, or by KAWASE_LIQUID_OVERFILL_PX when Pass::render expanded
-        // backdrop damage for a dedicated BLUR_LIQUID cache so growing shapes (e.g. Dock
-        // hover magnification) don't miss every frame as their edges expand by a few px.
-        const float pad        = (ctx.m_allowKawaseOverfill && params.ownsHalfCache && params.rawBackdrop) ? KAWASE_LIQUID_OVERFILL_PX : 2.F;
-        CRegion     fillTarget = cacheCheck.copy().expand(pad).intersect(monitorBox);
-        if (entry)
-            fillTarget.subtract(entry->validRegion);
+        CRegion fillTarget = cacheCheck.copy().expand(overfillPx).intersect(monitorBox);
+        fillTarget.subtract(entry->validRegion);
         result.targetDamage = fillTarget.empty() ? std::move(missing) : std::move(fillTarget);
+        return result;
     }
+
+    g_kawaseCacheMisses++;
+    CRegion fillTarget = cacheCheck.copy().expand(overfillPx).intersect(monitorBox);
+    if (fillTarget.empty())
+        fillTarget = cacheCheck.copy();
+
+    std::vector<SKawaseSlotMeta> metas;
+    metas.reserve(cache->slots.size());
+    for (const auto& slot : cache->slots)
+        metas.push_back(slot.meta);
+
+    const CRegion paddedForSelect = fillTarget.copy().expand(cacheEvictMargin(cache->baseShift)).intersect(monitorBox);
+    result.slotIndex              = selectKawaseCacheSlot(metas, cacheKey, paddedForSelect, MAX_CACHE_SLOTS);
+    result.targetDamage           = std::move(fillTarget);
     return result;
 }
 
@@ -504,7 +601,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::runPreparePass(CRenderContext& ctx, 
 SP<CGLFramebuffer> CDualKawaseBlurProvider::runFinishPass(CRenderContext& ctx, const SBlurParams& params, const SBlurMaterialContext& materialContext,
                                                           const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB, const SP<CGLFramebuffer>& outputFB,
                                                           const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox, const Mat3x3& glMatrix,
-                                                          bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache) {
+                                                          bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache, size_t slotIndex, uint64_t cacheKey) {
     static auto PBLURCONTRAST   = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
     static auto PBLURBRIGHTNESS = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
     static auto PBLURNOISE      = CConfigValue<Config::FLOAT>("decoration:blur:noise");
@@ -554,10 +651,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::runFinishPass(CRenderContext& ctx, c
     if (!finishDamage.empty())
         m_impl.drawArraysWithDamage(ctx, finishDamage, false /* this region is already transformed */, GL_TRIANGLE_STRIP, 4);
 
-    if (cacheFinished && cache) {
+    if (cacheFinished && cache && slotIndex < cache->slots.size() && cacheKey != 0) {
         if (currentRenderToFB && currentRenderToFB != outputFB && currentRenderToFB->isAllocated())
             currentRenderToFB->invalidate({GL_COLOR_ATTACHMENT0});
-        recordCacheRegion(*cache, ctx.m_backdropHash, kawaseTargetDamage, monitorBox);
+        recordSlotRegion(cache->slots[slotIndex].meta, cache->baseShift, cacheKey, kawaseTargetDamage, monitorBox);
     }
 
     if (outputFB && outputFB->getTexture()) {
@@ -615,7 +712,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool        halfResOutput        = !directFinish && PARAMS.cachesFinished && !outputDamage.empty();
     const bool        fusedFinishInUp      = PARAMS.fusedFinishInUp && halfResOutput;
     const bool        needHalfFinish       = halfResOutput || PARAMS.ownsHalfCache;
-    const bool        needHalfUp           = singlePassHalfUp && !fusedFinishInUp;
+    const bool        needHalfUp           = singlePassHalfUp && !fusedFinishInUp && !PARAMS.ownsHalfCache;
 
     SP<CGLFramebuffer> POUTPUTFB;
     if (!directFinish && !halfResOutput) {
@@ -629,28 +726,42 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         return nullptr;
     auto&           scratch = resources->blurScratch();
 
-    const DRMFormat pyramidFormat = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
+    const DRMFormat pyramidFormat          = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
+    const bool      isMainOrScopedBackdrop = source == ctx.m_data.currentFB ||
+        (!ctx.m_backdropCaptures.empty() && source == ctx.m_backdropCaptures.back().framebuffer);
     const bool      wantCache =
-        ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && source == ctx.m_data.currentFB && !outputDamage.empty();
+        ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && isMainOrScopedBackdrop && !outputDamage.empty();
 
     SMonitorBlurCache* cache = BLUR_PASSES > 0 ? acquireCache(ctx, pyramidFormat, PARAMS.baseShift, needHalfFinish) : nullptr;
     if (BLUR_PASSES == 0 && ctx.m_data.pMonitor) {
         if (auto* c = findCache(ctx.m_data.pMonitor.lock())) {
-            releaseBlurFB(c->halfFinish);
-            c->entries.clear();
+            for (auto& slot : c->slots)
+                releaseBlurFB(slot.fb);
+            c->slots.clear();
         }
     }
     if (BLUR_PASSES > 0 && !cache)
         return nullptr;
 
-    if (halfResOutput)
-        POUTPUTFB = cache->halfFinish;
-
     const bool         canUseCache        = cache && wantCache;
     const bool         cacheFinished      = canUseCache && PARAMS.cachesFinished;
-    const auto         cacheLookup        = lookupBlurCache(ctx, PARAMS, pyramidFormat, MONITORBOX, outputDamage, cache, scratch, canUseCache);
+    const auto         cacheLookup        = lookupBlurCache(ctx, PARAMS, strength, MONITORBOX, outputDamage, cache, canUseCache);
     const CRegion&     kawaseTargetDamage = cacheLookup.targetDamage;
+    const size_t       slotIndex          = cacheLookup.slotIndex;
+    const uint64_t     cacheKey           = cacheLookup.cacheKey;
     const bool         cacheHit           = cacheLookup.hit;
+
+    SP<CGLFramebuffer> targetSlotFB;
+    if (needHalfFinish && cache && !cacheHit) {
+        targetSlotFB = ensureSlotFB(*cache, slotIndex, pyramidFormat);
+        if (!targetSlotFB)
+            return nullptr;
+    } else if (cacheHit) {
+        targetSlotFB = cacheLookup.cacheFB;
+    }
+
+    if (halfResOutput)
+        POUTPUTFB = targetSlotFB;
 
     SP<CGLFramebuffer> currentRenderToFB = source;
     SP<CGLFramebuffer> PPREPAREDFB;
@@ -676,7 +787,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 if (fb)
                     configureMipTexture(fb->getTexture());
             };
-            const bool writeToOwnHalf = PARAMS.ownsHalfCache && cache && cache->halfFinish && cache->halfFinish->isAllocated();
+            const bool writeToOwnHalf = PARAMS.ownsHalfCache && targetSlotFB && targetSlotFB->isAllocated();
             const bool needScratch    = !(singlePassLiquidDown && writeToOwnHalf);
             if (needScratch && !scratch.acquire(PARAMS.monSize, pyramidFormat, PARAMS.baseShift, sc<int>(BLUR_PASSES), needHalfUp, createGLFB, onAllocFB))
                 return nullptr;
@@ -770,12 +881,9 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 return shader;
             };
 
-            const bool cachesInLevels1 = canUseCache && !PARAMS.ownsHalfCache && !PARAMS.singlePassHalfUp;
-            const bool cachesInHalfUp  = canUseCache && !PARAMS.ownsHalfCache && PARAMS.singlePassHalfUp;
-
             if (singlePassLiquidDown) {
                 auto upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-                auto dstFB    = writeToOwnHalf ? cache->halfFinish : levelFB(1);
+                auto dstFB    = writeToOwnHalf ? targetSlotFB : levelFB(1);
                 runMipPass(upShader, SH_FRAG_BLUR2, currentRenderToFB, dstFB, kawaseTargetDamage, 1.0F, false, 0.7906F);
                 currentRenderToFB = dstFB;
             } else {
@@ -792,7 +900,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 }
 
                 if (BLUR_PASSES == 1 && (singlePassHalfUp || fusedFinishInUp)) {
-                    const auto dstFB    = fusedFinishInUp ? cache->halfFinish : halfUpFB();
+                    const auto dstFB    = (fusedFinishInUp || writeToOwnHalf) ? targetSlotFB : halfUpFB();
                     auto       upShader = fusedFinishInUp ? bindFusedFinishUpShader() : m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
                     auto       lvl1     = levelFB(1);
                     runMipPass(upShader, SH_FRAG_BLUR2, lvl1, dstFB, damageAtRadius(upRad[1]));
@@ -810,14 +918,14 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                             auto          srcUpFB      = levelFB(i + 1);
                             if (finalFused) {
                                 auto fusedShader = bindFusedFinishUpShader();
-                                runMipPass(fusedShader, SH_FRAG_BLUR2, srcUpFB, cache->halfFinish, passDamage);
-                                cache->halfFinish->setImageDescription(Render::renderer()->workBufferImageDescription(ctx));
-                                currentRenderToFB = cache->halfFinish;
+                                runMipPass(fusedShader, SH_FRAG_BLUR2, srcUpFB, targetSlotFB, passDamage);
+                                targetSlotFB->setImageDescription(Render::renderer()->workBufferImageDescription(ctx));
+                                currentRenderToFB = targetSlotFB;
                             } else if (finalOwnHalf) {
                                 if (!upShader)
                                     upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
-                                runMipPass(upShader, SH_FRAG_BLUR2, srcUpFB, cache->halfFinish, passDamage);
-                                currentRenderToFB = cache->halfFinish;
+                                runMipPass(upShader, SH_FRAG_BLUR2, srcUpFB, targetSlotFB, passDamage);
+                                currentRenderToFB = targetSlotFB;
                             } else {
                                 if (!upShader)
                                     upShader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLUR2));
@@ -846,20 +954,15 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
             }
 
             if (needScratch) {
-                scratch.markLevels1Write(m_providerId, cachesInLevels1);
-                if (BLUR_PASSES == 1 && singlePassHalfUp && !fusedFinishInUp)
-                    scratch.markHalfUpWrite(m_providerId, cachesInHalfUp);
+                scratch.markLevels1Write(m_providerId, false);
+                if (BLUR_PASSES == 1 && needHalfUp)
+                    scratch.markHalfUpWrite(m_providerId, false);
             }
 
-            if (cachesInLevels1)
-                cache->cachedScratchGen = scratch.levels1Gen;
-            else if (cachesInHalfUp)
-                cache->cachedScratchGen = scratch.halfUpGen;
-
-            if (canUseCache && (!cacheFinished || fusedFinishInUp)) {
-                recordCacheRegion(*cache, ctx.m_backdropHash, kawaseTargetDamage, MONITORBOX);
-            } else if (!canUseCache && cache && PARAMS.ownsHalfCache) {
-                evictBlurCacheRegion(*cache, workingDamage.copy().expand(2.F).intersect(MONITORBOX), 0);
+            if (canUseCache && cache && slotIndex < cache->slots.size() && cacheKey != 0 && (!cacheFinished || fusedFinishInUp)) {
+                recordSlotRegion(cache->slots[slotIndex].meta, cache->baseShift, cacheKey, kawaseTargetDamage, MONITORBOX);
+            } else if (!canUseCache && cache && PARAMS.ownsHalfCache && slotIndex < cache->slots.size()) {
+                evictSlotRegion(cache->slots[slotIndex].meta, workingDamage.copy().expand(2.F).intersect(MONITORBOX), 0);
             }
         }
     } else {
@@ -877,5 +980,5 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     }
 
     return runFinishPass(ctx, PARAMS, materialContext, currentRenderToFB, PPREPAREDFB, POUTPUTFB, outputDamage, kawaseTargetDamage, MONITORBOX, glMatrix, halfResOutput,
-                         cacheFinished, cache);
+                         cacheFinished, cache, slotIndex, cacheKey);
 }

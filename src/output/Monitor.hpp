@@ -444,8 +444,10 @@ namespace Monitor {
         NColorManagement::PImageDescription m_imageDescription   = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
         bool                                m_desktopNoShaderCTM = false; // desktop SDR primaries offloaded to KMS CTM
 
-        bool                                m_blurFBDirty        = true;
-        bool                                m_blurFBShouldRender = false;
+        bool                                m_blurFBDirty          = true;
+        bool                                m_blurFBShouldRender   = false;
+        bool                                m_blurAdaptiveMotion   = false;
+        CRegion                             m_lastMotionBlurRegion;
 
         // For the list lookup
 
