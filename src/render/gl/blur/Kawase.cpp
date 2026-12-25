@@ -278,6 +278,7 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
 
     const auto  req              = m_material->requirements();
     params.requiresPreparedInput = req.preparedInput;
+    params.requiresRawSharpInput = req.rawSharpInput;
     params.rawBackdrop           = req.rawBackdrop;
     params.skipCM                = !m_impl.m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     const bool identityPrepare   = params.rawBackdrop || (*PBLURCONTRAST == 1.0F && *PBLURBRIGHTNESS <= 1.0F);
@@ -355,7 +356,7 @@ bool CDualKawaseBlurProvider::hasCachedBackdrop(const CRenderContext& ctx, uint6
         return false;
 
     const SBlurParams PARAMS = resolveBlurParams(ctx, strength);
-    if (PARAMS.blurPasses <= 0 || !PARAMS.cacheableMaterial || !PARAMS.ownsHalfCache)
+    if (PARAMS.blurPasses <= 0 || !PARAMS.cacheableMaterial || !PARAMS.ownsHalfCache || PARAMS.requiresRawSharpInput)
         return false;
 
     const auto* cache = findCache(pMonitor.lock());
@@ -513,7 +514,9 @@ CDualKawaseBlurProvider::SKawaseCacheLookup CDualKawaseBlurProvider::lookupBlurC
     }
 
     const uint64_t cacheKey   = combineCacheKey(ctx.m_backdropHash, computeCacheParamsHash(ctx, params));
-    const float    overfillPx = (ctx.m_allowKawaseOverfill && params.rawBackdrop && ctx.m_backdropCaptures.empty()) ? KAWASE_LIQUID_OVERFILL_PX : 2.F;
+    const float    overfillPx = (ctx.m_allowKawaseOverfill && params.ownsHalfCache && ctx.m_backdropCaptures.empty())
+        ? (ctx.m_blurAdaptiveMotion ? (KAWASE_LIQUID_OVERFILL_PX * 1.5F) : KAWASE_LIQUID_OVERFILL_PX)
+        : 2.F;
     result.cacheKey           = cacheKey;
 
     for (size_t i = 0; i < cache->slots.size(); ++i) {
@@ -599,9 +602,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::runPreparePass(CRenderContext& ctx, 
 }
 
 SP<CGLFramebuffer> CDualKawaseBlurProvider::runFinishPass(CRenderContext& ctx, const SBlurParams& params, const SBlurMaterialContext& materialContext,
-                                                          const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB, const SP<CGLFramebuffer>& outputFB,
-                                                          const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox, const Mat3x3& glMatrix,
-                                                          bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache, size_t slotIndex, uint64_t cacheKey) {
+                                                          const SP<CGLFramebuffer>& source, const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB,
+                                                          const SP<CGLFramebuffer>& outputFB, const CRegion& outputDamage, const CRegion& kawaseTargetDamage,
+                                                          const CBox& monitorBox, const Mat3x3& glMatrix, bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache,
+                                                          size_t slotIndex, uint64_t cacheKey) {
     static auto PBLURCONTRAST   = CConfigValue<Config::FLOAT>("decoration:blur:contrast");
     static auto PBLURBRIGHTNESS = CConfigValue<Config::FLOAT>("decoration:blur:brightness");
     static auto PBLURNOISE      = CConfigValue<Config::FLOAT>("decoration:blur:noise");
@@ -615,11 +619,16 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::runFinishPass(CRenderContext& ctx, c
     m_impl.setActiveTexture(GL_TEXTURE0);
     configureMipTexture(currentRenderToFB->getTexture());
 
-    if (params.requiresPreparedInput && preparedFB) {
+    const SP<CGLFramebuffer> sharpFB =
+        (params.requiresPreparedInput && preparedFB)
+            ? preparedFB
+            : ((params.requiresRawSharpInput || (params.rawBackdrop && materialReq.finishFragment == SH_FRAG_LIQUIDFINISH)) && source && source != outputFB ? source : nullptr);
+    const bool bindSharpTex = sharpFB && sharpFB->getTexture();
+    if (bindSharpTex) {
         m_impl.setActiveTexture(GL_TEXTURE1);
-        auto preparedTex = preparedFB->getTexture();
-        preparedTex->bind();
-        preparedTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        auto sharpTex = sharpFB->getTexture();
+        sharpTex->bind();
+        sharpTex->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         m_impl.setActiveTexture(GL_TEXTURE0);
     }
 
@@ -638,8 +647,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::runFinishPass(CRenderContext& ctx, c
     if (materialReq.finishFragment == SH_FRAG_BLURFINISH)
         shader->setUniformFloat(SHADER_CONTRAST, params.fusedPrepareInFinish ? *PBLURCONTRAST : 1.0F);
     shader->setUniformInt(SHADER_TEX, 0);
-    if (params.requiresPreparedInput)
+    if (bindSharpTex)
         shader->setUniformInt(SHADER_SHARP_TEX, 1);
+    else if (params.requiresPreparedInput || params.requiresRawSharpInput || materialReq.finishFragment == SH_FRAG_LIQUIDFINISH)
+        shader->setUniformInt(SHADER_SHARP_TEX, 0);
     if (params.rawBackdrop)
         shader->setUniformFloat(SHADER_LIQUID_UV_SCALE, 1.0F);
     m_material->bindFinish(ctx, shader, materialContext);
@@ -706,9 +717,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool        halfResFinish        = PARAMS.cacheableMaterial && BLUR_PASSES >= 1;
     const bool        singlePassLiquidDown = halfResFinish && BLUR_PASSES == 1 && RAW_BACKDROP;
     const bool        singlePassHalfUp     = PARAMS.singlePassHalfUp;
-    const bool        liquidDirectFinish   = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty();
+    bool              liquidDirectFinish   = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty() &&
+        (!PARAMS.requiresRawSharpInput || context.sharpBGOut != nullptr);
     const bool        identityFinish       = PARAMS.identityFinish && !outputDamage.empty();
-    const bool        directFinish         = liquidDirectFinish || identityFinish;
+    bool              directFinish         = liquidDirectFinish || identityFinish;
     const bool        halfResOutput        = !directFinish && PARAMS.cachesFinished && !outputDamage.empty();
     const bool        fusedFinishInUp      = PARAMS.fusedFinishInUp && halfResOutput;
     const bool        needHalfFinish       = halfResOutput || PARAMS.ownsHalfCache;
@@ -972,6 +984,37 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         currentRenderToFB = cacheLookup.cacheFB;
     }
 
+    if (liquidDirectFinish && PARAMS.requiresRawSharpInput) {
+        auto         sharpFB = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->getWorkBuffer(ctx));
+        const GLuint srcId   = (source && source->isAllocated()) ? source->getFBID() : 0;
+        const GLuint dstId   = (sharpFB && sharpFB->isAllocated()) ? sharpFB->getFBID() : 0;
+        if (srcId != 0 && dstId != 0 && dstId != srcId && sharpFB->m_size == source->m_size) {
+            const CRegion sharpRegion = paddedSampleRegion(outputDamage, PARAMS.samplePad, MONITORBOX);
+            m_impl.disableScissor();
+            m_impl.bindFramebuffer(GL_READ_FRAMEBUFFER, srcId);
+            m_impl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstId);
+            sharpRegion.forEachRect([](const auto& r) {
+                if (r.x2 > r.x1 && r.y2 > r.y1)
+                    glBlitFramebuffer(r.x1, r.y1, r.x2, r.y2, r.x1, r.y1, r.x2, r.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            });
+            m_impl.bindFramebuffer(GL_FRAMEBUFFER, srcId);
+            if (const auto sharpTex = sharpFB->getTexture()) {
+                m_impl.setActiveTexture(GL_TEXTURE0);
+                configureMipTexture(sharpTex);
+            }
+            *context.sharpBGOut = sharpFB;
+        } else {
+            sharpFB.reset();
+            liquidDirectFinish = false;
+            directFinish       = identityFinish;
+            if (!directFinish && !halfResOutput && !POUTPUTFB) {
+                POUTPUTFB = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->getWorkBuffer(ctx));
+                if (!POUTPUTFB)
+                    return nullptr;
+            }
+        }
+    }
+
     if (directFinish || fusedFinishInUp || (cacheHit && cacheFinished)) {
         if (liquidDirectFinish && context.skippedFinishOut)
             *context.skippedFinishOut = true;
@@ -982,6 +1025,9 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
         return currentRenderToFB;
     }
 
-    return runFinishPass(ctx, PARAMS, materialContext, currentRenderToFB, PPREPAREDFB, POUTPUTFB, outputDamage, kawaseTargetDamage, MONITORBOX, glMatrix, halfResOutput,
+    if (!POUTPUTFB || POUTPUTFB == source)
+        return nullptr;
+
+    return runFinishPass(ctx, PARAMS, materialContext, source, currentRenderToFB, PPREPAREDFB, POUTPUTFB, outputDamage, kawaseTargetDamage, MONITORBOX, glMatrix, halfResOutput,
                          cacheFinished, cache, slotIndex, cacheKey);
 }

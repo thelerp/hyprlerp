@@ -72,21 +72,11 @@ float liquidGaussianCdf(float x) {
     return (((0.00295448 * t2 - 0.0344543) * t2 + 0.168213) * t2 - 0.560546) * t + 0.5;
 }
 
-// BT.709 YCC tone & saturation composite: Y' = (white - black) * Y + black; Cb', Cr' = sat * (Cb, Cr).
+// BT.709 YCC tone & saturation composite: algebraic identity Y' + sat * (RGB - Y) (exact to 7 digits).
 vec3 liquidYccComposite(vec3 rgb, float whitePt, float blackPt, float sat, vec4 fillCol) {
-    float y  =  0.21260 * rgb.r + 0.71520 * rgb.g + 0.07220 * rgb.b;
-    float cb = -0.11457 * rgb.r - 0.38543 * rgb.g + 0.50000 * rgb.b;
-    float cr =  0.50000 * rgb.r - 0.45415 * rgb.g - 0.04585 * rgb.b;
-
-    float y2  = (whitePt - blackPt) * y + blackPt;
-    float cb2 = cb * sat;
-    float cr2 = cr * sat;
-
-    vec3 outRgb = vec3(
-        y2 + 1.57480 * cr2,
-        y2 - 0.18733 * cb2 - 0.46812 * cr2,
-        y2 + 1.85560 * cb2
-    );
+    float y      = dot(rgb, vec3(0.21260, 0.71520, 0.07220));
+    float y2     = (whitePt - blackPt) * y + blackPt;
+    vec3  outRgb = vec3(y2) + (rgb - vec3(y)) * sat;
     return outRgb * (1.0 - fillCol.a) + fillCol.rgb * fillCol.a;
 }
 
@@ -126,8 +116,8 @@ vec2 liquidOvalizeNormal(vec2 gRaw, vec2 p, vec2 halfSz, float ovalization) {
     return bLen > 1e-4 ? (blended / bLen) : gRaw;
 }
 
-void liquidRoundedRectSdf(vec4 ext, vec4 radii, vec2 pos, float minDist, float ovalization,
-                          out float depthPx, out vec2 gRaw, out vec2 gOval) {
+void liquidRoundedRectSdf(vec4 ext, vec4 radii, vec2 pos, float minDist,
+                          out float depthPx, out vec2 gRaw) {
     vec2  halfSz = 0.5 * ext.zw;
     vec2  p      = pos - (ext.xy + halfSz);
     vec2  row    = mix(radii.xy, radii.wz, step(0.0, p.y));
@@ -138,31 +128,23 @@ void liquidRoundedRectSdf(vec4 ext, vec4 radii, vec2 pos, float minDist, float o
     vec2  gAbs;
     blurSupercircleSdf(abs(p), halfSz, r, blurContinuousArg2(halfSz, r), sd, gAbs);
     gRaw    = gAbs * sgn;
-    gOval   = liquidOvalizeNormal(gRaw, p, halfSz, ovalization);
     depthPx = max(-sd, minDist);
 }
 
-float liquidRoundedRectSdOnly(vec4 ext, vec4 radii, vec2 pos) {
-    vec2  halfSz = 0.5 * ext.zw;
-    vec2  p      = pos - (ext.xy + halfSz);
-    vec2  row    = mix(radii.xy, radii.wz, step(0.0, p.y));
-    float r      = clamp(mix(row.x, row.y, step(0.0, p.x)), 0.0, min(halfSz.x, halfSz.y));
-    float sd;
-    vec2  gAbs;
-    blurSupercircleSdf(abs(p), halfSz, r, blurContinuousArg2(halfSz, r), sd, gAbs);
-    return sd;
-}
-
 // ── Material Stages ──
+
+float liquidEarlyDp(float minDimDp, bool isControl, bool isClear) {
+    return (isControl || isClear) ? 26.0 : max(55.0 * clamp(minDimDp / 200.0, 0.14, 1.0) + 1.0, 21.5);
+}
 
 LiquidOpticalParams liquidResolveParams(float minDimDp, float strength) {
     LiquidOpticalParams p;
     p.isClear        = (liquidStyle > 0.5 && liquidStyle < 1.5);
     p.isControl      = (liquidStyle >= 1.5);
     p.isLightRegular = (!p.isClear && !p.isControl && liquidDark <= 0.5);
-    p.earlyDp        = (p.isControl || p.isClear) ? 26.0 : 58.0;
 
     float sizeFrac  = clamp(minDimDp / 200.0, 0.14, 1.0);
+    p.earlyDp       = liquidEarlyDp(minDimDp, p.isControl, p.isClear);
     float heightCap = clamp(minDimDp * 0.32 / 20.0, 0.28, 1.0);
     float tileFrac  = clamp(minDimDp / 180.0, 0.26, 1.0);
 
@@ -258,40 +240,50 @@ vec4 liquidSampleDual(sampler2D blurTex, sampler2D sharpBgTex, vec2 uv, float sh
     return mix(cb, texture(sharpBgTex, uv), sharpMix);
 }
 
-vec3 liquidApplyRingShadow(vec3 col, bool hasAnalytic, vec4 analyticExt, vec4 analyticRadii,
-                           vec2 gRaw, float depthDp, float dpScale, float strength, LiquidOpticalParams p) {
-    if (p.isClear)
+vec3 liquidApplyRingShadow(vec3 col, vec2 gRaw, float depthDp, float strength, LiquidOpticalParams p) {
+    if (p.isClear || depthDp > 21.5)
+        return col;
+    // First-order SDF projection along outward normal avoids a redundant per-pixel supercircle SDF evaluation.
+    float dRingDp = -depthDp - 3.0 * gRaw.y;
+    // Both liquidGaussianCdf terms clamp identically to 0.0 once (dRingDp + 4.0) * (0.70710678 / 5.0) <= -2.0.
+    if (dRingDp <= -18.15)
         return col;
     float ringOpacity = p.isControl ? 0.065 : (p.isLightRegular ? 0.05 : 0.06);
     float ringRadius  = 5.0;
     float ringStroke  = 4.0;
-    float dRingDp     = hasAnalytic
-        ? (liquidRoundedRectSdOnly(analyticExt, analyticRadii, gl_FragCoord.xy + vec2(0.0, -3.0) * dpScale) / dpScale)
-        : (-depthDp + dot(vec2(0.0, -3.0), gRaw));
-    float invR     = 0.70710678 / ringRadius;
-    float ringBand = clamp(liquidGaussianCdf(dRingDp * invR) - liquidGaussianCdf((dRingDp + ringStroke) * invR), 0.0, 1.0);
-    float ringA    = ringBand * ringOpacity * strength * smoothstep(0.55, 1.45, depthDp);
+    float invR        = 0.70710678 / ringRadius;
+    float ringBand    = clamp(liquidGaussianCdf(dRingDp * invR) - liquidGaussianCdf((dRingDp + ringStroke) * invR), 0.0, 1.0);
+    float ringA       = ringBand * ringOpacity * strength * smoothstep(0.55, 1.45, depthDp);
     return col * (1.0 - ringA);
 }
 
 vec3 liquidApplyKeyFillRim(vec3 col, vec2 gRaw, float depthDp, float dpScale, float pxScale,
                            float strength, LiquidOpticalParams p) {
+    // Trough (<8.5 dp), razorLip (<2.5 dp), and highlight shoulder (<9.5 dp) all decay below 1e-4 beyond 9.5 dp.
+    if (depthDp > 9.5)
+        return col;
+
     float rim = clamp(liquidRim, 0.0, 2.0) * strength;
     vec2  lt  = dot(liquidLightDir, liquidLightDir) > 1e-4 ? liquidLightDir : liquidDefaultLight;
 
-    float dp        = dot(lt, gRaw);
-    float spreadCos = cos(p.isClear ? 1.32 : 1.309);
-    vec2  rawLobes  = clamp((vec2(dp, -dp) - vec2(spreadCos)) / max(1.0 - spreadCos, 1e-4), 0.0, 1.0);
-    vec2  curvLobes = rawLobes / max(vec2(1.0) + vec2(0.40) * (vec2(1.0) - rawLobes), vec2(1e-4));
-    float dirLit    = clamp(curvLobes.x + curvLobes.y, 0.0, 1.0);
+    float dp           = dot(lt, gRaw);
+    // Precomputed cos(1.32) / cos(1.309) and 1 / (1 - cos) to avoid per-pixel SFU cos() + division.
+    float spreadCos    = p.isClear ? 0.24817545 : 0.25881606;
+    float invSpreadDen = p.isClear ? 1.3300974 : 1.3491927;
+    vec2  rawLobes     = clamp((vec2(dp, -dp) - vec2(spreadCos)) * invSpreadDen, 0.0, 1.0);
+    vec2  curvLobes    = rawLobes / (vec2(1.0) + vec2(0.40) * (vec2(1.0) - rawLobes));
+    float dirLit       = clamp(curvLobes.x + curvLobes.y, 0.0, 1.0);
 
     // Subtle recessed bevel wall on unlit flanks just inside the outer rim.
-    float unlitFlank  = pow(clamp(1.0 - dirLit * 1.45, 0.0, 1.0), 1.25);
-    float troughRise  = smoothstep(0.55, 1.15, depthDp);
-    float troughDecay = exp(-pow(max(depthDp - 1.20, 0.0) / 1.55, 1.30));
-    float negH        = troughRise * troughDecay * unlitFlank * strength;
-    float negBias     = p.isControl ? -0.115 : (p.isClear ? -0.065 : -0.055);
-    col = max(col * (1.0 + (negBias * negH) * (3.0 - 2.0 * clamp(col, 0.0, 1.0))), vec3(0.0));
+    float unlitRaw = clamp(1.0 - dirLit * 1.45, 0.0, 1.0);
+    if (depthDp > 0.55 && depthDp < 8.5 && unlitRaw > 1e-4) {
+        float unlitFlank  = unlitRaw * sqrt(sqrt(unlitRaw));
+        float troughRise  = smoothstep(0.55, 1.15, depthDp);
+        float troughDecay = exp(-pow(max(depthDp - 1.20, 0.0) * 0.6451613, 1.30));
+        float negH        = troughRise * troughDecay * unlitFlank * strength;
+        float negBias     = p.isControl ? -0.115 : (p.isClear ? -0.065 : -0.055);
+        col = max(col * (1.0 + (negBias * negH) * (3.0 - 2.0 * clamp(col, 0.0, 1.0))), vec3(0.0));
+    }
 
     // Anti-aliased specular rim band + lit 12:00/6:00 Hermite highlight shoulder.
     float diagScale = max(abs(gRaw.x) + abs(gRaw.y), 1.0);
@@ -301,20 +293,25 @@ vec3 liquidApplyKeyFillRim(vec3 col, vec2 gRaw, float depthDp, float dpScale, fl
     float innerEdge = 1.0 - smoothstep(rimW - fwDp * 0.85, rimW + fwDp * 0.65, depthDp);
     float bandFall  = mix(innerEdge, 1.0 - smoothstep(0.0, 1.0, tRim), 0.72);
     float razorLip  = bandFall * innerEdge;
-    float shoulder = smoothstep(0.02, 0.35, depthDp)
-                   * exp(-pow(max(depthDp - 0.50, 0.0) / 1.95, 1.35))
-                   * pow(dirLit, 1.35) * 0.24;
-
-    col = col * (1.0 + (0.30 * shoulder * strength) * (3.0 - 2.0 * clamp(col, 0.0, 1.0)));
+    float shoulder  = 0.0;
+    if (dirLit > 1e-4 && depthDp > 0.02) {
+        shoulder = smoothstep(0.02, 0.35, depthDp)
+                 * exp(-pow(max(depthDp - 0.50, 0.0) * 0.5128205, 1.35))
+                 * pow(dirLit, 1.35) * 0.24;
+        col = col * (1.0 + (0.30 * shoulder * strength) * (3.0 - 2.0 * clamp(col, 0.0, 1.0)));
+    }
 
     float flankRim = p.isControl ? 0.22 : (p.isClear ? 0.18 : 0.14);
     float rimMask  = razorLip * (flankRim + dirLit * (1.0 - flankRim)) + shoulder * 0.52;
 
-    if (liquidPointer.z > 0.5) {
-        float pd = length(gl_FragCoord.xy - liquidPointer.xy);
+    if (liquidPointer.z > 0.5 && razorLip > 1e-4) {
+        vec2  pd = gl_FragCoord.xy - liquidPointer.xy;
         float pr = 110.0 * pxScale;
-        rimMask += exp(-(pd * pd) / (pr * pr)) * razorLip * 0.28;
+        rimMask += exp(-dot(pd, pd) / (pr * pr)) * razorLip * 0.28;
     }
+
+    if (rimMask <= 1e-4)
+        return col;
 
     vec3  rimCol  = mix(liquidVibrantRim(col), vec3(1.0), p.isControl ? 0.64 : (p.isLightRegular ? 0.70 : 0.52));
     float rimGain = p.isControl ? 0.96 : (p.isLightRegular ? 1.02 : (p.isClear ? 0.96 : 0.84));
@@ -323,10 +320,47 @@ vec3 liquidApplyKeyFillRim(vec3 col, vec2 gRaw, float depthDp, float dpScale, fl
     return mix(col, lifted, rimAmt * 0.52) + rimCol * (rimAmt * 0.48) * (1.0 - clamp(col, 0.0, 1.0) * 0.30);
 }
 
+// Evaluates precomputed or on-demand blurShape SDF and returns:
+// 0 = outside shape, 1 = flat interior (early out), 2 = active optical rim.
+int liquidResolveBlurShape(bool hasPreShape, int preBestIdx, float preMinSd, vec2 preBestGrad,
+                           float dpScale, float strength, bool isControl, bool isClear,
+                           out float depthPx, out vec2 gRaw, out vec4 ovalExt, out float minDimDp) {
+    depthPx  = 0.0;
+    gRaw     = vec2(0.0);
+    ovalExt  = vec4(0.0);
+    minDimDp = 140.0;
+
+    int   bestIdx  = preBestIdx;
+    float minSd    = preMinSd;
+    vec2  bestGrad = preBestGrad;
+    if (!hasPreShape)
+        blurShapeCoverageAndBestGrad(gl_FragCoord.xy, bestIdx, minSd, bestGrad);
+    if (bestIdx < 0 || minSd > 1.25)
+        return 0;
+
+#if USE_BLUR_SHAPE_SINGLE
+    vec4 ext    = blurShapeExtents[0];
+    vec4 dimExt = ext;
+#else
+    vec4 ext    = blurShapeExtents[bestIdx];
+    // When smooth-union metaball blending is active, anchor minDimDp to shape 0's row height for consistent optics.
+    vec4 dimExt = (blurShapeBlend.x > 1e-4 || blurShapeBlend.y > 1e-4) ? blurShapeExtents[0] : ext;
+#endif
+    minDimDp = min(dimExt.z, dimExt.w) / dpScale;
+    if (strength <= 1e-4 || (-minSd) > liquidEarlyDp(minDimDp, isControl, isClear) * dpScale)
+        return 1;
+
+    // Reuse SDF distance and outward gradient already computed during shape coverage.
+    depthPx = max(-minSd, 0.001);
+    gRaw    = bestGrad;
+    ovalExt = ext;
+    return 2;
+}
+
 // ── Main Entry Points ──
 
-vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseUV, vec2 dx, vec2 dy,
-                               bool hasPreShape, int preBestIdx, float preMinSd) {
+vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, bool hasSharpTex, vec2 baseUV, vec2 dx, vec2 dy,
+                               bool hasPreShape, int preBestIdx, float preMinSd, vec2 preBestGrad) {
     float uvScale  = liquidUvScale > 0.0 ? liquidUvScale : 1.0;
     float pxScale  = liquidPxScale > 0.0 ? liquidPxScale : 1.0;
     // liquidPixelScale(monitorScale) = monitorScale / 1.5, so dpScale = pxScale * 1.5 is physical px per logical dp.
@@ -337,19 +371,26 @@ vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseU
     vec2  safeUV   = clamp(baseUV, uvMin, uvMax);
     float strength = clamp(liquidStrength, 0.0, 1.0);
 
-    float depthPx       = 0.0;
-    vec2  gRaw          = vec2(0.0);
-    vec2  g             = vec2(0.0);
-    float minDimDp      = 140.0;
-    bool  hasAnalytic   = false;
-    vec4  analyticExt   = vec4(0.0);
-    vec4  analyticRadii = vec4(0.0);
+    float depthPx    = 0.0;
+    vec2  gRaw       = vec2(0.0);
+    vec4  ovalExt    = vec4(0.0);
+    float minDimDp   = 140.0;
 
     bool  isClear   = (liquidStyle > 0.5 && liquidStyle < 1.5);
     bool  isControl = (liquidStyle >= 1.5);
     float ovalInit  = isControl ? 0.28 : (isClear ? 0.34 : 0.30);
-    float earlyDp   = (isControl || isClear) ? 26.0 : 58.0;
 
+#if USE_BLUR_SHAPE_SINGLE
+    // Compile-time single-shape specialization: strips JFA liquidSdf, liquidRoundedRectSdf,
+    // and multi-shape loops so Intel iGPUs keep register pressure low enough for SIMD16.
+    int shapeState = liquidResolveBlurShape(hasPreShape, preBestIdx, preMinSd, preBestGrad,
+                                            dpScale, strength, isControl, isClear,
+                                            depthPx, gRaw, ovalExt, minDimDp);
+    if (shapeState == 0)
+        return liquidTinted(texture(bgTex, safeUV));
+    if (shapeState == 1)
+        return liquidFlatInterior(bgTex, safeUV);
+#else
     if (liquidSdfRect.z > 0.0 && liquidSdfRect.w > 0.0) {
         vec2 sdfUV = (gl_FragCoord.xy - liquidSdfRect.xy) / liquidSdfRect.zw;
         if (sdfUV.x < 0.0 || sdfUV.y < 0.0 || sdfUV.x > 1.0 || sdfUV.y > 1.0)
@@ -360,75 +401,66 @@ vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseU
         if (depthPx <= 0.0 && dist.r <= 0.02)
             return liquidTinted(texture(bgTex, safeUV));
 
-        minDimDp    = min(liquidSdfRect.z, liquidSdfRect.w) / dpScale;
-        gRaw        = length(dist.ba) > 1e-4 ? normalize(dist.ba) : vec2(0.0);
-        vec2 halfSz = 0.5 * liquidSdfRect.zw;
-        g           = liquidOvalizeNormal(gRaw, gl_FragCoord.xy - (liquidSdfRect.xy + halfSz), halfSz, ovalInit);
+        minDimDp = min(liquidSdfRect.z, liquidSdfRect.w) / dpScale;
+        gRaw     = length(dist.ba) > 1e-4 ? normalize(dist.ba) : vec2(0.0);
+        ovalExt  = liquidSdfRect;
     } else if (blurShapeCount > 0) {
-        int   bestIdx = preBestIdx;
-        float minSd   = preMinSd;
-        if (!hasPreShape) {
-            bestIdx = -1;
-            minSd   = 1e9;
-            for (int i = 0; i < 24; ++i) {
-                if (i >= blurShapeCount)
-                    break;
-                vec4 ext = blurShapeExtents[i];
-                if (ext.z <= 0.0 || ext.w <= 0.0 || blurShapeParams[i].y <= 1e-4)
-                    continue;
-                float sd = blurShapeSdf(ext, blurShapeParams[i].x, gl_FragCoord.xy);
-                if (sd < minSd) {
-                    minSd   = sd;
-                    bestIdx = i;
-                }
-            }
-        }
-        if (bestIdx < 0 || minSd > 1.25)
+        int shapeState = liquidResolveBlurShape(hasPreShape, preBestIdx, preMinSd, preBestGrad,
+                                                dpScale, strength, isControl, isClear,
+                                                depthPx, gRaw, ovalExt, minDimDp);
+        if (shapeState == 0)
             return liquidTinted(texture(bgTex, safeUV));
-
-        vec4 ext = blurShapeExtents[bestIdx];
-        vec4 r4  = vec4(blurShapeParams[bestIdx].x);
-        minDimDp = min(ext.z, ext.w) / dpScale;
-        if (strength <= 1e-4 || (-minSd) > earlyDp * dpScale)
+        if (shapeState == 1)
             return liquidFlatInterior(bgTex, safeUV);
-
-        liquidRoundedRectSdf(ext, r4, gl_FragCoord.xy, 0.001, ovalInit, depthPx, gRaw, g);
-        hasAnalytic   = true;
-        analyticExt   = ext;
-        analyticRadii = r4;
     } else if (liquidShapeExtent.z > 0.0 && liquidShapeExtent.w > 0.0) {
         minDimDp = min(liquidShapeExtent.z, liquidShapeExtent.w) / dpScale;
-        liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, 0.0, ovalInit, depthPx, gRaw, g);
+        liquidRoundedRectSdf(liquidShapeExtent, liquidShapeRadius, gl_FragCoord.xy, 0.0, depthPx, gRaw);
         if (depthPx <= 0.0)
             return liquidTinted(texture(bgTex, safeUV));
-        hasAnalytic   = true;
-        analyticExt   = liquidShapeExtent;
-        analyticRadii = liquidShapeRadius;
+        ovalExt = liquidShapeExtent;
     } else {
         return liquidTinted(texture(bgTex, safeUV));
     }
-
-    float depthDp = depthPx / dpScale;
-    if (strength <= 1e-4 || depthDp > earlyDp)
-        return liquidFlatInterior(bgTex, safeUV);
+#endif
 
     LiquidOpticalParams p = liquidResolveParams(minDimDp, strength);
+
+    float depthDp = depthPx / dpScale;
+    if (strength <= 1e-4 || depthDp > p.earlyDp)
+        return liquidFlatInterior(bgTex, safeUV);
 
     float dSigned  = -depthDp;
     float sizeFrac = clamp(minDimDp / 200.0, 0.14, 1.0);
     float sInDp    = liquidQc(depthDp, p.innerAmtDp, p.innerHeightDp);
-    float sOutDp   = liquidQc(depthDp, p.outerAmtDp, p.outerHeightDp);
-    float lensWall = clamp(1.0 - depthDp / max(p.innerHeightDp, 1.0), 0.0, 1.0);
-    float sharpMix = clamp(pow(lensWall, 2.2) * p.maxSharp * strength, 0.0, 0.65);
+    bool  needOval = (abs(sInDp) >= 0.01) || (p.refOpacity > 1e-4 && depthDp < -p.refDist0) || (!p.isControl && !p.isClear);
+    vec2  g        = gRaw;
+    if (needOval) {
+        vec2 halfSz = 0.5 * ovalExt.zw;
+        g           = liquidOvalizeNormal(gRaw, gl_FragCoord.xy - (ovalExt.xy + halfSz), halfSz, ovalInit);
+    }
+
+    float effDisp  = p.isControl ? 0.0 : clamp(liquidDispersion, 0.0, 0.5);
+    float sharpMix = 0.0;
+    float disperse = 0.0;
+    if ((hasSharpTex || effDisp > 1e-4) && depthDp < p.innerHeightDp) {
+        float lensWall = clamp(1.0 - depthDp / max(p.innerHeightDp, 1.0), 0.0, 1.0);
+        if (lensWall > 1e-4) {
+            if (hasSharpTex)
+                sharpMix = clamp(pow(lensWall, 2.2) * p.maxSharp * strength, 0.0, 0.65);
+            if (effDisp > 1e-4)
+                disperse = effDisp * strength * pow(lensWall, 1.8);
+        }
+    }
 
     vec2  dispInPx = g * (sInDp * dpScale);
-    float disperse = (p.isControl ? 0.0 : clamp(liquidDispersion, 0.0, 0.5)) * strength * pow(lensWall, 1.8);
     vec3  innerRgb;
     float outAlpha;
+    bool  sampledSafeUV = false;
     if (abs(sInDp) < 0.01) {
-        vec4 c   = texture(bgTex, safeUV);
-        innerRgb = liquidUnpremul(c);
-        outAlpha = c.a;
+        vec4 c        = texture(bgTex, safeUV);
+        innerRgb      = liquidUnpremul(c);
+        outAlpha      = c.a;
+        sampledSafeUV = true;
     } else if (disperse <= 1e-3 || dot(dispInPx, dispInPx) < 0.25) {
         vec4 c   = liquidSampleDual(bgTex, sharpBgTex, liquidRefractedUV(baseUV, dispInPx, dx, dy, uvMin, uvMax), sharpMix);
         innerRgb = liquidUnpremul(c);
@@ -442,15 +474,16 @@ vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseU
         outAlpha      = s2.a;
     }
 
-    if (p.blurFillDarken > 1e-4) {
+    if (p.blurFillDarken > 1e-4 && !sampledSafeUV) {
         vec3 bfRgb = liquidUnpremul(texture(bgTex, safeUV));
         innerRgb   = mix(innerRgb, min(innerRgb, bfRgb), p.blurFillDarken * strength);
     }
 
     vec3 refracted = innerRgb;
-    if (p.refOpacity > 1e-4 && depthDp < p.outerHeightDp + 2.5) {
+    if (p.refOpacity > 1e-4 && depthDp < -p.refDist0) {
         float refMix = clamp((dSigned - p.refDist0) / max(p.refDist1 - p.refDist0, 1e-4), 0.0, 1.0) * p.refOpacity * strength;
         if (refMix > 1e-3) {
+            float sOutDp   = liquidQc(depthDp, p.outerAmtDp, p.outerHeightDp);
             vec2 dispOutPx = g * (sOutDp * dpScale);
             vec4 cOut      = liquidSampleDual(bgTex, sharpBgTex, liquidRefractedUV(baseUV, dispOutPx, dx, dy, uvMin, uvMax), min(sharpMix * 1.15, 0.70));
             refracted      = mix(innerRgb, liquidUnpremul(cOut), refMix);
@@ -470,25 +503,22 @@ vec4 liquidEffectDualWithShape(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseU
             vec3  bleedRgb  = liquidYccComposite(liquidUnpremul(cBleed), 0.75, 0.125, 1.10, vec4(0.0));
             float faceLuma  = clamp(dot(col, vec3(0.2125, 0.7154, 0.0721)), 0.0, 1.0);
             float bleedTerm = liquidDark > 0.5 ? (1.0 - faceLuma) : faceLuma;
-            float bleedW    = pow(bleedTerm * bleedTerm, 2.0) * 0.24 * bleedEnv * strength;
+            float bt2       = bleedTerm * bleedTerm;
+            float bleedW    = (bt2 * bt2) * 0.24 * bleedEnv * strength;
             col             = mix(col, bleedRgb, clamp(bleedW, 0.0, 0.45));
         }
     }
 
-    col = liquidApplyRingShadow(col, hasAnalytic, analyticExt, analyticRadii, gRaw, depthDp, dpScale, strength, p);
+    col = liquidApplyRingShadow(col, gRaw, depthDp, strength, p);
     col = liquidApplyKeyFillRim(col, gRaw, depthDp, dpScale, pxScale, strength, p);
     col = liquidApplyGrain(col);
     return vec4(max(col, 0.0) * outAlpha, outAlpha);
 }
 
-vec4 liquidEffectWithShape(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy, bool hasPreShape, int preBestIdx, float preMinSd) {
-    return liquidEffectDualWithShape(bgTex, bgTex, baseUV, dx, dy, hasPreShape, preBestIdx, preMinSd);
+vec4 liquidEffectWithShape(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy, bool hasPreShape, int preBestIdx, float preMinSd, vec2 preBestGrad) {
+    return liquidEffectDualWithShape(bgTex, bgTex, false, baseUV, dx, dy, hasPreShape, preBestIdx, preMinSd, preBestGrad);
 }
 
 vec4 liquidEffectDual(sampler2D bgTex, sampler2D sharpBgTex, vec2 baseUV, vec2 dx, vec2 dy) {
-    return liquidEffectDualWithShape(bgTex, sharpBgTex, baseUV, dx, dy, false, -1, 1e9);
-}
-
-vec4 liquidEffect(sampler2D bgTex, vec2 baseUV, vec2 dx, vec2 dy) {
-    return liquidEffectDualWithShape(bgTex, bgTex, baseUV, dx, dy, false, -1, 1e9);
+    return liquidEffectDualWithShape(bgTex, sharpBgTex, true, baseUV, dx, dy, false, -1, 1e9, vec2(0.0));
 }

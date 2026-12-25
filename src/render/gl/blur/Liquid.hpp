@@ -50,7 +50,7 @@ namespace Render::GL {
     bool               shouldReleaseLiquidScratch(uint32_t idleFrames, bool liquidEnabled);
     void               releaseLiquidScratchFBs(CHyprOpenGLImpl& impl);
     void               tickLiquidScratchIdle(CHyprOpenGLImpl& impl);
-    int                uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape> shapes, CBox* outBounds = nullptr);
+    int                uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape> shapes, CBox* outBounds = nullptr, Vector2D shapeBlend = {});
 
     bool buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cache, SP<ITexture> surfaceTex, const CBox& box, float maxDistance, float alphaThreshold, float coverageAlpha,
                             uint64_t commitRev, const std::array<float, 4>& liquidKey = {0.F, 0.F, 0.F, 0.F}, float minStep = 0.F, const CBox& surfaceBox = {},

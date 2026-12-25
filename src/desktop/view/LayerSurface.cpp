@@ -345,7 +345,8 @@ void CLayerSurface::onUnmap() {
 }
 
 namespace {
-    constexpr double INPUT_DAMAGE_PAD = 96.0;
+    constexpr double INPUT_DAMAGE_PAD        = 96.0;
+    constexpr double INPUT_DAMAGE_PAD_SHAPES = 36.0;
 
     void             accumulateLiquidDamage(Render::SLiquidMaskCache& cache, const SSurfaceState& cur) {
         if (cur.size.x <= 0 || cur.size.y <= 0 || cur.transform != WL_OUTPUT_TRANSFORM_NORMAL || cur.viewport.hasSource || cur.viewport.hasDestination || cur.scale <= 0) {
@@ -395,7 +396,9 @@ std::optional<CBox> CLayerSurface::computeInputDamageBox(const CBox& geom) const
         return m_lastCommitDamageBox;
 
     CRegion roi = surf.input;
-    roi.expand(INPUT_DAMAGE_PAD);
+    const bool isShapesMode = m_wlSurface && m_wlSurface->m_backdrop.active && m_wlSurface->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_SHAPES &&
+        !m_wlSurface->m_backdrop.shapes.empty();
+    roi.expand(isShapesMode ? INPUT_DAMAGE_PAD_SHAPES : INPUT_DAMAGE_PAD);
     roi.intersect(0, 0, surf.size.x, surf.size.y);
 
     CBox box = roi.getExtents();

@@ -81,6 +81,7 @@ namespace Render::GL {
             float    samplePad             = 0.F;
             bool     rawBackdrop           = false;
             bool     requiresPreparedInput = false;
+            bool     requiresRawSharpInput = false;
             bool     skipCM                = true;
             bool     skipPrepare           = false;
             bool     fusedPrepareInFinish  = false;
@@ -110,9 +111,9 @@ namespace Render::GL {
         SP<CGLFramebuffer>       runPreparePass(CRenderContext& ctx, const SBlurParams& params, const SP<CGLFramebuffer>& source, const CRegion& workingDamage,
                                                 const Mat3x3& glMatrix);
         SP<CGLFramebuffer>       runFinishPass(CRenderContext& ctx, const SBlurParams& params, const SBlurMaterialContext& materialContext,
-                                               const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB, const SP<CGLFramebuffer>& outputFB,
-                                               const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox, const Mat3x3& glMatrix,
-                                               bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache, size_t slotIndex, uint64_t cacheKey);
+                                               const SP<CGLFramebuffer>& source, const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB,
+                                               const SP<CGLFramebuffer>& outputFB, const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox,
+                                               const Mat3x3& glMatrix, bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache, size_t slotIndex, uint64_t cacheKey);
         float                    kawaseRadius(const CRenderContext& ctx) const;
         float                    damageRadius() const;
         float                    damageRadius(const CRenderContext& ctx) const;

@@ -200,9 +200,11 @@ void Render::GL::tickLiquidScratchIdle(CHyprOpenGLImpl& impl) {
         releaseLiquidScratchFBs(impl);
 }
 
-int Render::GL::uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape> shapes, CBox* outBounds) {
+int Render::GL::uploadBlurShapes(WP<CShader> shader, std::span<const SBlurShape> shapes, CBox* outBounds, Vector2D shapeBlend) {
     const int shapeCount = sc<int>(std::min(shapes.size(), MAX_BLUR_SHAPES));
     shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, shapeCount);
+    shader->setUniformFloat2(SHADER_BLUR_SHAPE_BLEND, shapeCount >= 2 ? sc<float>(std::max(0.0, shapeBlend.x)) : 0.F,
+                             shapeCount >= 2 ? sc<float>(std::max(0.0, shapeBlend.y)) : 0.F);
     if (shapeCount <= 0)
         return 0;
 
@@ -718,7 +720,8 @@ eBlurType CLiquidBlurMaterial::type() const noexcept {
 SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
     return {
         .finishFragment = SH_FRAG_LIQUIDFINISH,
-        .preparedInput  = true,
+        .preparedInput  = false,
+        .rawSharpInput  = (m_style == eLiquidStyle::CLEAR),
         .liveBlur       = true,
         .rawBackdrop    = true,
     };
@@ -808,7 +811,9 @@ namespace {
         return {out.monitor > 0.0F ? out.monitor : 1.0F, out.dispersion > 0.0F ? out.dispersion : 1.0F, out.pixel > 0.0F ? out.pixel : 1.0F};
     }
 
-    // Worst-case refraction/bleed sampling reach in physical pixels matching liquidEffect.glsl.
+    // Refraction/bleed sampling reach in physical pixels matching liquidEffect.glsl.
+    // Must cover inward lens reach for all styles (80 dp for CONTROL, 64 dp * (1 + effDisp) for REGULAR/CLEAR)
+    // so partial-rim damage never samples outside freshly blurred bgTex or rawSharpInput.
     float liquidOpticalSampleRadius(eLiquidStyle style, float strength, float dispersion, float pxScale) noexcept {
         const float effStrength = std::clamp(strength, 0.0F, 1.0F);
         if (effStrength <= 0.0F)
@@ -830,12 +835,14 @@ int64_t CLiquidBlurMaterial::blurPasses(const CRenderContext& ctx, int64_t /*pas
 
 float CLiquidBlurMaterial::blurSize(int64_t /*size*/, float strength) const {
     const float radius = liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * maxActiveLiquidScales().monitor;
-    return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
+    // Keep the Kawase pyramid radius stable across fade animations so backdrop cache stays hot;
+    // optical strength and backdrop alpha already cross-fade smoothly in liquidEffect/surface.frag.
+    return liquidBlurSize(radius, liquidBlurPasses(radius), strength > 0.0F ? 1.0F : 0.0F);
 }
 
 float CLiquidBlurMaterial::blurSize(const CRenderContext& ctx, int64_t /*size*/, float strength) const {
     const float radius = liquidStyleBlurRadius(readLiquidConfig().blur, m_style) * liquidScalesFor(ctx).monitor;
-    return liquidBlurSize(radius, liquidBlurPasses(radius), strength);
+    return liquidBlurSize(radius, liquidBlurPasses(radius), strength > 0.0F ? 1.0F : 0.0F);
 }
 
 int64_t CLiquidBlurMaterial::blurSizeForDamage(int64_t /*size*/) const {
@@ -883,8 +890,14 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
     float sdfStep = cfg.sdfStep;
     if (sdfStep < 1.0F) {
         const auto  autoGeom = computeLiquidSdfGeometry(context.blurContext.liquidBox, 0.0F);
-        const float minAuto  = (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) ? std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)) : 2.0F;
-        sdfStep              = std::max(autoGeom.texelPx, minAuto);
+        const float scaleMin = (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) ? std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)) : 2.0F;
+        // Detect active compositor motion OR consecutive client-side animation commits (e.g. Spotlight metaball morph)
+        // so JFA uses 3 px texels (2.25x fewer texels + 1 fewer JFA pass) with 9-tap Gaussian smoothing.
+        const auto& cache          = *context.blurContext.liquidMaskCache;
+        const bool  clientAnimComm = cache.valid && cache.commitRevision > 0 && context.blurContext.liquidCommitRev > cache.commitRevision &&
+            (context.blurContext.liquidCommitRev - cache.commitRevision) <= 2;
+        const float minAuto = (ctx.m_blurAdaptiveMotion || clientAnimComm) ? std::max(scaleMin, 3.0F) : scaleMin;
+        sdfStep             = std::max(autoGeom.texelPx, minAuto);
     }
 
     const CRegion* visReg = context.blurContext.liquidVisibleRegion ? context.blurContext.liquidVisibleRegion : &context.outputDamage;
@@ -975,6 +988,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
 
     if (!hasSdf && !hasShapes && !hasShape) {
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
+        shader->setUniformFloat2(SHADER_BLUR_SHAPE_BLEND, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
@@ -986,6 +1000,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     CBox shapeRect;
     if (hasSdf) {
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
+        shader->setUniformFloat2(SHADER_BLUR_SHAPE_BLEND, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, sc<float>(cache->sdfRect.x), sc<float>(cache->sdfRect.y), sc<float>(cache->sdfRect.w), sc<float>(cache->sdfRect.h));
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
@@ -997,7 +1012,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
 
         shapeRect = cache->renderBox;
     } else if (hasShapes) {
-        uploadBlurShapes(shader, context.blurContext.blurShapes, &shapeRect);
+        uploadBlurShapes(shader, context.blurContext.blurShapes, &shapeRect, context.blurContext.blurShapeBlend);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, 0.0F, 0.0F, 0.0F, 0.0F);
@@ -1005,6 +1020,7 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
         const auto& sh    = *context.blurContext.shape;
         const auto  radii = sh.radius.clamped(sh.box.size());
         shader->setUniformInt(SHADER_BLUR_SHAPE_COUNT, 0);
+        shader->setUniformFloat2(SHADER_BLUR_SHAPE_BLEND, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SDF_RECT, 0.0F, 0.0F, 0.0F, 0.0F);
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_EXTENT, sc<float>(sh.box.x), sc<float>(sh.box.y), sc<float>(sh.box.width), sc<float>(sh.box.height));
         shader->setUniformFloat4(SHADER_LIQUID_SHAPE_RADIUS, radii.topLeft, radii.topRight, radii.bottomRight, radii.bottomLeft);
@@ -1017,23 +1033,23 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     const float bezelPx   = std::max(cfg.bezelWidth * bezelScale * sizeScale * scales.monitor, 1.0F);
 
     if (effStrength > 0.0F && cfg.rim > 0.0F && ctx.m_data.pMonitor && ctx.m_mode == RENDER_MODE_NORMAL && !ctx.readOnlyEffects() && shapeRect.width > 0.0 &&
-        shapeRect.height > 0.0) {
+        shapeRect.height > 0.0 && !g_liquidMaterials.empty()) {
+        // Record once into the primary material listener (avoids 3x duplicate mouse-move damage across REGULAR/CLEAR/CONTROL).
+        // Pointer rim + directional highlight shoulder decay to 0 beyond 12 dp from the outer edge.
+        const float dpScale    = std::max(scales.pixel * 1.5F, 0.5F);
+        const float rimInsetPx = std::ceil(12.0F * dpScale);
+        auto*       primaryMat = g_liquidMaterials.front();
         if (hasShapes) {
             const size_t shapeCount = std::min(context.blurContext.blurShapes.size(), MAX_BLUR_SHAPES);
             for (size_t i = 0; i < shapeCount; ++i) {
                 const auto& sh = context.blurContext.blurShapes[i];
                 if (sh.box.width <= 0.0 || sh.box.height <= 0.0 || sh.alpha <= 1e-4F)
                     continue;
-                const float shBezel = std::max(cfg.bezelWidth * bezelScale * liquidSizeScale(sh.box, scales.pixel) * scales.monitor, 1.0F);
-                const float insetPx = std::ceil(shBezel + 4.0F * scales.pixel);
-                for (const auto* mat : g_liquidMaterials)
-                    mat->recordRecentBox(ctx.m_data.pMonitor, sh.box, insetPx);
+                primaryMat->recordRecentBox(ctx.m_data.pMonitor, sh.box, rimInsetPx);
             }
         } else {
             // Analytical single rounded rect has a flat interior; arbitrary key-color SDF masks do not.
-            const float insetPx = hasShape ? std::ceil(bezelPx + 4.0F * scales.pixel) : 0.F;
-            for (const auto* mat : g_liquidMaterials)
-                mat->recordRecentBox(ctx.m_data.pMonitor, shapeRect, insetPx);
+            primaryMat->recordRecentBox(ctx.m_data.pMonitor, shapeRect, hasShape ? rimInsetPx : 0.F);
         }
     }
 
