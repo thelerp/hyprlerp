@@ -398,6 +398,8 @@ void CShader::getUniformLocations() {
         {"blurShapeCount", SHADER_BLUR_SHAPE_COUNT},
         {"blurShapeExtents", SHADER_BLUR_SHAPE_EXTENTS},
         {"blurShapeParams", SHADER_BLUR_SHAPE_PARAMS},
+        {"blurShapeBlend", SHADER_BLUR_SHAPE_BLEND},
+        {"liquidSharpTex", SHADER_LIQUID_SHARP_TEX},
         {"liquidBezel", SHADER_LIQUID_BEZEL},
         {"liquidThickness", SHADER_LIQUID_THICKNESS},
         {"liquidDispersion", SHADER_LIQUID_DISPERSION},

@@ -48,9 +48,9 @@ namespace Render::BlurPolicy {
 
     // Maps surface-local blur shapes from srcBox into dstBox (optionally applying renderModif),
     // appending transformed shapes into outShapes (if non-null, capped at MAX_BLUR_SHAPES) and
-    // returning the 2px-padded union clipped to clipBounds.
+    // returning the 2px-padded union clipped to clipBounds (including smooth-union bridge when blended).
     [[nodiscard]] CRegion mapBlurShapes(std::span<const SBlurShape> srcShapes, const CBox& srcBox, const CBox& dstBox, const CBox& clipBounds, SRenderModifData* renderModif,
-                                        std::vector<SBlurShape>* outShapes);
+                                        std::vector<SBlurShape>* outShapes, Vector2D srcShapeBlend = {}, Vector2D* outShapeBlend = nullptr);
 
     // Computes the inverted opaque (non-opaque / transparent) region of surface mapped from srcBox into dstBox.
     // Returns an empty region if the entire srcBox is opaque.

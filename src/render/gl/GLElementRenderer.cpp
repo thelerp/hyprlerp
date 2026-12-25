@@ -138,7 +138,9 @@ void CGLElementRenderer::draw(CRenderContext& ctx, WP<CTexPassElement> element, 
             .blurVariant                 = m_data.blurVariant,
             .liquidMaskCache             = m_data.liquidMaskCache,
             .liquidDirectShape           = m_data.liquidDirectShape,
+            .liquidSharpBG               = m_data.liquidSharpBG,
             .blurShapes                  = BLUR_SHAPES_ACTIVE ? std::span<const SBlurShape>{m_data.blurShapesRender} : std::span<const SBlurShape>{},
+            .blurShapeBlend              = BLUR_SHAPES_ACTIVE ? m_data.blurShapeBlendRender : Vector2D{},
         });
 
     if (opaqueDraw && prevBlend)

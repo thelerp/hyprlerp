@@ -234,7 +234,7 @@ CProtocolManager::CProtocolManager() {
     PROTO::xdgForeignExporter  = makeUnique<CXDGForeignExporterProtocolV2>(&zxdg_exporter_v2_interface, 1, "XDGForeignExporter");
     PROTO::xdgForeignImporter  = makeUnique<CXDGForeignImporterProtocolV2>(&zxdg_importer_v2_interface, 1, "XDGForeignImporter");
     PROTO::backgroundEffect    = makeUnique<CBackgroundEffectProtocol>(&ext_background_effect_manager_v1_interface, 1, "BackgroundEffect");
-    PROTO::lerpBlur            = makeUnique<CLerpBlurProtocol>(&lerp_blur_manager_v1_interface, 1, "LerpBlur");
+    PROTO::lerpBlur            = makeUnique<CLerpBlurProtocol>(&lerp_blur_manager_v1_interface, 2, "LerpBlur");
     PROTO::sessionManagement   = makeUnique<CXDGSessionManagementProtocol>(&xdg_session_manager_v1_interface, 1, "XDGSessionManagement");
 
     if (*PENABLECT)

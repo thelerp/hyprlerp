@@ -22,7 +22,7 @@
     THE SOFTWARE.
   </copyright>
 
-  <interface name="lerp_blur_manager_v1" version="1">
+  <interface name="lerp_blur_manager_v1" version="2">
     <description summary="compositor-managed surface blur manager">
       Allows any Wayland client (windows, layer surfaces, popups, or
       subsurfaces) to request a compositor-rendered blur variant on a
@@ -52,7 +52,7 @@
     </request>
   </interface>
 
-  <interface name="lerp_blur_surface_v1" version="1">
+  <interface name="lerp_blur_surface_v1" version="2">
     <description summary="per-surface blur material state">
       Double-buffered blur state attached to a wl_surface. Changes take effect
       on the next wl_surface.commit. The compositor retains global
@@ -176,6 +176,23 @@
       <arg name="right" type="uint"/>
       <arg name="bottom" type="uint"/>
       <arg name="left" type="uint"/>
+    </request>
+
+    <request name="set_shape_blend" since="2">
+      <description summary="set polynomial smooth-union blend radii for analytical shapes">
+        Configures polynomial smooth-union (metaball) blending between analytical
+        shapes added via add_shape.
+
+        primary_k blends shape 0 against the union of shapes 1..N-1.
+        group_k blends shapes 1..N-1 together.
+        Blending assumes shapes 1..N-1 are arranged in a horizontal row aligned
+        with shape 0; the resulting union is clamped vertically to shape 0's
+        height.
+        When both are 0 (the default), shapes combine with a sharp union.
+        Double-buffered; takes effect on the next wl_surface.commit.
+      </description>
+      <arg name="primary_k" type="fixed"/>
+      <arg name="group_k" type="fixed"/>
     </request>
   </interface>
 </protocol>

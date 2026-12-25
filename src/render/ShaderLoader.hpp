@@ -27,6 +27,7 @@ namespace Render {
         SH_FEAT_BLUR_MATTE        = (1 << 12), // condition: transformed-window blur matte
         SH_FEAT_BLUR_PROPORTIONAL = (1 << 14), // condition: decoration:blur:proportional
         SH_FEAT_EXTERNAL          = (1 << 15), // samplerExternalOES texture sampling; condition: TEXTURE_EXTERNAL
+        SH_FEAT_BLUR_SHAPE_SINGLE = (1 << 16), // hyprlerp: compile-time single analytical blurShape specialization (zero loops / SIMD16)
 
         // hyprlerp (high bit range reserved to avoid upstream collisions)
         SH_FEAT_LIQUID_KEY    = (1u << 21), // condition: liquid key color unblending active
@@ -38,6 +39,7 @@ namespace Render {
         SH_FEAT_GENIE_BLUR    = (1u << 27), // condition: single-pass directional Genie motion blur directly in surface.frag
         SH_FEAT_GRADIENT      = (1u << 28), // condition: multi-stop or animated gradient shadow/border
         SH_FEAT_GENIE_WARP    = (1u << 29), // condition: exact per-pixel analytic Genie funnel UV mapping (zero affine trapezoid Z-distortion)
+        SH_FEAT_LIQUID_SHARP  = (1u << 30), // condition: fused single-pass Liquid Glass with blitted sharp backdrop texture (BLUR_LIQUID_CLEAR)
 
         // uniforms: targetPrimariesXYZ; condition: SH_FEAT_TONEMAP || SH_FEAT_SDR_MOD
     };

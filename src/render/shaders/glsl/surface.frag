@@ -12,6 +12,10 @@
 #define USE_LIQUID_KEY 0
 #endif
 
+#ifndef USE_LIQUID_SHARP
+#define USE_LIQUID_SHARP 0
+#endif
+
 #if USE_EXTERNAL
 #extension GL_OES_EGL_image_external_essl3 : require
 #endif
@@ -30,6 +34,9 @@ uniform sampler2D blurredBG;
 uniform float     blurAlpha;
 #include "blurShapes.glsl"
 #if USE_LIQUID_FINISH
+#if USE_LIQUID_SHARP
+uniform sampler2D liquidSharpTex;
+#endif
 #include "liquidEffect.glsl"
 #endif
 #endif
@@ -259,18 +266,19 @@ void main() {
     bool  hasBlurShapes = blurShapeCount > 0;
     int   bestShapeIdx  = -1;
     float minShapeSd    = 1e9;
+    vec2  bestShapeGrad = vec2(0.0);
     float shapeCoverage = 1.0;
     bool  hasPreShape   = false;
     if (hasBlurShapes) {
 #if !USE_MIRROR
         if (pixColor.a < 0.9999) {
-            shapeCoverage = blurShapeCoverageAndBest(gl_FragCoord.xy, bestShapeIdx, minShapeSd);
+            shapeCoverage = blurShapeCoverageAndBestGrad(gl_FragCoord.xy, bestShapeIdx, minShapeSd, bestShapeGrad);
             hasPreShape   = true;
         } else {
             shapeCoverage = 0.0;
         }
 #else
-        shapeCoverage = blurShapeCoverageAndBest(gl_FragCoord.xy, bestShapeIdx, minShapeSd);
+        shapeCoverage = blurShapeCoverageAndBestGrad(gl_FragCoord.xy, bestShapeIdx, minShapeSd, bestShapeGrad);
         hasPreShape   = true;
 #endif
     }
@@ -339,7 +347,11 @@ void main() {
     float pixBlurBgAlpha  = (1.0 - pixColor.a) * pixBlurAlphaMask * blurredPixAlpha;
 #if USE_LIQUID_FINISH
     if (pixBlurBgAlpha > 1e-4) {
-        cachedLiquidCol = liquidEffectWithShape(blurredBG, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd);
+#if USE_LIQUID_SHARP
+        cachedLiquidCol = liquidEffectDualWithShape(blurredBG, liquidSharpTex, true, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd, bestShapeGrad);
+#else
+        cachedLiquidCol = liquidEffectWithShape(blurredBG, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd, bestShapeGrad);
+#endif
         hasCachedLiquid = true;
         pixColor += cachedLiquidCol * pixBlurBgAlpha;
     }
@@ -421,7 +433,13 @@ void main() {
         float mirrorBlurBgAlpha  = (1.0 - mirrorColor.a) * mirrorBlurAlphaMask * blurredMirrorAlpha;
 #if USE_LIQUID_FINISH
         if (mirrorBlurBgAlpha > 1e-4) {
-            vec4 blurredMirrorColor = hasCachedLiquid ? cachedLiquidCol : liquidEffectWithShape(blurredBG, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd);
+#if USE_LIQUID_SHARP
+            vec4 blurredMirrorColor = hasCachedLiquid
+                ? cachedLiquidCol
+                : liquidEffectDualWithShape(blurredBG, liquidSharpTex, true, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd, bestShapeGrad);
+#else
+            vec4 blurredMirrorColor = hasCachedLiquid ? cachedLiquidCol : liquidEffectWithShape(blurredBG, liquidUV, liquidDx, liquidDy, hasPreShape, bestShapeIdx, minShapeSd, bestShapeGrad);
+#endif
             mirrorColor += blurredMirrorColor * mirrorBlurBgAlpha;
         }
 #else

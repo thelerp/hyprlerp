@@ -1392,8 +1392,11 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         return WORK_BUFFER_IMAGE_DESCRIPTION;
     }();
 
-    if (data.blur && data.blurredBG && (*PBLEND || data.forceBlurBlend))
+    if (data.blur && data.blurredBG && (*PBLEND || data.forceBlurBlend)) {
         shaderFeatures |= SH_FEAT_BLUR;
+        if (data.blurShapes.size() == 1 && data.blurShapeBlend.x <= 1e-4 && data.blurShapeBlend.y <= 1e-4)
+            shaderFeatures |= SH_FEAT_BLUR_SHAPE_SINGLE;
+    }
 
     if (data.blur && data.blurredBG && data.blurAlphaMatte && (*PBLEND || data.forceBlurBlend))
         shaderFeatures |= SH_FEAT_BLUR_MATTE;
@@ -1418,8 +1421,11 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     if (data.discardActive)
         shaderFeatures |= SH_FEAT_DISCARD;
 
-    if (data.liquidDirect && (shaderFeatures & SH_FEAT_BLUR) && !(shaderFeatures & (SH_FEAT_BLUR_MATTE | SH_FEAT_BLUR_MASK | SH_FEAT_MOTION_BLUR)))
+    if (data.liquidDirect && (shaderFeatures & SH_FEAT_BLUR) && !(shaderFeatures & (SH_FEAT_BLUR_MATTE | SH_FEAT_BLUR_MASK | SH_FEAT_MOTION_BLUR))) {
         shaderFeatures |= SH_FEAT_LIQUID_FINISH;
+        if (data.liquidSharpBG && data.liquidSharpBG->ok())
+            shaderFeatures |= SH_FEAT_LIQUID_SHARP;
+    }
 
     const bool EXPLICIT_SCENE = ctx.sceneResources() && ctx.sceneResources()->bufferDescription().has_value();
     bool       skipCM         = !*PENABLECM || !m_cmSupported           /* CM unsupported or disabled */
@@ -1529,7 +1535,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shader->setUniformFloat2(SHADER_UV_SIZE, uvSize.x, uvSize.y);
 
         if (!(shaderFeatures & SH_FEAT_LIQUID_FINISH))
-            uploadBlurShapes(shader, data.blurShapes);
+            uploadBlurShapes(shader, data.blurShapes, nullptr, data.blurShapeBlend);
 
         setActiveTexture(GL_TEXTURE0 + 1);
         data.blurredBG->bind();
@@ -1543,8 +1549,15 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         bctx.liquidMaskCache = data.liquidMaskCache;
         bctx.shape           = data.liquidDirectShape;
         bctx.blurShapes      = data.blurShapes;
+        bctx.blurShapeBlend  = data.blurShapeBlend;
         const SBlurMaterialContext mctx{.blurContext = bctx, .outputDamage = ctx.m_data.damage, .strength = data.liquidDirectStrength};
         Render::GL::bindLiquidFinish(*this, ctx, shader, mctx, 2);
+        if (shaderFeatures & SH_FEAT_LIQUID_SHARP) {
+            shader->setUniformInt(SHADER_LIQUID_SHARP_TEX, 3);
+            setActiveTexture(GL_TEXTURE0 + 3);
+            data.liquidSharpBG->bind();
+            setActiveTexture(GL_TEXTURE0);
+        }
     }
 
     if (shaderFeatures & SH_FEAT_BLUR_MATTE) {

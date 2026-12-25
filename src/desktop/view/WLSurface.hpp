@@ -118,6 +118,7 @@ namespace Desktop::View {
             uint64_t                         commitRev = 0;
             SP<Render::SLiquidMaskCache>     liquidMaskCache;
             std::vector<SBackdropShape>      shapes;
+            Vector2D                         shapeBlend     = {};
             bool                             hasCornerRadii = false;
             std::array<uint32_t, 4>          cornerRadii    = {};
             bool                             hasCsdPadding  = false;

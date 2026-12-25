@@ -197,7 +197,7 @@ CRegion CSurfacePassElement::liveBlurRegion(Render::CRenderContext& ctx) {
         if (m_data.blurShapes.empty() || !m_data.surface || m_data.surface->m_current.size.x <= 0 || m_data.surface->m_current.size.y <= 0)
             return {};
         const CBox srcBox = Render::BlurPolicy::surfaceSourceBox(m_data.surface, m_data.pWindow, m_data.mainSurface);
-        return Render::BlurPolicy::mapBlurShapes(m_data.blurShapes, srcBox, TEX_BOX, TEX_BOX, nullptr, nullptr);
+        return Render::BlurPolicy::mapBlurShapes(m_data.blurShapes, srcBox, TEX_BOX, TEX_BOX, nullptr, nullptr, m_data.blurShapeBlend);
     }
 
     // Clip blur_input_region layers to their padded input region so hidden/click-through areas don't break occlusion.

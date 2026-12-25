@@ -215,6 +215,20 @@ void CLerpBlurSurface::setResource(SP<CLerpBlurSurfaceV1> resource) {
         markPending();
     });
 
+    m_resource->setSetShapeBlend([this](CLerpBlurSurfaceV1*, wl_fixed_t primaryK, wl_fixed_t groupK) {
+        if UNLIKELY (!m_surface) {
+            m_resource->error(LERP_BLUR_SURFACE_V1_ERROR_SURFACE_DESTROYED, "set_shape_blend called for destroyed wl_surface");
+            return;
+        }
+
+        constexpr double MAX_BLEND_K = 128.0;
+        m_pendingShapeBlend          = {
+            std::clamp(wl_fixed_to_double(primaryK), 0.0, MAX_BLEND_K),
+            std::clamp(wl_fixed_to_double(groupK), 0.0, MAX_BLEND_K),
+        };
+        markPending();
+    });
+
     markPending();
 
     m_listeners.surfaceCommitted = m_surface->m_events.commit.listen([this] { applyCommitted(); });
@@ -302,12 +316,14 @@ void CLerpBlurSurface::applyCommitted() {
     const bool cornersChanged = bd.hasCornerRadii != m_current.hasCornerRadii || bd.cornerRadii != m_current.cornerRadii;
     const bool paddingChanged = bd.hasCsdPadding != m_current.hasCsdPadding || bd.csdPadding != m_current.csdPadding;
     const bool hintsChanged   = cornersChanged || paddingChanged;
-    const bool shapesChanged  = bd.shapes != nextShapes;
+    const bool blendChanged   = std::abs(bd.shapeBlend.x - m_pendingShapeBlend.x) > 1e-3 || std::abs(bd.shapeBlend.y - m_pendingShapeBlend.y) > 1e-3;
+    const bool shapesChanged  = bd.shapes != nextShapes || blendChanged;
 
     if (!propsChanged && !hintsChanged && !shapesChanged)
         return;
 
     const auto prevShapes = bd.shapes;
+    const auto prevBlend  = bd.shapeBlend;
 
     bd.active         = true;
     bd.disabled       = m_current.disabled;
@@ -319,6 +335,7 @@ void CLerpBlurSurface::applyCommitted() {
     bd.hasCsdPadding  = m_current.hasCsdPadding;
     bd.csdPadding     = m_current.csdPadding;
     bd.shapes         = std::move(nextShapes);
+    bd.shapeBlend     = m_pendingShapeBlend;
     bd.commitRev++;
 
     if (bd.mode == Render::eBlurMode::BLUR_MODE_LIQUID_KEY && !bd.disabled) {
@@ -362,14 +379,15 @@ void CLerpBlurSurface::applyCommitted() {
     if (!damagedWindow && Render::renderer()) {
         if (auto box = hlSurface->getSurfaceBoxGlobal(); box.has_value()) {
             if (!propsChanged && !hintsChanged && bd.mode == Render::eBlurMode::BLUR_MODE_SHAPES) {
-                CRegion dmg;
+                const double blendPad = std::max({prevBlend.x, prevBlend.y, bd.shapeBlend.x, bd.shapeBlend.y});
+                CRegion      dmg;
                 for (const auto& sh : prevShapes) {
-                    CBox b = sh.box.copy().translate(box->pos()).expand(48.0).intersection(*box);
+                    CBox b = sh.box.copy().translate(box->pos()).expand(48.0 + blendPad).intersection(*box);
                     if (b.width > 0.0 && b.height > 0.0)
                         dmg.add(b);
                 }
                 for (const auto& sh : bd.shapes) {
-                    CBox b = sh.box.copy().translate(box->pos()).expand(48.0).intersection(*box);
+                    CBox b = sh.box.copy().translate(box->pos()).expand(48.0 + blendPad).intersection(*box);
                     if (b.width > 0.0 && b.height > 0.0)
                         dmg.add(b);
                 }
@@ -395,6 +413,7 @@ void CLerpBlurSurface::destroy() {
     m_pendingMode           = Render::eBlurMode::BLUR_MODE_NORMAL;
     m_pendingStrength       = 1.F;
     m_pendingShapes.clear();
+    m_pendingShapeBlend     = {};
     m_pendingHasCornerRadii = false;
     m_pendingCornerRadii    = {};
     m_pendingHasCsdPadding  = false;

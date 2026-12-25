@@ -500,6 +500,7 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         elemData.blurShapes.reserve(bd.shapes.size());
         for (const auto& sh : bd.shapes)
             elemData.blurShapes.push_back(Render::SBlurShape{.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
+        elemData.blurShapeBlend = bd.shapeBlend;
         elemData.blurMask = 0.F;
         elemData.liquidMaskCache.reset();
         elemData.liquidCommitRev = 0;
@@ -1005,6 +1006,7 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
     renderdata.liquidCommitRev   = 0;
     renderdata.useBlurShapes     = false;
     renderdata.blurShapes.clear();
+    renderdata.blurShapeBlend = {};
 
     renderdata.squishOversized = false; // don't squish popups
     renderdata.dontRound       = true;

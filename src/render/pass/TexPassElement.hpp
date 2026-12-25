@@ -71,6 +71,7 @@ class CTexPassElement : public IPassElement {
         PHLWINDOWREF                      blurOwner;
 
         SP<Render::ITexture>              blurredBG;
+        SP<Render::ITexture>              liquidSharpBG;
         SP<Render::ITexture>              blurAlphaMatte;
         SMotionBlurData                   motionBlur;
         bool                              blurShapeInvalid = false;
@@ -87,6 +88,8 @@ class CTexPassElement : public IPassElement {
         bool                              useBlurShapes = false;
         std::vector<Render::SBlurShape>   blurShapes;
         std::vector<Render::SBlurShape>   blurShapesRender;
+        Vector2D                          blurShapeBlend       = {};
+        Vector2D                          blurShapeBlendRender = {};
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

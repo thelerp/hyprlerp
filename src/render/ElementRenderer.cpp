@@ -412,7 +412,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
         if (sparseLayerRegion.has_value()) {
             if (m_data.useBlurShapes && !m_data.blurShapes.empty() && m_data.surface && m_data.surface->m_current.size.x > 0 && m_data.surface->m_current.size.y > 0) {
                 const CBox srcBox = BlurPolicy::surfaceSourceBox(m_data.surface, m_data.pWindow, m_data.mainSurface);
-                sparseLayerRegion->add(BlurPolicy::mapBlurShapes(m_data.blurShapes, srcBox, windowBox, windowBox, nullptr, nullptr));
+                sparseLayerRegion->add(BlurPolicy::mapBlurShapes(m_data.blurShapes, srcBox, windowBox, windowBox, nullptr, nullptr, m_data.blurShapeBlend));
             }
             sparseLayerRegion->intersect(m_renderData.damage);
             if (sparseLayerRegion->empty()) {
@@ -496,6 +496,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
                             .liquidCommitRev       = m_data.liquidCommitRev,
                             .useBlurShapes         = m_data.useBlurShapes,
                             .blurShapes            = m_data.blurShapes,
+                            .blurShapeBlend        = m_data.blurShapeBlend,
                             .workspacePresentation = m_data.workspacePresentation,
                         }),
 
@@ -887,11 +888,12 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 liquidBox        = blurSurfaceBox;
             }
             std::vector<SBlurShape> transformedShapes;
+            Vector2D                transformedBlend = {};
             if (element->m_data.useBlurShapes) {
                 if (surface && surface->m_current.size.x > 0 && surface->m_current.size.y > 0) {
                     const CBox shapeSrcBox = BlurPolicy::surfaceSourceBox(surface);
-                    blurShapeSplitRegion =
-                        BlurPolicy::mapBlurShapes(element->m_data.blurShapes, shapeSrcBox, box, blurSurfaceBox, &m_renderData.renderModif, &transformedShapes);
+                    blurShapeSplitRegion   = BlurPolicy::mapBlurShapes(element->m_data.blurShapes, shapeSrcBox, box, blurSurfaceBox, &m_renderData.renderModif, &transformedShapes,
+                                                                       element->m_data.blurShapeBlend, &transformedBlend);
                     inverseOpaque.intersect(blurShapeSplitRegion);
                 } else {
                     inverseOpaque.clear();
@@ -909,33 +911,38 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 draw(ctx, element, damage);
                 return;
             }
-            const float BLUR_STRENGTH = BlurPolicy::resolveStrength(element->m_data.a, element->m_data.liquid, element->m_data.blurMask, element->m_data.blurStrength);
-            const bool  WANT_DIRECT_LIQ          = element->m_data.liquid && !element->m_data.blurAlphaMatte && !element->m_data.motionBlur.enabled;
-            bool        skippedFinish            = false;
-            blurredFB                            = Render::renderer()->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
-                                                                                           {
-                                                                                               .patternBox            = patternBox,
-                                                                                               .owner                 = element->m_data.blurOwner,
-                                                                                               .shape                 = shape,
-                                                                                               .blurShapes            = transformedShapes,
-                                                                                               .workspacePresentation = element->m_data.workspacePresentation,
-                                                                                               .blurVariant           = element->m_data.blurVariant,
-                                                                                               .liquid                = element->m_data.liquid,
-                                                                                               .liquidMaskCache       = element->m_data.liquidMaskCache,
-                                                                                               .liquidSurfaceTex      = element->m_data.tex,
-                                                                                               .liquidBox             = liquidBox,
-                                                                                               .liquidSurfaceBox      = liquidSurfaceBox,
-                                                                                               .liquidVisibleRegion   = &inverseOpaque,
-                                                                                               .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
-                                                                                               .liquidCommitRev       = element->m_data.liquidCommitRev,
-                                                                                               .skipFinish            = WANT_DIRECT_LIQ,
-                                                                                               .skippedFinishOut      = &skippedFinish,
-                                                                                           });
+            const float      BLUR_STRENGTH = BlurPolicy::resolveStrength(element->m_data.a, element->m_data.liquid, element->m_data.blurMask, element->m_data.blurStrength);
+            const bool       WANT_DIRECT_LIQ = element->m_data.liquid && !element->m_data.blurAlphaMatte && !element->m_data.motionBlur.enabled;
+            bool             skippedFinish   = false;
+            SP<IFramebuffer> sharpFB;
+            blurredFB = Render::renderer()->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
+                                                                {
+                                                                    .patternBox            = patternBox,
+                                                                    .owner                 = element->m_data.blurOwner,
+                                                                    .shape                 = shape,
+                                                                    .blurShapes            = transformedShapes,
+                                                                    .blurShapeBlend        = transformedBlend,
+                                                                    .workspacePresentation = element->m_data.workspacePresentation,
+                                                                    .blurVariant           = element->m_data.blurVariant,
+                                                                    .liquid                = element->m_data.liquid,
+                                                                    .liquidMaskCache       = element->m_data.liquidMaskCache,
+                                                                    .liquidSurfaceTex      = element->m_data.tex,
+                                                                    .liquidBox             = liquidBox,
+                                                                    .liquidSurfaceBox      = liquidSurfaceBox,
+                                                                    .liquidVisibleRegion   = &inverseOpaque,
+                                                                    .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
+                                                                    .liquidCommitRev       = element->m_data.liquidCommitRev,
+                                                                    .skipFinish            = WANT_DIRECT_LIQ,
+                                                                    .skippedFinishOut      = &skippedFinish,
+                                                                    .sharpBGOut            = WANT_DIRECT_LIQ ? &sharpFB : nullptr,
+                                                                });
             element->m_data.blurredBG            = blurredFB ? blurredFB->getTexture() : nullptr;
+            element->m_data.liquidSharpBG        = (skippedFinish && sharpFB) ? sharpFB->getTexture() : nullptr;
             element->m_data.liquidDirect         = skippedFinish && element->m_data.blurredBG;
             element->m_data.liquidDirectStrength = BLUR_STRENGTH;
             element->m_data.liquidDirectShape    = shape;
             element->m_data.blurShapesRender     = std::move(transformedShapes);
+            element->m_data.blurShapeBlendRender = transformedBlend;
         } else
             element->m_data.blurredBG = Render::renderer()->getBlurTexture(ctx);
 
@@ -945,8 +952,48 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             CRegion       blurDmg    = fullTexDmg.copy().intersect(blurShapeSplitRegion);
             CRegion       nonBlurDmg = fullTexDmg.copy().subtract(blurShapeSplitRegion);
             if (!blurDmg.empty()) {
-                element->m_data.damage = blurDmg;
-                draw(ctx, element, blurDmg);
+                const bool canSplitTiles = element->m_data.blurShapesRender.size() > 1 && element->m_data.blurShapeBlendRender.x <= 1e-4 &&
+                    element->m_data.blurShapeBlendRender.y <= 1e-4;
+                if (canSplitTiles) {
+                    // Dispatch non-overlapping shapes individually (blurShapeCount == 1) so surface.frag
+                    // hits its constant-index-0 push-constant fast path instead of looping over all shapes.
+                    const auto              allShapes = std::move(element->m_data.blurShapesRender);
+                    const size_t            count     = allShapes.size();
+                    std::vector<SBlurShape> overlapShapes;
+                    CRegion                 overlapRegion;
+                    for (size_t i = 0; i < count; ++i) {
+                        const CBox padI = allShapes[i].box.copy().expand(3.0);
+                        bool       hits = false;
+                        for (size_t j = 0; j < count; ++j) {
+                            if (i != j && !padI.intersection(allShapes[j].box.copy().expand(3.0)).empty()) {
+                                hits = true;
+                                break;
+                            }
+                        }
+                        if (hits) {
+                            overlapShapes.push_back(allShapes[i]);
+                            overlapRegion.add(allShapes[i].box.copy().expand(2.0));
+                        } else {
+                            CRegion tileDmg = blurDmg.copy().intersect(allShapes[i].box.copy().expand(2.0));
+                            if (!tileDmg.empty()) {
+                                element->m_data.blurShapesRender.assign(1, allShapes[i]);
+                                element->m_data.damage = tileDmg;
+                                draw(ctx, element, tileDmg);
+                            }
+                        }
+                    }
+                    if (!overlapShapes.empty()) {
+                        CRegion ovDmg = blurDmg.copy().intersect(overlapRegion);
+                        if (!ovDmg.empty()) {
+                            element->m_data.blurShapesRender = std::move(overlapShapes);
+                            element->m_data.damage           = ovDmg;
+                            draw(ctx, element, ovDmg);
+                        }
+                    }
+                } else {
+                    element->m_data.damage = blurDmg;
+                    draw(ctx, element, blurDmg);
+                }
             }
             if (!nonBlurDmg.empty()) {
                 element->m_data.blur          = false;
@@ -954,6 +1001,7 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 element->m_data.liquidDirect  = false;
                 element->m_data.useBlurShapes = false;
                 element->m_data.blurredBG.reset();
+                element->m_data.liquidSharpBG.reset();
                 element->m_data.damage = nonBlurDmg;
                 draw(ctx, element, nonBlurDmg);
             }

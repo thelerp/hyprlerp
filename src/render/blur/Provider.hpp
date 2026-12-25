@@ -113,6 +113,7 @@ namespace Render {
         PHLWINDOWREF                      owner;
         std::optional<SBlurShape>         shape;
         std::span<const SBlurShape>       blurShapes;
+        Vector2D                          blurShapeBlend = {};
         Render::SWindowRenderPresentation workspacePresentation;
         std::optional<eBlurType>          blurVariant;
         bool                              liquid = false;
@@ -125,6 +126,7 @@ namespace Render {
         uint64_t                          liquidCommitRev     = 0;
         bool                              skipFinish          = false;
         bool*                             skippedFinishOut    = nullptr;
+        SP<IFramebuffer>*                 sharpBGOut          = nullptr;
     };
 
     // "Jaki kurwa provident????"

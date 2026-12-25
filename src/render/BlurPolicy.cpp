@@ -37,19 +37,30 @@ CBox Render::BlurPolicy::surfaceSourceBox(const SP<CWLSurfaceResource>& surface)
 }
 
 CRegion Render::BlurPolicy::mapBlurShapes(std::span<const SBlurShape> srcShapes, const CBox& srcBox, const CBox& dstBox, const CBox& clipBounds, SRenderModifData* renderModif,
-                                          std::vector<SBlurShape>* outShapes) {
+                                          std::vector<SBlurShape>* outShapes, Vector2D srcShapeBlend, Vector2D* outShapeBlend) {
     CRegion region;
+    if (outShapeBlend)
+        *outShapeBlend = {};
     if (srcShapes.empty() || srcBox.width <= 0.0 || srcBox.height <= 0.0 || dstBox.width <= 0.0 || dstBox.height <= 0.0)
         return region;
 
-    const double sx = dstBox.width / srcBox.width;
-    const double sy = dstBox.height / srcBox.height;
-    const double sr = 0.5 * (sx + sy);
-    const float  ms = renderModif ? renderModif->combinedScale() : 1.F;
-    const size_t n  = std::min(srcShapes.size(), MAX_BLUR_SHAPES);
+    const double sx         = dstBox.width / srcBox.width;
+    const double sy         = dstBox.height / srcBox.height;
+    const double sr         = 0.5 * (sx + sy);
+    const float  ms         = renderModif ? renderModif->combinedScale() : 1.F;
+    const size_t n          = std::min(srcShapes.size(), MAX_BLUR_SHAPES);
+    const double blendScale = sr * sc<double>(ms);
+    const Vector2D scaledBlend{std::max(0.0, srcShapeBlend.x * blendScale), std::max(0.0, srcShapeBlend.y * blendScale)};
+    if (outShapeBlend)
+        *outShapeBlend = scaledBlend;
 
     if (outShapes)
         outShapes->reserve(outShapes->size() + n);
+
+    bool   hasFirst = false;
+    CBox   firstBox;
+    double unionMinX = 0.0;
+    double unionMaxX = 0.0;
 
     for (size_t i = 0; i < n; ++i) {
         const auto& sh = srcShapes[i];
@@ -64,6 +75,16 @@ CRegion Render::BlurPolicy::mapBlurShapes(std::span<const SBlurShape> srcShapes,
         if (b.width < 1.0 || b.height < 1.0)
             continue;
 
+        if (!hasFirst) {
+            firstBox  = b;
+            unionMinX = b.x;
+            unionMaxX = b.x + b.width;
+            hasFirst  = true;
+        } else {
+            unionMinX = std::min(unionMinX, b.x);
+            unionMaxX = std::max(unionMaxX, b.x + b.width);
+        }
+
         if (outShapes) {
             outShapes->push_back(SBlurShape{
                 .box           = b,
@@ -76,6 +97,13 @@ CRegion Render::BlurPolicy::mapBlurShapes(std::span<const SBlurShape> srcShapes,
         CBox padded = b.copy().expand(2.0).intersection(clipBounds);
         if (padded.width >= 1.0 && padded.height >= 1.0)
             region.add(padded);
+    }
+
+    if (hasFirst && (scaledBlend.x > 1e-4 || scaledBlend.y > 1e-4) && unionMaxX > unionMinX) {
+        // Cover the horizontal smooth-union bridge between metaball shapes within shape 0's row band.
+        CBox bridge = CBox{unionMinX, firstBox.y, unionMaxX - unionMinX, firstBox.height}.expand(2.0).intersection(clipBounds);
+        if (bridge.width >= 1.0 && bridge.height >= 1.0)
+            region.add(bridge);
     }
 
     return region;

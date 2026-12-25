@@ -18,6 +18,8 @@
 #define USE_GENIE_BLUR   0
 #define USE_GENIE_WARP   0
 #define USE_VIBRANCY     0
-#define USE_BLUR_FINISH  0
+#define USE_BLUR_FINISH       0
+#define USE_LIQUID_SHARP      0
+#define USE_BLUR_SHAPE_SINGLE 0
 #define SOURCE_TF        9 // eTransferFunction, compiled in per variant. 9 is CM_TRANSFER_FUNCTION_SRGB
 #define TARGET_TF        9

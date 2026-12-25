@@ -7,6 +7,10 @@
 float distanceWithRounding(vec2 coords, float roundingPower) {
     if (abs(roundingPower - 2.0) < 1e-3)
         return length(coords);
+    if (abs(roundingPower - 4.0) < 1e-3) {
+        vec2 c2 = coords * coords;
+        return sqrt(sqrt(c2.x * c2.x + c2.y * c2.y));
+    }
     return pow(pow(coords.x, roundingPower) + pow(coords.y, roundingPower), 1.0 / roundingPower);
 }
 

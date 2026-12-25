@@ -234,7 +234,9 @@ namespace Render::GL {
             std::optional<eBlurType>    blurVariant;
             SP<SLiquidMaskCache>        liquidMaskCache;
             std::optional<SBlurShape>   liquidDirectShape;
+            SP<ITexture>                liquidSharpBG;
             std::span<const SBlurShape> blurShapes;
+            Vector2D                    blurShapeBlend = {};
         };
 
         struct SBorderRenderData {

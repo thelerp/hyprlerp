@@ -345,6 +345,8 @@ namespace {
                 BH::mixFloat(h, d.blurMask);
                 if (d.useBlurShapes) {
                     BH::mix(h, sc<uint64_t>(d.blurShapes.size()));
+                    BH::mixFloat(h, sc<float>(d.blurShapeBlend.x));
+                    BH::mixFloat(h, sc<float>(d.blurShapeBlend.y));
                     for (const auto& sh : d.blurShapes) {
                         BH::mixBox(h, sh.box);
                         BH::mixRadii(h, sh.radius);

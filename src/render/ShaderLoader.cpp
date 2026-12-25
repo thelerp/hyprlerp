@@ -70,6 +70,7 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_BLUR_MATTE", SH_FEAT_BLUR_MATTE},
         {"USE_BLUR_PROPORTIONAL", SH_FEAT_BLUR_PROPORTIONAL},
         {"USE_EXTERNAL", SH_FEAT_EXTERNAL},
+        {"USE_BLUR_SHAPE_SINGLE", SH_FEAT_BLUR_SHAPE_SINGLE},
         // hyprlerp
         {"USE_LIQUID_KEY", SH_FEAT_LIQUID_KEY},
         {"USE_VIBRANCY", SH_FEAT_VIBRANCY},
@@ -80,6 +81,7 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_GENIE_BLUR", SH_FEAT_GENIE_BLUR},
         {"USE_GRADIENT", SH_FEAT_GRADIENT},
         {"USE_GENIE_WARP", SH_FEAT_GENIE_WARP},
+        {"USE_LIQUID_SHARP", SH_FEAT_LIQUID_SHARP},
     });
 
     std::string           res;
