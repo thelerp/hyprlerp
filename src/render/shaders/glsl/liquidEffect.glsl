@@ -158,7 +158,7 @@ LiquidOpticalParams liquidResolveParams(float minDimDp, float strength) {
         p.refDist1       = -1.0;
         p.refOpacity     = 0.36;
         p.blurFillDarken = 0.0;
-        p.maxSharp       = 0.14;
+        p.maxSharp       = 0.0;
     } else if (p.isClear) {
         p.ovalization    = 0.34;
         p.innerAmtDp     = -mix(24.0, 64.0, tileFrac) * strength;
@@ -169,7 +169,7 @@ LiquidOpticalParams liquidResolveParams(float minDimDp, float strength) {
         p.refDist1       = -1.0;
         p.refOpacity     = 0.24;
         p.blurFillDarken = 0.0;
-        p.maxSharp       = 0.58;
+        p.maxSharp       = 0.0;
     } else {
         p.ovalization    = 0.30;
         p.innerAmtDp     = -mix(28.0, 64.0, tileFrac) * strength;
@@ -180,7 +180,7 @@ LiquidOpticalParams liquidResolveParams(float minDimDp, float strength) {
         p.refDist1       = -1.0;
         p.refOpacity     = 0.42;
         p.blurFillDarken = liquidDark > 0.5 ? 0.35 : 0.15;
-        p.maxSharp       = p.isLightRegular ? 0.18 : 0.24;
+        p.maxSharp       = 0.0;
     }
     return p;
 }

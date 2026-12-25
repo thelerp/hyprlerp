@@ -721,7 +721,7 @@ SBlurMaterialRequirements CLiquidBlurMaterial::requirements() const noexcept {
     return {
         .finishFragment = SH_FRAG_LIQUIDFINISH,
         .preparedInput  = false,
-        .rawSharpInput  = (m_style == eLiquidStyle::CLEAR),
+        .rawSharpInput  = false,
         .liveBlur       = true,
         .rawBackdrop    = true,
     };
