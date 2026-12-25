@@ -274,7 +274,7 @@ TEST_F(COutputPreviewAndWatcherTest, ApplyFailureRollsBackImmediately) {
     EXPECT_FALSE(timerFdArmed());
 }
 
-TEST_F(COutputPreviewAndWatcherTest, HotplugDuringActivePreviewCancelsWithoutApplyingStaleSnapshot) {
+TEST_F(COutputPreviewAndWatcherTest, HotplugDuringActivePreviewRollsBackSnapshot) {
     std::vector<std::vector<CMonitorRule>> applyLog;
 
     COutputPreviewManager                  mgr(
@@ -292,17 +292,19 @@ TEST_F(COutputPreviewAndWatcherTest, HotplugDuringActivePreviewCancelsWithoutApp
 
     mgr.onMonitorTopologyChanged();
     EXPECT_FALSE(mgr.active());
-    EXPECT_EQ(applyLog.size(), 1u);
+    ASSERT_EQ(applyLog.size(), 2u);
+    EXPECT_EQ(applyLog[1][0].m_resolution, (Vector2D{1920, 1080}));
     EXPECT_FALSE(mgr.confirmPreview(res.id));
     EXPECT_FALSE(timerFdArmed());
 
-    // Bus-driven hotplug notification also cancels cleanly.
+    // Bus-driven hotplug notification also rolls back cleanly.
     const auto res2 = mgr.beginPreview({makeRule("DP-1", {2560, 1440}, 120.F)}, 5000ms);
     ASSERT_TRUE(res2.ok) << res2.error;
     EXPECT_GT(res2.id, res.id);
     Event::bus()->m_events.monitor.destroyMon.emit(nullptr);
     EXPECT_FALSE(mgr.active());
-    EXPECT_EQ(applyLog.size(), 2u);
+    ASSERT_EQ(applyLog.size(), 4u);
+    EXPECT_EQ(applyLog[3][0].m_resolution, (Vector2D{1920, 1080}));
     EXPECT_FALSE(timerFdArmed());
 }
 

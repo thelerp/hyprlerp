@@ -2237,10 +2237,11 @@ static std::string confirmOutputsRequest(eHyprCtlOutputFormat format, std::strin
     if (!id.has_value() || *id == 0)
         return formatErr("invalid preview id");
 
-    auto*      mgr = Monitor::outputPreviewMgr().get();
-    const bool ok  = mgr && mgr->confirmPreview(*id);
+    auto*       mgr = Monitor::outputPreviewMgr().get();
+    std::string err;
+    const bool  ok = mgr && mgr->confirmPreview(*id, &err);
     if (!ok)
-        return formatErr("unknown or expired preview id");
+        return formatErr(err.empty() ? "unknown or expired preview id" : err);
 
     return format == FORMAT_JSON ? R"({"ok": true})" : "ok";
 }

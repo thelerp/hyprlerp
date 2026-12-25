@@ -38,7 +38,10 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -322,6 +325,21 @@ namespace {
 class COutputConfigTransactionTest : public ::testing::Test {
   protected:
     void SetUp() override {
+        // Isolate XDG_STATE_HOME so confirmPreview() persistence never touches the real user's displays.json.
+        if (const char* oldState = std::getenv("XDG_STATE_HOME")) {
+            m_hadPrevStateHome = true;
+            m_prevStateHome    = oldState;
+        } else {
+            m_hadPrevStateHome = false;
+            m_prevStateHome.clear();
+        }
+        m_tempStateHome = std::filesystem::temp_directory_path()
+            / ("hyprlerp_tx_state_" + std::to_string(::getpid()) + "_"
+               + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::error_code ec;
+        std::filesystem::create_directories(m_tempStateHome, ec);
+        ::setenv("XDG_STATE_HOME", m_tempStateHome.c_str(), 1);
+
         m_prevCompositor    = std::move(Core::compositor());
         m_prevEventLoop     = std::move(EventLoop::mgr());
         m_prevBus           = std::move(Event::bus());
@@ -434,6 +452,16 @@ class COutputConfigTransactionTest : public ::testing::Test {
         EventLoop::mgr()   = std::move(m_prevEventLoop);
         Core::compositor() = std::move(m_prevCompositor);
         Event::bus()       = std::move(m_prevBus);
+
+        if (m_hadPrevStateHome)
+            ::setenv("XDG_STATE_HOME", m_prevStateHome.c_str(), 1);
+        else
+            ::unsetenv("XDG_STATE_HOME");
+        if (!m_tempStateHome.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(m_tempStateHome, ec);
+            m_tempStateHome.clear();
+        }
     }
 
     std::pair<PHLMONITOR, SP<CTxTestOutput>> addTestMonitor(const std::string& name, Vector2D initialRes = {1920, 1080}, unsigned int initialRefreshMhz = 60000,
@@ -489,6 +517,9 @@ class COutputConfigTransactionTest : public ::testing::Test {
     SP<CTxTestAllocator>                                       m_allocator;
     std::vector<SP<CTxTestOutput>>                             m_outputs;
     std::vector<PHLMONITOR>                                    m_monitors;
+    std::filesystem::path                                      m_tempStateHome;
+    bool                                                       m_hadPrevStateHome = false;
+    std::string                                                m_prevStateHome;
 
   private:
     UP<Core::CCompositor>                 m_prevCompositor;
@@ -1088,4 +1119,87 @@ TEST_F(COutputConfigTransactionTest, OutputManagementPostsProtocolErrorsForDupli
         EXPECT_TRUE(hasDisplayError(readWire(peer.get()), CFG_ID, ZWLR_OUTPUT_CONFIGURATION_V1_ERROR_ALREADY_USED));
         wl_client_destroy(cl);
     }
+}
+
+TEST_F(COutputConfigTransactionTest, ConfirmPersistsShortDescriptionHandlesDuplicatesAndFailsClosedOnMalformedFile) {
+    auto [mon1, out1] = addTestMonitor("eDP-1", {1920, 1080}, 60000, {0, 0});
+    auto [mon2, out2] = addTestMonitor("DP-1", {1920, 1080}, 60000, {1920, 0});
+    mon1->m_shortDescription = "BOE 0x07A8";
+    mon1->m_description      = "BOE 0x07A8 (eDP-1)";
+    mon2->m_shortDescription = "Dell U2723QE";
+    mon2->m_description      = "Dell U2723QE (DP-1)";
+
+    Config::monitorRuleMgr()->clear();
+    Config::monitorRuleMgr()->allMut().push_back(makeRule("eDP-1", {1920, 1080}, 60.F, 1.F, false, {0, 0}));
+    Config::monitorRuleMgr()->allMut().push_back(makeRule("DP-1", {1920, 1080}, 60.F, 1.F, false, {1920, 0}));
+
+    COutputPreviewManager previewMgr;
+    const auto            p1 = previewMgr.beginPreview({makeRule("DP-1", {2560, 1440}, 120.F, 1.F, false, {1920, 0})}, 5000ms);
+    ASSERT_TRUE(p1.ok) << p1.error;
+    ASSERT_TRUE(previewMgr.confirmPreview(p1.id));
+
+    const auto displaysPath = m_tempStateHome / "lerp" / "displays.json";
+    ASSERT_TRUE(std::filesystem::exists(displaysPath));
+    {
+        std::ifstream in(displaysPath);
+        std::string   body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        // Must persist m_shortDescription (without connector suffix) so LuaMonitor matches 1:1.
+        EXPECT_NE(body.find("desc:BOE 0x07A8"), std::string::npos);
+        EXPECT_NE(body.find("desc:Dell U2723QE"), std::string::npos);
+        EXPECT_EQ(body.find("(eDP-1)"), std::string::npos);
+    }
+
+    // Identical short descriptions must fall back to unique connector names.
+    mon2->m_shortDescription = "BOE 0x07A8";
+    const auto p2            = previewMgr.beginPreview({makeRule("DP-1", {1920, 1080}, 60.F, 1.F, false, {1920, 0})}, 5000ms);
+    ASSERT_TRUE(p2.ok) << p2.error;
+    ASSERT_TRUE(previewMgr.confirmPreview(p2.id));
+    {
+        std::ifstream in(displaysPath);
+        std::string   body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_NE(body.find("\"DP-1|eDP-1\""), std::string::npos);
+    }
+
+    // Malformed existing displays.json must cause confirmPreview() to fail closed AND keep rollback armed.
+    {
+        std::ofstream bad(displaysPath, std::ios::trunc);
+        bad << "{broken json";
+    }
+    const auto p3 = previewMgr.beginPreview({makeRule("DP-1", {2560, 1440}, 120.F, 1.F, false, {1920, 0})}, 5000ms);
+    ASSERT_TRUE(p3.ok) << p3.error;
+    std::string confirmErr;
+    EXPECT_FALSE(previewMgr.confirmPreview(p3.id, &confirmErr));
+    EXPECT_NE(confirmErr.find("malformed"), std::string::npos);
+    EXPECT_TRUE(previewMgr.hasActivePreview());
+    EXPECT_TRUE(previewMgr.cancelPreview(p3.id));
+    {
+        std::ifstream in(displaysPath);
+        std::string   body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(body, "{broken json");
+    }
+
+    // Non-numeric _version and non-object topologies must also fail closed with explicit errors.
+    for (const std::pair<std::string, std::string>& badCase : {
+             std::pair<std::string, std::string>{R"({"_version":"2","topologies":{}})", "_version"},
+             std::pair<std::string, std::string>{R"({"_version":1,"topologies":["corrupt"]})", "topologies"},
+         }) {
+        {
+            std::ofstream bad(displaysPath, std::ios::trunc);
+            bad << badCase.first;
+        }
+        const auto p = previewMgr.beginPreview({makeRule("DP-1", {2560, 1440}, 120.F, 1.F, false, {1920, 0})}, 5000ms);
+        ASSERT_TRUE(p.ok) << p.error;
+        confirmErr.clear();
+        EXPECT_FALSE(previewMgr.confirmPreview(p.id, &confirmErr));
+        EXPECT_NE(confirmErr.find(badCase.second), std::string::npos) << confirmErr;
+        EXPECT_TRUE(previewMgr.hasActivePreview());
+        EXPECT_TRUE(previewMgr.cancelPreview(p.id));
+        std::ifstream in(displaysPath);
+        std::string   body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(body, badCase.first);
+    }
+
+    confirmErr.clear();
+    EXPECT_FALSE(previewMgr.confirmPreview(999999, &confirmErr));
+    EXPECT_NE(confirmErr.find("unknown"), std::string::npos);
 }

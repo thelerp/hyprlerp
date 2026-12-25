@@ -52,10 +52,10 @@ namespace Monitor {
 
         SPreviewResult                             beginPreview(const std::vector<Config::CMonitorRule>& candidateRules,
                                                                 std::chrono::milliseconds                 timeout = DEFAULT_TIMEOUT);
-        bool                                       confirmPreview(uint64_t id);
+        bool                                       confirmPreview(uint64_t id, std::string* errOut = nullptr);
         bool                                       cancelPreview(uint64_t id);
         bool                                       cancelActivePreview();
-        void                                       onMonitorTopologyChanged();
+        void                                       onMonitorTopologyChanged(bool allowRescue = false);
 
         bool                                       active() const;
         bool                                       hasActivePreview() const {
@@ -87,6 +87,7 @@ namespace Monitor {
         bool                                rollbackActive();
         void                                clearPending();
         void                                disarmTimer(SP<EventLoop::CEventLoopTimer>& timer);
+        void                                handleTimeoutRollback(uint64_t id);
         void                                onTimeout(uint64_t id);
 
         ApplyFn                             m_applyFn;

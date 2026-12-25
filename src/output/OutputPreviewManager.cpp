@@ -7,15 +7,24 @@
 #include "../event/EventBus.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../eventLoop/EventLoopTimer.hpp"
+#include "../ipc/s2/S2.hpp"
 #include "../state/MonitorState.hpp"
 
+#include <glaze/glaze.hpp>
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
 #include <format>
 #include <ranges>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <unordered_map>
 
 using namespace Monitor;
@@ -33,6 +42,296 @@ COutputPreviewManager* Monitor::ensureOutputPreviewMgr() {
 }
 
 namespace {
+    void emitPreviewEvent(uint64_t id, std::string_view state, int64_t timeoutMs = -1) {
+        if (!IPC::Socket2::sock())
+            return;
+        if (timeoutMs >= 0)
+            IPC::Socket2::sock()->postEvent({"outputpreview", std::format("{},{},{}", id, state, timeoutMs)});
+        else
+            IPC::Socket2::sock()->postEvent({"outputpreview", std::format("{},{}", id, state)});
+    }
+
+    bool isInternalConnector(std::string_view name) {
+        return name.starts_with("eDP") || name.starts_with("LVDS") || name.starts_with("DSI");
+    }
+
+    std::string resolveDisplaysStatePath() {
+        if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg && *xdg)
+            return std::string(xdg) + "/lerp/displays.json";
+        if (const char* home = std::getenv("HOME"); home && *home)
+            return std::string(home) + "/.local/state/lerp/displays.json";
+        return {};
+    }
+
+    // Compositor-authoritative symlink-safe atomic persistence of $XDG_STATE_HOME/lerp/displays.json.
+    // Writes the exact live confirmed monitor state (preserving all other saved topologies).
+    // Returns false (without clobbering existing data) if validation, serialization, or atomic I/O fails.
+    bool persistConfirmedDisplays(std::string* errOut = nullptr) {
+        if (!State::monitorState()) {
+            if (errOut)
+                *errOut = "monitor state unavailable";
+            return false;
+        }
+        const std::string path = resolveDisplaysStatePath();
+        if (path.empty()) {
+            if (errOut)
+                *errOut = "cannot resolve displays.json path";
+            return false;
+        }
+
+        // Count m_shortDescription occurrences so duplicate identical monitors fall back to connector name.
+        std::unordered_map<std::string, size_t> descCounts;
+        for (const auto& m : State::monitorState()->allMonitors()) {
+            if (!m || m->m_isUnsafeFallback)
+                continue;
+            const std::string shortDesc = Hyprutils::String::trim(m->m_shortDescription);
+            if (!shortDesc.empty())
+                ++descCounts[shortDesc];
+        }
+
+        glz::generic::array_t    outputs;
+        std::vector<std::string> topoIds;
+        for (const auto& m : State::monitorState()->allMonitors()) {
+            if (!m || m->m_isUnsafeFallback)
+                continue;
+            // Use m_shortDescription (matches LuaMonitor `m.description` and `j/monitors`).
+            const std::string shortDesc = Hyprutils::String::trim(m->m_shortDescription);
+            const std::string sel =
+                (!shortDesc.empty() && descCounts[shortDesc] == 1) ? ("desc:" + shortDesc) : m->m_name;
+            if (sel.empty())
+                continue;
+            topoIds.push_back(sel);
+
+            glz::generic::object_t o;
+            o["selector"]  = sel;
+            o["connector"] = m->m_name;
+            o["disabled"]  = !m->m_enabled;
+            o["mode"]      = std::format("{}x{}@{:.2f}", static_cast<int>(m->m_pixelSize.x), static_cast<int>(m->m_pixelSize.y), m->m_refreshRate);
+            o["position"]  = std::format("{}x{}", static_cast<int>(m->m_position.x), static_cast<int>(m->m_position.y));
+            o["scale"]     = static_cast<double>(m->m_scale);
+            o["transform"] = static_cast<double>(static_cast<int>(m->m_transform));
+            if (m->m_activeMonitorRule.m_vrr.has_value())
+                o["vrr"] = static_cast<double>(*m->m_activeMonitorRule.m_vrr);
+            o["bitdepth"] = static_cast<double>((m->m_enabled10bit || m->m_activeMonitorRule.m_enable10bit) ? 10 : 8);
+            if (!m->m_activeMonitorRule.m_mirrorOf.empty())
+                o["mirror"] = m->m_activeMonitorRule.m_mirrorOf;
+            else if (auto mir = m->m_mirrorOf.lock())
+                o["mirror"] = mir->m_name;
+            outputs.emplace_back(std::move(o));
+        }
+        if (outputs.empty()) {
+            if (errOut)
+                *errOut = "no persistable monitors";
+            return false;
+        }
+
+        std::ranges::sort(topoIds);
+        std::string topoKey;
+        for (size_t i = 0; i < topoIds.size(); ++i) {
+            if (i > 0)
+                topoKey += '|';
+            topoKey += topoIds[i];
+        }
+
+        constexpr size_t kMaxDisplaysBytes = 1024 * 1024;
+        glz::generic     root              = glz::generic::object_t{};
+        {
+            const int inFd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            if (inFd >= 0) {
+                struct stat st{};
+                if (::fstat(inFd, &st) != 0 || !S_ISREG(st.st_mode) || static_cast<size_t>(st.st_size) > kMaxDisplaysBytes) {
+                    ::close(inFd);
+                    if (errOut)
+                        *errOut = "existing displays.json is not a valid bounded regular file";
+                    return false;
+                }
+                std::string existing;
+                existing.reserve(static_cast<size_t>(st.st_size));
+                char buf[8192];
+                while (true) {
+                    const ssize_t n = ::read(inFd, buf, sizeof(buf));
+                    if (n < 0) {
+                        if (errno == EINTR)
+                            continue;
+                        ::close(inFd);
+                        if (errOut)
+                            *errOut = "failed reading existing displays.json";
+                        return false;
+                    }
+                    if (n == 0)
+                        break;
+                    if (existing.size() + static_cast<size_t>(n) > kMaxDisplaysBytes) {
+                        ::close(inFd);
+                        if (errOut)
+                            *errOut = "existing displays.json exceeds 1 MiB limit";
+                        return false;
+                    }
+                    existing.append(buf, static_cast<size_t>(n));
+                }
+                ::close(inFd);
+                glz::generic parsed;
+                if (glz::read_json(parsed, existing) || !parsed.is_object()) {
+                    if (errOut)
+                        *errOut = "refusing to overwrite malformed displays.json";
+                    return false;
+                }
+                const auto& parsedObj = parsed.get_object();
+                if (parsedObj.contains("_version")) {
+                    const auto& ver = parsedObj.at("_version");
+                    if (!ver.is_number() || ver.get_number() != 1.0) {
+                        if (errOut)
+                            *errOut = "refusing to overwrite displays.json with invalid or unsupported _version";
+                        return false;
+                    }
+                }
+                if (parsedObj.contains("topologies") && !parsedObj.at("topologies").is_object()) {
+                    if (errOut)
+                        *errOut = "refusing to overwrite displays.json with non-object topologies";
+                    return false;
+                }
+                root = std::move(parsed);
+            } else if (errno != ENOENT) {
+                if (errOut)
+                    *errOut = std::string("refusing unsafe displays.json: ") + std::strerror(errno);
+                return false;
+            }
+        }
+        auto& rootObj       = root.get_object();
+        rootObj["_version"] = 1.0;
+
+        glz::generic::object_t topoObj;
+        topoObj["topologyKey"] = topoKey;
+        topoObj["outputs"]     = std::move(outputs);
+
+        if (!rootObj.contains("topologies") || !rootObj["topologies"].is_object())
+            rootObj["topologies"] = glz::generic::object_t{};
+        rootObj["topologies"].get_object()[topoKey] = topoObj;
+        rootObj["active"]                           = std::move(topoObj);
+
+        std::string outJson;
+        if (const auto ec = glz::write<glz::opts{.prettify = true}>(root, outJson); ec) {
+            LOG(Log::ERR, "[OutputPreviewManager] failed to serialize displays.json");
+            if (errOut)
+                *errOut = "failed to serialize displays.json";
+            return false;
+        }
+        outJson.push_back('\n');
+        if (outJson.size() > kMaxDisplaysBytes) {
+            if (errOut)
+                *errOut = "serialized displays.json exceeds 1 MiB limit";
+            return false;
+        }
+
+        std::error_code fsec;
+        const auto      fsPath   = std::filesystem::path(path);
+        const auto      parent   = fsPath.parent_path();
+        const auto      baseName = fsPath.filename().string();
+        std::filesystem::create_directories(parent, fsec);
+
+        const int dirFd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (dirFd < 0) {
+            if (errOut)
+                *errOut = "cannot open displays.json directory safely";
+            return false;
+        }
+
+        struct stat targetSt{};
+        if (::fstatat(dirFd, baseName.c_str(), &targetSt, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(targetSt.st_mode)) {
+            ::close(dirFd);
+            if (errOut)
+                *errOut = "refusing to replace symlink/non-regular displays.json";
+            return false;
+        }
+
+        int         fd = -1;
+        std::string tmpName;
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const auto rnd = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())
+                ^ (static_cast<uint64_t>(::getpid()) << 32) ^ static_cast<uint64_t>(attempt * 0x9e3779b9ULL);
+            tmpName = std::format(".{}.tmp.{:x}", baseName, rnd);
+            fd      = ::openat(dirFd, tmpName.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
+            if (fd >= 0)
+                break;
+            if (errno != EEXIST)
+                break;
+        }
+        if (fd < 0) {
+            ::close(dirFd);
+            if (errOut)
+                *errOut = "cannot create temporary displays.json file";
+            return false;
+        }
+
+        size_t written = 0;
+        bool   ok      = (::fchmod(fd, 0644) == 0);
+        while (ok && written < outJson.size()) {
+            const ssize_t n = ::write(fd, outJson.data() + written, outJson.size() - written);
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                ok = false;
+                break;
+            }
+            written += static_cast<size_t>(n);
+        }
+        if (ok && ::fsync(fd) != 0)
+            ok = false;
+        if (::close(fd) != 0)
+            ok = false;
+        if (!ok || ::renameat(dirFd, tmpName.c_str(), dirFd, baseName.c_str()) != 0) {
+            ::unlinkat(dirFd, tmpName.c_str(), 0);
+            ::close(dirFd);
+            LOG(Log::ERR, "[OutputPreviewManager] failed to persist {}", path);
+            if (errOut)
+                *errOut = "atomic rename failed for displays.json";
+            return false;
+        }
+        (void)::fsync(dirFd);
+        ::close(dirFd);
+        return true;
+    }
+
+    void ensureAtLeastOneOutputEnabled() {
+        if (!State::monitorState() || !Config::monitorRuleMgr())
+            return;
+
+        PHLMONITOR firstInternal;
+        PHLMONITOR firstAny;
+        bool       anyEnabled = false;
+        for (const auto& m : State::monitorState()->allMonitors()) {
+            if (!m || m->m_isUnsafeFallback)
+                continue;
+            if (m->m_enabled && m->m_dpmsStatus) {
+                anyEnabled = true;
+                break;
+            }
+            if (!firstAny)
+                firstAny = m;
+            if (!firstInternal && isInternalConnector(m->m_name))
+                firstInternal = m;
+        }
+        if (anyEnabled)
+            return;
+
+        const auto rescue = firstInternal ? firstInternal : firstAny;
+        if (!rescue)
+            return;
+
+        LOG(Log::WARN, "[OutputPreviewManager] zero active lit monitors after topology change; rescuing '{}'", rescue->m_name);
+        Config::CMonitorRule rule;
+        rule.m_name     = rescue->m_name;
+        rule.m_disabled = false;
+        rule.m_scale    = -1.F;
+        rule.m_offset   = {-INT32_MAX, -INT32_MAX};
+        Config::monitorRuleMgr()->add(std::move(rule));
+        Config::monitorRuleMgr()->ensureMonitorStatus();
+        rescue->setDPMS(true);
+        if (!rescue->m_enabled || !rescue->m_dpmsStatus) {
+            LOG(Log::ERR, "[OutputPreviewManager] rescue of '{}' did not produce an active lit output (enabled={}, dpms={})",
+                rescue->m_name, rescue->m_enabled, rescue->m_dpmsStatus);
+        }
+    }
+
     std::string trimView(std::string_view sv) {
         return Hyprutils::String::trim(std::string{sv});
     }
@@ -283,8 +582,11 @@ void COutputPreviewManager::initEventListeners() {
     if (!Event::bus())
         return;
 
-    m_listeners.newMon     = Event::bus()->m_events.monitor.newMon.listen([this](PHLMONITOR) { onMonitorTopologyChanged(); });
-    m_listeners.destroyMon = Event::bus()->m_events.monitor.destroyMon.listen([this](PHLMONITOR) { onMonitorTopologyChanged(); });
+    // Never run zero-output rescue on newMon because MonitorState emits newMon
+    // BEFORE onConnect() evaluates the user's configured monitor rules (m_enabled is
+    // still false). Only run rescue on monitor removal (destroyMon) or failed rollback.
+    m_listeners.newMon     = Event::bus()->m_events.monitor.newMon.listen([this](PHLMONITOR) { onMonitorTopologyChanged(/*allowRescue=*/false); });
+    m_listeners.destroyMon = Event::bus()->m_events.monitor.destroyMon.listen([this](PHLMONITOR) { onMonitorTopologyChanged(/*allowRescue=*/true); });
 }
 
 Time::steady_tp COutputPreviewManager::now() const {
@@ -526,6 +828,7 @@ SPreviewResult COutputPreviewManager::beginPreview(const std::vector<Config::CMo
             EventLoop::mgr()->addTimer(pending->timer);
 
         m_pending = std::move(pending);
+        emitPreviewEvent(id, "started", timeout.count());
         return {.ok = true, .id = id, .error = {}};
     }
 
@@ -554,19 +857,36 @@ SPreviewResult COutputPreviewManager::beginPreview(const std::vector<Config::CMo
         EventLoop::mgr()->addTimer(pending->timer);
 
     m_pending = std::move(pending);
+    emitPreviewEvent(id, "started", timeout.count());
     return {.ok = true, .id = id, .error = {}};
 }
 
-bool COutputPreviewManager::confirmPreview(uint64_t id) {
-    if (!m_pending || m_pending->id != id)
-        return false;
-
-    if (now() >= m_pending->deadline) {
-        rollbackActive();
+bool COutputPreviewManager::confirmPreview(uint64_t id, std::string* errOut) {
+    if (!m_pending || m_pending->id != id) {
+        if (errOut)
+            *errOut = "unknown or expired preview id";
         return false;
     }
 
+    if (now() >= m_pending->deadline) {
+        handleTimeoutRollback(id);
+        if (errOut)
+            *errOut = "preview expired";
+        return false;
+    }
+
+    if (!m_applyFn) {
+        std::string persistErr;
+        if (!persistConfirmedDisplays(&persistErr)) {
+            LOG(Log::ERR, "[OutputPreviewManager] confirmPreview({}) failed to persist displays.json: {}", id, persistErr);
+            emitPreviewEvent(id, "confirm_persist_failed");
+            if (errOut)
+                *errOut = persistErr.empty() ? "failed to persist confirmed displays" : persistErr;
+            return false;
+        }
+    }
     clearPending();
+    emitPreviewEvent(id, "confirmed");
     return true;
 }
 
@@ -574,22 +894,32 @@ bool COutputPreviewManager::cancelPreview(uint64_t id) {
     if (!m_pending || m_pending->id != id)
         return false;
 
-    return rollbackActive();
+    const bool ok = rollbackActive();
+    if (!ok && !m_applyFn)
+        ensureAtLeastOneOutputEnabled();
+    emitPreviewEvent(id, ok ? "cancelled" : "cancel_rollback_failed");
+    return ok;
 }
 
 bool COutputPreviewManager::cancelActivePreview() {
-    if (!m_pending)
-        return false;
-
-    return rollbackActive();
+    return m_pending ? cancelPreview(m_pending->id) : false;
 }
 
-void COutputPreviewManager::onMonitorTopologyChanged() {
-    if (m_applying || !m_pending)
+void COutputPreviewManager::onMonitorTopologyChanged(bool allowRescue) {
+    if (m_applying)
         return;
 
-    LOG(Log::DEBUG, "[OutputPreviewManager] cancelling active preview {} due to monitor topology change", m_pending->id);
-    clearPending();
+    if (m_pending) {
+        const uint64_t id = m_pending->id;
+        LOG(Log::DEBUG, "[OutputPreviewManager] rolling back active preview {} due to monitor topology change", id);
+        const bool ok = rollbackActive();
+        emitPreviewEvent(id, ok ? "topology_rolled_back" : "topology_rollback_failed");
+        if (!ok && !m_applyFn)
+            ensureAtLeastOneOutputEnabled();
+    }
+
+    if (allowRescue && !m_applyFn)
+        ensureAtLeastOneOutputEnabled();
 }
 
 bool COutputPreviewManager::active() const {
@@ -661,10 +991,17 @@ void COutputPreviewManager::disarmTimer(SP<EventLoop::CEventLoopTimer>& timer) {
     timer.reset();
 }
 
+void COutputPreviewManager::handleTimeoutRollback(uint64_t id) {
+    const bool ok = rollbackActive();
+    if (!ok && !m_applyFn)
+        ensureAtLeastOneOutputEnabled();
+    emitPreviewEvent(id, ok ? "timeout" : "timeout_rollback_failed");
+}
+
 void COutputPreviewManager::onTimeout(uint64_t id) {
     if (!m_pending || m_pending->id != id)
         return;
 
     LOG(Log::DEBUG, "[OutputPreviewManager] preview {} timed out, rolling back display configuration", id);
-    rollbackActive();
+    handleTimeoutRollback(id);
 }

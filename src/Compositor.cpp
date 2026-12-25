@@ -24,6 +24,7 @@
 #include "permissions/DynamicPermissionManager.hpp"
 #include "state/FallbackState.hpp"
 #include "state/MonitorState.hpp"
+#include "output/OutputPreviewManager.hpp"
 #include "state/workspace/State.hpp"
 #include <aquamarine/output/Output.hpp>
 #include <charconv>
@@ -625,6 +626,11 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
         State::monitorState()->add(o);
     }
     pendingOutputs.clear();
+
+    // Register OutputPreviewManager AFTER initial pending outputs are connected with
+    // their configured monitor rules so its destroyMon rescue hook never interferes
+    // with boot-time monitor setup.
+    Monitor::ensureOutputPreviewMgr();
 }
 
 void CCompositor::initAllSignals() {
