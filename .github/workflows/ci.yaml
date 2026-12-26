@@ -17,6 +17,7 @@ jobs:
   build-and-test:
     name: Build & Test (Arch)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container:
       image: archlinux
     steps:
@@ -29,19 +30,39 @@ jobs:
       - name: Setup base
         uses: ./.github/actions/setup_base
         with:
-          INSTALL_XORG_PKGS: true
+          INSTALL_XORG_PKGS: 'true'
 
-      - name: Configure, build, and run hyprland_gtests
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-arch-${{ hashFiles('CMakeLists.txt', 'src/version.h.in') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-arch-${{ hashFiles('CMakeLists.txt', 'src/version.h.in') }}-
+            ccache-arch-
+
+      - name: Configure, build, and run unit tests
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: 'true'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DNO_UWSM=ON
-          cmake --build build --target Hyprland hyprctl hyprpm hyprland_gtests -j"$(nproc)"
-          ctest --test-dir build --output-on-failure -R hyprland_gtests
+          ccache --zero-stats
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DBUILD_TESTING=ON \
+            -DNO_UWSM=ON
+          cmake --build build --target Hyprland hyprctl hyprpm start-hyprland hyprland_gtests -j"$(nproc)"
+          ccache --show-stats
+          ctest --test-dir build --output-on-failure --no-tests=error -j"$(nproc)"
 
       - name: Package build archive
         run: |
           mkdir -p hyprlerp
           cp ./LICENSE ./LICENSES/MIT-Hugeicons.txt hyprlerp/
-          cp build/Hyprland build/hyprctl/hyprctl build/hyprpm/hyprpm hyprlerp/
+          cp build/Hyprland build/hyprctl/hyprctl build/hyprpm/hyprpm build/start/start-hyprland hyprlerp/
           cp -r example/ assets/ hyprlerp/
           tar --sort=name --owner=0 --group=0 --numeric-owner -cJf hyprlerp.tar.xz hyprlerp
 
@@ -54,6 +75,7 @@ jobs:
   clang-format:
     name: Code Style (Lerp files)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container:
       image: archlinux
     steps:
@@ -64,15 +86,16 @@ jobs:
 
       - name: Install clang-format
         run: |
+          sed -i 's/SigLevel    = Required DatabaseOptional/SigLevel    = Optional TrustAll/' /etc/pacman.conf
           pacman --noconfirm --noprogressbar -Syyu
-          pacman --noconfirm --noprogressbar -Sy clang git
+          pacman --noconfirm --noprogressbar -Sy --needed clang git
 
       - name: Check clang-format
         env:
           WORKSPACE: ${{ github.workspace }}
         run: |
           git config --global --add safe.directory "$WORKSPACE"
-          .github/workflows/clang-format-check.sh "." "llvm" "^subprojects$" ""
+          .github/workflows/clang-format-check.sh "." "llvm" "^\./subprojects/" ""
 
       - name: Report failure in job summary
         if: failure()
@@ -95,6 +118,7 @@ jobs:
   zizmor:
     name: Workflow Security Lint (zizmor)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write

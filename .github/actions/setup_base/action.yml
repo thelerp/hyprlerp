@@ -4,7 +4,11 @@ inputs:
   INSTALL_XORG_PKGS:
     description: 'Install xorg dependencies'
     required: false
-    default: false
+    default: 'false'
+  SKIP_CHECKOUT:
+    description: 'Skip checking out repository (when already checked out by caller)'
+    required: false
+    default: 'false'
 
 runs:
   using: "composite"
@@ -14,9 +18,10 @@ runs:
       run: |
         sed -i 's/SigLevel    = Required DatabaseOptional/SigLevel    = Optional TrustAll/' /etc/pacman.conf
         pacman --noconfirm --noprogressbar -Syyu
-        pacman --noconfirm --noprogressbar -Sy \
+        pacman --noconfirm --noprogressbar -Sy --needed \
           base-devel \
           cairo \
+          ccache \
           clang \
           cmake \
           git \
@@ -57,6 +62,7 @@ runs:
           pixman \
           pkgconf \
           pugixml \
+          python \
           scdoc \
           seatd \
           systemd \
@@ -72,49 +78,43 @@ runs:
           librsvg \
           re2
 
-    - name: Get hyprwayland-scanner-git
+    - name: Build and install Hypr* git dependencies
       shell: bash
       run: |
-        git clone https://github.com/hyprwm/hyprwayland-scanner --recursive
-        cd hyprwayland-scanner
-        cmake --no-warn-unused-cli -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -S . -B ./build
-        cmake --build ./build --config Release --target all -j`nproc 2>/dev/null || getconf NPROCESSORS_CONF`
-        cmake --install build
+        set -euo pipefail
+        JOBS="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
+        DEPS_DIR="/tmp/hypr-deps"
+        rm -rf "$DEPS_DIR"
+        mkdir -p "$DEPS_DIR"
 
-    - name: Get hyprwire-git
-      shell: bash
-      run: |
-        git clone https://github.com/hyprwm/hyprwire --recursive
-        cd hyprwire
-        cmake --no-warn-unused-cli -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -S . -B ./build
-        cmake --build ./build --config Release --target all -j`nproc 2>/dev/null || getconf NPROCESSORS_CONF`
-        cmake --install build
+        build_cmake_dep() {
+          local repo="$1"
+          local name="$2"
+          shift 2
+          git clone --depth=1 --recursive "$repo" "${DEPS_DIR}/${name}"
+          cmake -S "${DEPS_DIR}/${name}" -B "${DEPS_DIR}/${name}/build" -G Ninja \
+            --no-warn-unused-cli \
+            -DCMAKE_BUILD_TYPE:STRING=Release \
+            -DCMAKE_INSTALL_PREFIX:PATH=/usr \
+            "$@"
+          cmake --build "${DEPS_DIR}/${name}/build" -j"$JOBS"
+          cmake --install "${DEPS_DIR}/${name}/build"
+        }
 
-    - name: Get hyprutils-git
-      shell: bash
-      run: |
-        git clone https://github.com/hyprwm/hyprutils && cd hyprutils && cmake -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -B build && cmake --build build --target hyprutils && cmake --install build
+        build_cmake_dep "https://github.com/hyprwm/hyprwayland-scanner" "hyprwayland-scanner"
+        build_cmake_dep "https://github.com/hyprwm/hyprwire" "hyprwire"
+        build_cmake_dep "https://github.com/hyprwm/hyprutils" "hyprutils"
+        build_cmake_dep "https://github.com/hyprwm/hyprgraphics" "hyprgraphics"
+        build_cmake_dep "https://github.com/thelerp/aquamarine" "aquamarine"
+        build_cmake_dep "https://github.com/hyprwm/hyprtoolkit-lua" "hyprtoolkit-lua" -DBUILD_TESTING=OFF
 
-    - name: Get hyprgraphics-git
-      shell: bash
-      run: |
-        git clone https://github.com/hyprwm/hyprgraphics && cd hyprgraphics && cmake -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -B build && cmake --build build --target hyprgraphics && cmake --install build
-
-    - name: Get aquamarine-git
-      shell: bash
-      run: |
-        git clone https://github.com/thelerp/aquamarine && cd aquamarine && cmake -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -B build && cmake --build build --target aquamarine && cmake --install build
-
-    - name: Get hyprtoolkit-lua-git
-      shell: bash
-      run: |
-        git clone https://github.com/hyprwm/hyprtoolkit-lua && cd hyprtoolkit-lua && cmake -DCMAKE_BUILD_TYPE:STRING=Release -DCMAKE_INSTALL_PREFIX:PATH=/usr -DBUILD_TESTING=OFF -B build && cmake --build build && cmake --install build
+        rm -rf "$DEPS_DIR"
 
     - name: Get Xorg pacman pkgs
       shell: bash
       if: inputs.INSTALL_XORG_PKGS == 'true'
       run: |
-        pacman --noconfirm --noprogressbar -Sy \
+        pacman --noconfirm --noprogressbar -Sy --needed \
           xorg-fonts-encodings \
           xorg-server-common \
           xorg-setxkbmap \
@@ -122,7 +122,8 @@ runs:
           xorg-xwayland
 
     - name: Checkout hyprlerp
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      if: inputs.SKIP_CHECKOUT != 'true'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: recursive
         persist-credentials: false

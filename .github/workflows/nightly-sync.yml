@@ -21,6 +21,7 @@ jobs:
   sync:
     name: Sync upstream Hyprland -> PR
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container:
       image: archlinux
     permissions:
@@ -30,26 +31,31 @@ jobs:
       updated: ${{ steps.merge.outputs.updated }}
       upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
       failure_stage: ${{ steps.record_stage.outputs.stage }}
+      conflict_files: ${{ steps.merge.outputs.conflict_files }}
     steps:
       - name: Initialize stage tracking
         run: echo "CURRENT_STAGE=checkout" >> "$GITHUB_ENV"
 
-      - name: Checkout repository actions
+      - name: Install git
+        run: |
+          sed -i 's/SigLevel    = Required DatabaseOptional/SigLevel    = Optional TrustAll/' /etc/pacman.conf
+          pacman --noconfirm --noprogressbar -Syyu
+          pacman --noconfirm --noprogressbar -Sy --needed git
+
+      - name: Checkout hyprlerp
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/actions
+          fetch-depth: 0
+          submodules: recursive
           persist-credentials: false
-
-      - name: Setup base
-        uses: ./.github/actions/setup_base
-        with:
-          INSTALL_XORG_PKGS: true
 
       - name: Fetch upstream and merge into sync branch
         id: merge
+        env:
+          WORKSPACE: ${{ github.workspace }}
         run: |
           echo "CURRENT_STAGE=merge" >> "$GITHUB_ENV"
-          git fetch --unshallow origin main 2>/dev/null || git fetch origin main
+          git config --global --add safe.directory "$WORKSPACE"
           git checkout -B nightly-sync/upstream origin/main
           git remote remove upstream 2>/dev/null || true
           git remote add upstream https://github.com/hyprwm/Hyprland.git
@@ -65,17 +71,54 @@ jobs:
           fi
           git config user.name "lerp-bot"
           git config user.email "bot@thelerp.org"
-          git merge --no-edit upstream/main -m "Merge Hyprland main ($short_sha)"
+          if ! git merge --no-edit upstream/main -m "Merge Hyprland main ($short_sha)"; then
+            conflicts=$(git diff --name-only --diff-filter=U | paste -sd ',' -)
+            echo "conflict_files=${conflicts}" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Upstream merge conflicts (\`${short_sha}\`)"
+              git diff --name-only --diff-filter=U | sed 's/^/- `/' | sed 's/$/`/'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           git submodule update --init --recursive
           echo "updated=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build and run hyprland_gtests
+      - name: Setup base
         if: steps.merge.outputs.updated == 'true'
+        uses: ./.github/actions/setup_base
+        with:
+          INSTALL_XORG_PKGS: 'true'
+          SKIP_CHECKOUT: 'true'
+
+      - name: Restore ccache
+        if: steps.merge.outputs.updated == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-nightly-${{ hashFiles('CMakeLists.txt', 'src/version.h.in') }}-${{ steps.merge.outputs.upstream_sha }}
+          restore-keys: |
+            ccache-nightly-${{ hashFiles('CMakeLists.txt', 'src/version.h.in') }}-
+            ccache-arch-${{ hashFiles('CMakeLists.txt', 'src/version.h.in') }}-
+            ccache-arch-
+
+      - name: Build and run unit tests
+        if: steps.merge.outputs.updated == 'true'
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: 'true'
         run: |
           echo "CURRENT_STAGE=build-and-test" >> "$GITHUB_ENV"
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DNO_UWSM=ON
-          cmake --build build --target Hyprland hyprland_gtests -j"$(nproc)"
-          ctest --test-dir build --output-on-failure -R hyprland_gtests
+          ccache --zero-stats
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DBUILD_TESTING=ON \
+            -DNO_UWSM=ON
+          cmake --build build --target Hyprland start-hyprland hyprland_gtests -j"$(nproc)"
+          ccache --show-stats
+          ctest --test-dir build --output-on-failure --no-tests=error -j"$(nproc)"
 
       - name: Push sync branch and open/update PR
         if: steps.merge.outputs.updated == 'true' && inputs.dry_run != true
@@ -90,7 +133,7 @@ jobs:
           git push --force-with-lease origin HEAD:refs/heads/nightly-sync/upstream
           pacman --noconfirm --noprogressbar -Sy --needed github-cli
           pr_title="chore(upstream): sync Hyprland main (${SHORT_SHA})"
-          pr_body=$(printf 'Automated upstream sync from `hyprwm/Hyprland` (`main` @ `%s`).\n\n- `Hyprland` and `hyprland_gtests` built and passed.\n- Merge after CI completes.\n' "$UPSTREAM_SHA")
+          pr_body=$(printf 'Automated upstream sync from `hyprwm/Hyprland` (`main` @ `%s`).\n\n- `Hyprland`, `start-hyprland`, and `hyprland_gtests` built and passed.\n- Merge after CI completes.\n' "$UPSTREAM_SHA")
           existing_pr=$(gh pr list --repo "$REPO" --head nightly-sync/upstream --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing_pr" ]; then
             gh pr edit "$existing_pr" --repo "$REPO" --title "$pr_title" --body "$pr_body"
@@ -108,6 +151,7 @@ jobs:
     needs: sync
     if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.updated == 'true')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       issues: write
     steps:
@@ -119,6 +163,7 @@ jobs:
           SYNC_UPDATED: ${{ needs.sync.outputs.updated }}
           UPSTREAM_SHA: ${{ needs.sync.outputs.upstream_sha }}
           FAILURE_STAGE: ${{ needs.sync.outputs.failure_stage }}
+          CONFLICT_FILES: ${{ needs.sync.outputs.conflict_files }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           existing=$(gh issue list --repo "$REPO" --label nightly-sync-blocked --state open --json number --jq '.[0].number // empty')
@@ -130,7 +175,12 @@ jobs:
           fi
           if [ "$SYNC_RESULT" = "failure" ]; then
             gh label create nightly-sync-blocked --repo "$REPO" --color d93f0b --description "Upstream nightly sync failed or hit merge conflicts" 2>/dev/null || true
-            body=$(printf 'Automated upstream sync from `hyprwm/Hyprland` (`main` @ `%s`) failed during stage `%s`.\n\nBranch `main` was left untouched.\n\nWorkflow run: %s\n' "${UPSTREAM_SHA:-unknown}" "${FAILURE_STAGE:-unknown}" "$RUN_URL")
+            conflict_section=""
+            if [ -n "$CONFLICT_FILES" ]; then
+              conflict_list=$(printf '%s\n' "$CONFLICT_FILES" | tr ',' '\n' | sed 's/^/- `/' | sed 's/$/`/')
+              conflict_section=$(printf '\nConflicting files:\n%s\n' "$conflict_list")
+            fi
+            body=$(printf 'Automated upstream sync from `hyprwm/Hyprland` (`main` @ `%s`) failed during stage `%s`.\n%s\nBranch `main` was left untouched.\n\nWorkflow run: %s\n' "${UPSTREAM_SHA:-unknown}" "${FAILURE_STAGE:-unknown}" "$conflict_section" "$RUN_URL")
             if [ -n "$existing" ]; then
               gh issue edit "$existing" --repo "$REPO" --body "$body"
             else
