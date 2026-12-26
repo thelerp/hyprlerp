@@ -129,8 +129,7 @@ void Monitor::Damage::window(PHLWINDOW pWindow, bool forceFull) {
 
     for (auto const& m : State::monitorState()->monitors()) {
         if (forceFull || pWindow->presentation().visibleOn(m)) { // only damage if window is rendered on monitor
-            CBox fixedDamageBox = {windowBox.x - m->m_position.x, windowBox.y - m->m_position.y, windowBox.width, windowBox.height};
-            fixedDamageBox.scale(m->m_scale).round();
+            const CBox fixedDamageBox = Render::pixelBoxForLogical({windowBox.x - m->m_position.x, windowBox.y - m->m_position.y, windowBox.width, windowBox.height}, m->m_scale);
             m->addDamage(fixedDamageBox);
         }
     }
@@ -160,7 +159,7 @@ void Monitor::Damage::box(const CBox& box, bool skipFrameSchedule) {
             continue; // don't damage mirrors traditionally
 
         if (!skipFrameSchedule) {
-            CBox monitorBox = box.copy().translate(-m->m_position).scale(m->m_scale).round();
+            const CBox monitorBox = Render::pixelBoxForLogical(box.copy().translate(-m->m_position), m->m_scale);
             m->addDamage(monitorBox);
         }
     }

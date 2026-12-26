@@ -21,7 +21,7 @@ std::optional<CBox> CBorderPassElement::boundingBox(Render::CRenderContext& ctx)
         return std::nullopt;
 
     const double pad = std::ceil(sc<double>(m_data.borderSize) * ctx.m_data.pMonitor->m_scale) + 2.0;
-    return m_data.box.copy().expand(pad).scale(1.F / ctx.m_data.pMonitor->m_scale).round();
+    return m_data.box.copy().expand(pad).scale(1.0 / ctx.m_data.pMonitor->m_scale);
 }
 
 std::optional<CBox> CBorderPassElement::hollowInterior(Render::CRenderContext& ctx) {

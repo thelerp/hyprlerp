@@ -18,7 +18,9 @@
 #include <desktop/state/FadingOutState.hpp>
 #include <desktop/state/WindowState.hpp>
 #include <desktop/view/window/WindowBackend.hpp>
+#include <desktop/view/window/WindowPresentation.hpp>
 #include <event/EventBus.hpp>
+#include <output/Damage.hpp>
 #include <layout/LayoutManager.hpp>
 #include <seat/SeatManager.hpp>
 #include <sessionLock/SessionLockManager.hpp>
@@ -46,7 +48,9 @@
 #include <render/Framebuffer.hpp>
 #include <render/Renderer.hpp>
 #include <render/decorations/DecorationPositioner.hpp>
+#include <render/decorations/IHyprWindowDecoration.hpp>
 #include <render/scene/SceneSelection.hpp>
+#include <render/transformer/Transformer.hpp>
 #include <state/MonitorState.hpp>
 #include <workspace/RegularWorkspace.hpp>
 
@@ -108,6 +112,35 @@ namespace {
         SP<IFramebuffer> createFB(const std::string&) override {
             return makeShared<CSizeChangeFadeoutFB>();
         }
+    };
+
+    class CTestStubDecoration : public IHyprWindowDecoration {
+      public:
+        CTestStubDecoration(PHLWINDOW window, SDecorationPositioningInfo info, uint64_t flags) : IHyprWindowDecoration(window), m_info(info), m_flags(flags) {}
+
+        SDecorationPositioningInfo getPositioningInfo() override {
+            return m_info;
+        }
+        void            onPositioningReply(const SDecorationPositioningReply&) override {}
+        void            draw(Render::CRenderContext&, PHLMONITOR, float const&, const Render::SWindowRenderPresentation&) override {}
+        eDecorationType getDecorationType() override {
+            return DECORATION_CUSTOM;
+        }
+        void             updateWindow(PHLWINDOW) override {}
+        void             damageEntire() override {}
+        eDecorationLayer getDecorationLayer() override {
+            return DECORATION_LAYER_UNDER;
+        }
+        uint64_t getDecorationFlags() override {
+            return m_flags;
+        }
+        std::string getDisplayName() override {
+            return "TestStubDecoration";
+        }
+
+      private:
+        SDecorationPositioningInfo m_info;
+        uint64_t                   m_flags = 0;
     };
 
     class WindowFadeoutSizeChangeUnit : public ::testing::Test {
@@ -506,4 +539,126 @@ TEST_F(WindowFadeoutSizeChangeUnit, TightSnapshotGeometryClampsAndRespectsDownsc
     const auto empty = computeWindowSnapshotGeometry(CBox{100, 100, 0, 0}, {1920, 1080}, {1920, 1080}, 1.0, true);
     EXPECT_FALSE(empty.tight);
     EXPECT_EQ(empty.fbSize, (Vector2D{1920, 1080}));
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, CloseRetainsDecorationExtentsThroughUnmapDamageAndFadeout) {
+    // Reproduce DP-1 (3840x2160 @ 1.5x -> 2560x1440 logical) with a 1280x800 floating window
+    // carrying a 28px top titlebar, 1px border, and 18px drop shadow (offset 0, 4).
+    m_monitor->m_position        = {0, 0};
+    m_monitor->m_scale           = 1.5F;
+    m_monitor->m_size            = {2560, 1440};
+    m_monitor->m_pixelSize       = {3840, 2160};
+    m_monitor->m_transformedSize = {3840, 2160};
+    m_monitor->m_damage.setSize(m_monitor->m_transformedSize);
+    m_monitor->m_damage.beginTransaction().commit();
+    Event::bus()->m_events.monitor.added.emit(m_monitor);
+
+    const CBox WIN_BOX{640, 320, 1280, 800};
+    auto       win = createWindow(WIN_BOX);
+    Event::bus()->m_events.window.open.emit(win);
+
+    // Sticky top titlebar (28px, part of main window) + absolute drop shadow (20px sides, 48px top, 24px bottom).
+    SDecorationPositioningInfo titleInfo;
+    titleInfo.policy         = DECORATION_POSITION_STICKY;
+    titleInfo.priority       = 10005;
+    titleInfo.edges          = DECORATION_EDGE_TOP;
+    titleInfo.reserved       = true;
+    titleInfo.desiredExtents = {{0.0, 28.0}, {0.0, 0.0}};
+    win->presentation().addDecoration(makeShared<CTestStubDecoration>(win, titleInfo, DECORATION_PART_OF_MAIN_WINDOW | DECORATION_INSIDE_BORDER));
+
+    SDecorationPositioningInfo shadowInfo;
+    shadowInfo.policy         = DECORATION_POSITION_ABSOLUTE;
+    shadowInfo.edges          = DECORATION_EDGE_TOP | DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT;
+    shadowInfo.desiredExtents = {{20.0, 48.0}, {20.0, 24.0}};
+    win->presentation().addDecoration(makeShared<CTestStubDecoration>(win, shadowInfo, DECORATION_NON_SOLID));
+    Render::decorationPositioner()->onWindowUpdate(win);
+
+    const SBoxExtents BEFORE_CLOSE = win->getFullWindowExtents();
+    ASSERT_GE(BEFORE_CLOSE.topLeft.x, 20.0);
+    ASSERT_GE(BEFORE_CLOSE.topLeft.y, 48.0);
+    ASSERT_GE(BEFORE_CLOSE.bottomRight.x, 20.0);
+    ASSERT_GE(BEFORE_CLOSE.bottomRight.y, 24.0);
+
+    // Emit window.close (as CWindow::unmapWindow() does BEFORE captureCloseSnapshots, Damage::window, and CWindowFadeout::create).
+    Event::bus()->m_events.window.close.emit(win);
+
+    // Cached decoration extents and included-deco box MUST survive window.close until onWindowUnmap().
+    const SBoxExtents AFTER_CLOSE = win->getFullWindowExtents();
+    EXPECT_DOUBLE_EQ(AFTER_CLOSE.topLeft.x, BEFORE_CLOSE.topLeft.x);
+    EXPECT_DOUBLE_EQ(AFTER_CLOSE.topLeft.y, BEFORE_CLOSE.topLeft.y);
+    EXPECT_DOUBLE_EQ(AFTER_CLOSE.bottomRight.x, BEFORE_CLOSE.bottomRight.x);
+    EXPECT_DOUBLE_EQ(AFTER_CLOSE.bottomRight.y, BEFORE_CLOSE.bottomRight.y);
+
+    const CBox INCLUDED_BOX = Render::decorationPositioner()->getBoxWithIncludedDecos(win);
+    EXPECT_LE(INCLUDED_BOX.y, WIN_BOX.y - 28.0);
+
+    // Unmap damage must cover the entire shadow + titlebar + border region in device pixels.
+    m_monitor->m_damage.beginTransaction().commit();
+    Monitor::Damage::window(win, true);
+    const CRegion UNMAP_DAMAGE = m_monitor->m_damage.getBufferDamage(1);
+    const CBox    EXPECTED_PX  = Render::pixelBoxForLogical({WIN_BOX.x - 20.0, WIN_BOX.y - 48.0, WIN_BOX.w + 40.0, WIN_BOX.h + 72.0}, 1.5);
+    EXPECT_TRUE(CRegion{EXPECTED_PX}.subtract(UNMAP_DAMAGE).empty());
+
+    // Fadeout created after m_isMapped = false must still inherit full decoration extents and damage them.
+    win->m_isMapped = false;
+    auto snapshot   = makeShared<CSizeChangeFadeoutFB>();
+    m_monitor->m_damage.beginTransaction().commit();
+    auto fadeout = CWindowFadeout::create(win, snapshot, 1.0F);
+    ASSERT_TRUE(fadeout);
+    const CRegion FADEOUT_DAMAGE = m_monitor->m_damage.getBufferDamage(1);
+    EXPECT_TRUE(CRegion{EXPECTED_PX}.subtract(FADEOUT_DAMAGE).empty());
+
+    // After CWindow::onUnmap() calls onWindowUnmap(), cached extents are released cleanly.
+    Render::decorationPositioner()->onWindowUnmap(win);
+    const SBoxExtents AFTER_UNMAP = Render::decorationPositioner()->getWindowDecorationExtents(win);
+    EXPECT_EQ(AFTER_UNMAP, (SBoxExtents{{0.0, 0.0}, {0.0, 0.0}}));
+
+    // Safety net: window.destroy also clears any remaining entry if unmap was bypassed.
+    win->m_isMapped = true;
+    Event::bus()->m_events.window.open.emit(win);
+    Render::decorationPositioner()->onWindowUpdate(win);
+    ASSERT_GE(Render::decorationPositioner()->getWindowDecorationExtents(win).topLeft.y, 48.0);
+    Event::bus()->m_events.window.destroy.emit(win);
+    EXPECT_EQ(Render::decorationPositioner()->getWindowDecorationExtents(win), (SBoxExtents{{0.0, 0.0}, {0.0, 0.0}}));
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, FadeoutDamageCoversSnapshotLogicalBoxBeyondDecorationExtents) {
+    m_monitor->m_position        = {0, 0};
+    m_monitor->m_scale           = 1.5F;
+    m_monitor->m_size            = {2560, 1440};
+    m_monitor->m_pixelSize       = {3840, 2160};
+    m_monitor->m_transformedSize = {3840, 2160};
+    m_monitor->m_damage.setSize(m_monitor->m_transformedSize);
+    Event::bus()->m_events.monitor.added.emit(m_monitor);
+
+    const CBox WIN_BOX{640, 320, 1280, 800};
+    auto       win                 = createWindow(WIN_BOX);
+    auto       snapshot            = makeShared<CSizeChangeFadeoutFB>();
+    snapshot->m_snapshotLogicalBox = CBox{WIN_BOX.x - 32.0, WIN_BOX.y - 60.0, WIN_BOX.w + 64.0, WIN_BOX.h + 96.0};
+
+    m_monitor->m_damage.beginTransaction().commit();
+    auto fadeout = CWindowFadeout::create(win, snapshot, 1.0F);
+    ASSERT_TRUE(fadeout);
+
+    const CBox    RENDERED_PX = fadeout->renderBox();
+    const CRegion DAMAGE      = m_monitor->m_damage.getBufferDamage(1);
+    EXPECT_TRUE(CRegion{Render::pixelBoxForLogical(RENDERED_PX, 1.0)}.subtract(DAMAGE).empty());
+}
+
+TEST_F(WindowFadeoutSizeChangeUnit, FractionalScaleDamageBoxNeverUnderCoversEdges) {
+    m_monitor->m_position        = {0, 0};
+    m_monitor->m_scale           = 1.5F;
+    m_monitor->m_size            = {2560, 1440};
+    m_monitor->m_pixelSize       = {3840, 2160};
+    m_monitor->m_transformedSize = {3840, 2160};
+    m_monitor->m_damage.setSize(m_monitor->m_transformedSize);
+    Event::bus()->m_events.monitor.added.emit(m_monitor);
+
+    for (const CBox& logicalBox : {CBox{100.33, 50.33, 100.33, 50.33}, CBox{100.5, 50.5, 100.0, 50.0}, CBox{100.67, 50.67, 100.67, 50.67}}) {
+        m_monitor->m_damage.beginTransaction().commit();
+        Monitor::Damage::box(logicalBox);
+        const CRegion DAMAGE      = m_monitor->m_damage.getBufferDamage(1);
+        const CBox    EXPECTED_PX = Render::pixelBoxForLogical(logicalBox, 1.5);
+        EXPECT_TRUE(CRegion{EXPECTED_PX}.subtract(DAMAGE).empty());
+    }
 }

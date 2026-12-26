@@ -11,6 +11,7 @@
 #include <render/pass/Pass.hpp>
 #include <render/pass/RectPassElement.hpp>
 #include <render/pass/TexPassElement.hpp>
+#include <render/transformer/Transformer.hpp>
 
 #include "../helpers/TestMocks.hpp"
 
@@ -497,6 +498,34 @@ namespace {
         // Top-left and top-right rounded corners must NOT be marked opaque
         EXPECT_TRUE((opaque.copy().intersect(CBox{0, 0, 18, 18}).empty()));
         EXPECT_TRUE((opaque.copy().intersect(CBox{982, 0, 18, 18}).empty()));
+    }
+
+    TEST_F(CPassOcclusionTest, FractionalScaleTexAndRectBoundingBoxesCoverRightAndBottomEdges) {
+        Render::CRenderContext ctx;
+        initContext(ctx);
+        m_monitor->m_scale = 1.5F;
+
+        // Physical box [152, 454) x [200, 242): at 1.5x, 152/1.5 = 101.333 and 302/1.5 = 201.333.
+        // Rounding in logical space previously shrank x+w from 454 to 453, dropping pixel column 453.
+        const CBox       physBox{152, 200, 302, 42};
+        CTexPassElement  texEl{CTexPassElement::SRenderData{.box = physBox}};
+        CRectPassElement rectEl{CRectPassElement::SRectData{.box = physBox, .color = Colors::WHITE}};
+
+        const auto       texBB  = texEl.boundingBox(ctx);
+        const auto       rectBB = rectEl.boundingBox(ctx);
+        ASSERT_TRUE(texBB.has_value());
+        ASSERT_TRUE(rectBB.has_value());
+
+        const CBox texPhys  = Render::pixelBoxForLogical(*texBB, 1.5);
+        const CBox rectPhys = Render::pixelBoxForLogical(*rectBB, 1.5);
+        EXPECT_LE(texPhys.x, physBox.x);
+        EXPECT_LE(texPhys.y, physBox.y);
+        EXPECT_GE(texPhys.x + texPhys.w, physBox.x + physBox.w);
+        EXPECT_GE(texPhys.y + texPhys.h, physBox.y + physBox.h);
+        EXPECT_LE(rectPhys.x, physBox.x);
+        EXPECT_LE(rectPhys.y, physBox.y);
+        EXPECT_GE(rectPhys.x + rectPhys.w, physBox.x + physBox.w);
+        EXPECT_GE(rectPhys.y + rectPhys.h, physBox.y + physBox.h);
     }
 
 }

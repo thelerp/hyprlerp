@@ -604,6 +604,9 @@ void CWindow::onUnmap() {
 
     m_workspace.reset();
 
+    if (Render::decorationPositioner())
+        Render::decorationPositioner()->onWindowUnmap(m_self.lock());
+
     if (m_backend->isX11())
         return;
 
@@ -1985,7 +1988,8 @@ void CWindow::unmapWindow() {
     m_realSize->setConfig(Config::animationTree()->getAnimationPropertyConfig("windowsOut"));
     m_presentation->alpha(WINDOW_ALPHA_FADE)->setConfig(Config::animationTree()->getAnimationPropertyConfig("fadeOut"));
 
-    Desktop::fadingOutState()->add(CWindowFadeout::create(m_self.lock(), SNAPSHOTS->monitor, FADEOUTALPHA, SNAPSHOTS->workspace));
+    if (SNAPSHOTS)
+        Desktop::fadingOutState()->add(CWindowFadeout::create(m_self.lock(), SNAPSHOTS->monitor, FADEOUTALPHA, SNAPSHOTS->workspace));
 
     // recheck idle inhibitors
     Input::mgr()->recheckIdleInhibitorStatus();

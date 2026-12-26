@@ -46,7 +46,10 @@ std::optional<CBox> CTexPassElement::boundingBox(Render::CRenderContext& ctx) {
     if (!m_data.clipRegion.empty())
         box = box.intersection(m_data.clipRegion.getExtents());
 
-    return box.scale(1.F / ctx.m_data.pMonitor->m_scale).round();
+    if (!ctx.m_data.pMonitor || ctx.m_data.pMonitor->m_scale <= 0.F)
+        return std::nullopt;
+
+    return box.scale(1.0 / ctx.m_data.pMonitor->m_scale);
 }
 
 CRegion CTexPassElement::opaqueRegion(Render::CRenderContext& ctx) {

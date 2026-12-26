@@ -603,6 +603,13 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
             addPassElement(ctx, makeUnique<CRectPassElement>(data));
         }
 
+        if (const auto WIN = fadeout->followedWindow(); WIN && WIN->isSizeChangePending() && WIN->sizeChangeSurfaceMatchesOld())
+            continue;
+
+        const float FADEOUT_ALPHA = fadeout->alpha();
+        if (FADEOUT_ALPHA < 0.004F)
+            continue;
+
         if (EFFECTS.preBlur) {
             CRectPassElement::SRectData data;
             data.box           = EFFECTS.preBlur->box;
@@ -614,13 +621,6 @@ void IHyprRenderer::renderFadeouts(CRenderContext& ctx, PHLMONITOR monitor, Desk
             data.xray          = EFFECTS.preBlur->xray;
             addPassElement(ctx, makeUnique<CRectPassElement>(data));
         }
-
-        if (const auto WIN = fadeout->followedWindow(); WIN && WIN->isSizeChangePending() && WIN->sizeChangeSurfaceMatchesOld())
-            continue;
-
-        const float FADEOUT_ALPHA = fadeout->alpha();
-        if (FADEOUT_ALPHA < 0.004F)
-            continue;
 
         CTexPassElement::SRenderData data;
         data.tex                   = FB->getTexture();

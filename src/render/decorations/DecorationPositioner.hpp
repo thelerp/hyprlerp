@@ -76,6 +76,7 @@ namespace Render {
 
         // called on resize, or insert/removal of a new deco
         void        onWindowUpdate(PHLWINDOW pWindow);
+        void        onWindowUnmap(PHLWINDOW pWindow);
         void        uncacheDecoration(IHyprWindowDecoration* deco);
         SBoxExtents getWindowDecorationReserved(PHLWINDOWREF pWindow);
         SBoxExtents getWindowDecorationExtents(PHLWINDOWREF pWindow, bool inputOnly = false);
@@ -110,12 +111,11 @@ namespace Render {
 
         SWindowPositioningData*             getDataFor(IHyprWindowDecoration* pDecoration, PHLWINDOW pWindow);
         SBoxExtents                         computeWindowDecorationExtents(PHLWINDOWREF pWindow, bool inputOnly);
-        void                                onWindowUnmap(PHLWINDOW pWindow);
         void                                onWindowMap(PHLWINDOW pWindow);
         void                                sanitizeDatas();
 
         struct {
-            CHyprSignalListener windowClose;
+            CHyprSignalListener windowDestroy;
             CHyprSignalListener windowOpen;
         } m_listeners;
     };

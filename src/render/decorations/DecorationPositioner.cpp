@@ -12,8 +12,12 @@ UP<CDecorationPositioner>& Render::decorationPositioner() {
 }
 
 CDecorationPositioner::CDecorationPositioner() {
-    m_listeners.windowClose = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) { onWindowUnmap(window); });
-    m_listeners.windowOpen  = Event::bus()->m_events.window.open.listen([this](PHLWINDOW window) { onWindowMap(window); });
+    // Keep cached decoration extents alive across window.close so snapshot capture,
+    // unmap damage, and close fadeout creation see full titlebar/border/shadow extents.
+    // CWindow::onUnmap() calls onWindowUnmap() once unmap damage and fadeouts are done;
+    // window.destroy acts as a fallback if a window is destroyed without unmapping.
+    m_listeners.windowDestroy = Event::bus()->m_events.window.destroy.listen([this](PHLWINDOWREF window) { m_windowDatas.erase(window); });
+    m_listeners.windowOpen    = Event::bus()->m_events.window.open.listen([this](PHLWINDOW window) { onWindowMap(window); });
 }
 
 Vector2D CDecorationPositioner::getEdgeDefinedPoint(uint32_t edges, PHLWINDOWREF pWindow) {

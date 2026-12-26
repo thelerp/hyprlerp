@@ -87,6 +87,15 @@ SP<CWindowFadeout> CWindowFadeout::createBase(PHLWINDOW window, SP<Render::IFram
         .topLeft     = {std::ceil(std::max(0.0, FULL_EXTENTS.topLeft.x)) + 4.0, std::ceil(std::max(0.0, FULL_EXTENTS.topLeft.y)) + 4.0},
         .bottomRight = {std::ceil(std::max(0.0, FULL_EXTENTS.bottomRight.x)) + 4.0, std::ceil(std::max(0.0, FULL_EXTENTS.bottomRight.y)) + 4.0},
     };
+    if (const auto FB = fadeout->m_framebuffer ? fadeout->m_framebuffer : fadeout->m_workspaceFramebuffer;
+        FB && FB->m_snapshotLogicalBox && FB->m_snapshotLogicalBox->w > 0.0 && FB->m_snapshotLogicalBox->h > 0.0) {
+        const CBox& SNAP = *FB->m_snapshotLogicalBox;
+        fadeout->m_damageExtents.addExtents({
+            .topLeft     = {std::ceil(std::max(0.0, fadeout->m_sourcePos.x - SNAP.x)) + 2.0, std::ceil(std::max(0.0, fadeout->m_sourcePos.y - SNAP.y)) + 2.0},
+            .bottomRight = {std::ceil(std::max(0.0, (SNAP.x + SNAP.w) - (fadeout->m_sourcePos.x + fadeout->m_sourceSize.x))) + 2.0,
+                            std::ceil(std::max(0.0, (SNAP.y + SNAP.h) - (fadeout->m_sourcePos.y + fadeout->m_sourceSize.y))) + 2.0},
+        });
+    }
 
     if (*PDIMAROUND && window->m_ruleApplicator->dimAround().valueOrDefault())
         fadeout->m_effects.dimAroundAlpha = *PDIMAROUND;
@@ -100,7 +109,8 @@ void CWindowFadeout::damageFadeoutBox() {
         return;
     }
 
-    CBox curr = currentBox();
+    const CBox BASE = currentBox();
+    CBox       curr = BASE;
     if (m_sourceSize.x > 0.0 && m_sourceSize.y > 0.0) {
         const double scaleX = std::max(1.0, curr.w / m_sourceSize.x);
         const double scaleY = std::max(1.0, curr.h / m_sourceSize.y);
@@ -108,6 +118,20 @@ void CWindowFadeout::damageFadeoutBox() {
             .topLeft     = {m_damageExtents.topLeft.x * scaleX, m_damageExtents.topLeft.y * scaleY},
             .bottomRight = {m_damageExtents.bottomRight.x * scaleX, m_damageExtents.bottomRight.y * scaleY},
         });
+
+        const auto FB = m_framebuffer ? m_framebuffer : m_workspaceFramebuffer;
+        if (FB && FB->m_snapshotLogicalBox && FB->m_snapshotLogicalBox->w > 0.0 && FB->m_snapshotLogicalBox->h > 0.0) {
+            const CBox&    SNAP  = *FB->m_snapshotLogicalBox;
+            const Vector2D SCALE = {BASE.w / m_sourceSize.x, BASE.h / m_sourceSize.y};
+            CBox           snapBox{
+                BASE.x - ((m_sourcePos.x - SNAP.x) * SCALE.x),
+                BASE.y - ((m_sourcePos.y - SNAP.y) * SCALE.y),
+                SNAP.w * SCALE.x,
+                SNAP.h * SCALE.y,
+            };
+            snapBox.expand(2.0);
+            curr = unionBoxes(curr, snapBox);
+        }
     } else {
         curr.addExtents(m_damageExtents);
     }

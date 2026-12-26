@@ -19,7 +19,10 @@ std::optional<CBox> CRectPassElement::boundingBox(Render::CRenderContext& ctx) {
     CBox box = m_data.box;
     if (!m_data.clipBox.empty())
         box = box.intersection(m_data.clipBox);
-    return box.scale(1.F / ctx.m_data.pMonitor->m_scale).round();
+    if (!ctx.m_data.pMonitor || ctx.m_data.pMonitor->m_scale <= 0.F)
+        return std::nullopt;
+
+    return box.scale(1.0 / ctx.m_data.pMonitor->m_scale);
 }
 
 CRegion CRectPassElement::opaqueRegion(Render::CRenderContext& ctx) {
