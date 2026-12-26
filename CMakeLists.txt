@@ -267,14 +267,6 @@ if(Git_FOUND)
   endif()
 endif()
 
-configure_file(
-    ${CMAKE_SOURCE_DIR}/src/version.h.in
-    ${CMAKE_SOURCE_DIR}/src/version.h
-    @ONLY
-)
-
-set_source_files_properties(${CMAKE_SOURCE_DIR}/src/version.h PROPERTIES GENERATED TRUE)
-
 set(XKBCOMMON_MINIMUM_VERSION 1.11.0)
 set(WAYLAND_SERVER_MINIMUM_VERSION 1.22.91)
 set(WAYLAND_SERVER_PROTOCOLS_MINIMUM_VERSION 1.49)
@@ -303,6 +295,21 @@ pkg_check_modules(deps
   libcanberra
 )
 
+set(WAYLAND_SERVER_BUILD_VERSION "${deps_wayland-server_VERSION}")
+set(LIBINPUT_BUILD_VERSION "${deps_libinput_VERSION}")
+set(LIBDRM_BUILD_VERSION "${deps_libdrm_VERSION}")
+set(PIXMAN_BUILD_VERSION "${deps_pixman-1_VERSION}")
+set(XKBCOMMON_BUILD_VERSION "${deps_xkbcommon_VERSION}")
+set(GBM_BUILD_VERSION "${deps_gbm_VERSION}")
+
+configure_file(
+    ${CMAKE_SOURCE_DIR}/src/version.h.in
+    ${CMAKE_SOURCE_DIR}/src/version.h
+    @ONLY
+)
+
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/version.h PROPERTIES GENERATED TRUE)
+
 pkg_search_module(LUA REQUIRED IMPORTED_TARGET GLOBAL lua55 lua5.5 lua-55 lua-5.5 lua>=5.5 lua<5.6)
 
 find_package(hyprwayland-scanner 0.3.10 REQUIRED)
@@ -327,15 +334,15 @@ target_link_libraries(hyprland_lib PRIVATE glaze::glaze)
 
 set(USE_GPROF OFF)
 
+if(WITH_ASAN)
+  message(STATUS "Enabling ASan")
+
+  target_compile_options(hyprland_lib PUBLIC -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(hyprland_lib PUBLIC -fsanitize=address)
+endif()
+
 if(CMAKE_BUILD_TYPE MATCHES Debug OR CMAKE_BUILD_TYPE MATCHES DEBUG)
   message(STATUS "Setting debug flags")
-
-  if(WITH_ASAN)
-    message(STATUS "Enabling ASan")
-
-    target_link_libraries(hyprland_lib PUBLIC asan)
-    target_compile_options(hyprland_lib PUBLIC -fsanitize=address)
-  endif()
 
   add_compile_options(-fno-pie -fno-builtin -fno-omit-frame-pointer)
   add_link_options(-no-pie -fno-builtin)

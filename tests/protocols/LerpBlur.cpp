@@ -616,6 +616,7 @@ namespace {
         // Commit the surface; window receives exact SCsdContentInset directly.
         m_wlSurface->m_current.size       = {424, 340};
         m_wlSurface->m_current.bufferSize = {424, 340};
+        m_wlSurface->m_pending.bufferSize = {424, 340};
         m_wlSurface->m_current.transform  = WL_OUTPUT_TRANSFORM_NORMAL;
         m_xdgSurface->m_current.geometry  = {0, 0, 424, 340};
 

@@ -163,6 +163,7 @@ void SSurfaceState::cancelCommitTimer() {
 
 void SSurfaceState::mergeFrom(SSurfaceState& ref) {
     updated.all |= ref.updated.all;
+    size = ref.size;
 
     if (ref.updated.bits.buffer) {
         if (!presentationFeedbacks.empty())
@@ -170,7 +171,6 @@ void SSurfaceState::mergeFrom(SSurfaceState& ref) {
 
         buffer         = ref.buffer;
         texture        = ref.texture;
-        size           = ref.size;
         bufferSize     = ref.bufferSize;
         scanoutInFence = std::move(ref.scanoutInFence);
     } else if (ref.scanoutInFence.isValid()) {
@@ -228,6 +228,7 @@ void SSurfaceState::mergeFrom(SSurfaceState& ref) {
 
 void SSurfaceState::updateFrom(SSurfaceState& ref) {
     updated = ref.updated;
+    size    = ref.size;
 
     if (ref.updated.bits.buffer) {
         if (!presentationFeedbacks.empty())
@@ -235,7 +236,6 @@ void SSurfaceState::updateFrom(SSurfaceState& ref) {
 
         buffer         = ref.buffer;
         texture        = ref.texture;
-        size           = ref.size;
         bufferSize     = ref.bufferSize;
         scanoutInFence = std::move(ref.scanoutInFence);
     } else if (ref.scanoutInFence.isValid()) {

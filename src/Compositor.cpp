@@ -10,7 +10,7 @@
 #include "desktop/history/WindowHistoryTracker.hpp"
 #include "desktop/history/WorkspaceHistoryTracker.hpp"
 #include "helpers/Splashes.hpp"
-#include "helpers/SystemInfo.hpp"
+#include "ipc/s1/SystemInfo.hpp"
 #include "config/ConfigValue.hpp"
 #include "config/shared/inotify/ConfigWatcher.hpp"
 #include "config/shared/monitor/MonitorRuleManager.hpp"
@@ -521,7 +521,7 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
     LOG(Log::DEBUG, "Hyprland PID: {}", m_hyprlandPID);
     if (Env::isTrace()) {
         LOG(Log::TRACE, "===== SYSTEM INFO: =====");
-        LOG(Log::TRACE, "{}", Helpers::SystemInfo::getSystemInfo());
+        LOG(Log::TRACE, "{}", IPC::Socket1::SystemInfo::getSystemInfo());
         LOG(Log::TRACE, "========================");
     }
     LOG(Log::DEBUG, "\n\n"); // pad
