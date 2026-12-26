@@ -270,32 +270,32 @@ namespace Input {
         SWlFixedPos m_lastCursorPosFixed = {};
 
         struct SPendingPointerMotion {
-            bool         pending      = false;
+            bool         pending = false;
             Vector2D     delta;
             Vector2D     unaccel;
             uint32_t     latestTimeMs = 0;
             bool         mouse        = false;
             WP<IPointer> device;
-            uint64_t     flushSeq     = 0;
+            uint64_t     flushSeq = 0;
         } m_pendingMotion;
 
-        void               registerHID(SP<IHID> hid, const std::string& name);
-        void               setupKeyboard(SP<IKeyboard> keeb);
-        void               setupMouse(SP<IPointer> mauz);
+        void            registerHID(SP<IHID> hid, const std::string& name);
+        void            setupKeyboard(SP<IKeyboard> keeb);
+        void            setupMouse(SP<IPointer> mauz);
 
-        void               processMouseDownNormal(const IPointer::SButtonEvent& e, SP<IPointer>);
-        void               processMouseDownKill(const IPointer::SButtonEvent& e);
+        void            processMouseDownNormal(const IPointer::SButtonEvent& e, SP<IPointer>);
+        void            processMouseDownKill(const IPointer::SButtonEvent& e);
 
-        bool               cursorImageUnlocked();
+        bool            cursorImageUnlocked();
 
-        void               disableAllKeyboards(bool virt = false);
+        void            disableAllKeyboards(bool virt = false);
 
-        uint32_t           m_capabilities = 0;
+        uint32_t        m_capabilities = 0;
 
-        void               mouseMoveUnified(uint32_t, bool refocus = false, bool mouse = false, std::optional<Vector2D> overridePos = std::nullopt, bool pointerOnly = false);
-        void               recheckMouseWarpOnMouseInput();
+        void            mouseMoveUnified(uint32_t, bool refocus = false, bool mouse = false, std::optional<Vector2D> overridePos = std::nullopt, bool pointerOnly = false);
+        void            recheckMouseWarpOnMouseInput();
 
-        SP<CTabletTool>    ensureTabletToolPresent(SP<Aquamarine::ITabletTool>);
+        SP<CTabletTool> ensureTabletToolPresent(SP<Aquamarine::ITabletTool>);
 
         // this will be set after a refocus()
         WP<CWLSurfaceResource> m_foundSurfaceToFocus;

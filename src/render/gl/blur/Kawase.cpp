@@ -24,7 +24,7 @@ namespace {
     uint64_t              g_kawaseCacheHits   = 0;
     uint64_t              g_kawaseCacheMisses = 0;
 
-    void     configureMipTexture(const SP<ITexture>& tex) {
+    void                  configureMipTexture(const SP<ITexture>& tex) {
         if (!tex)
             return;
         tex->bind();
@@ -262,9 +262,9 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     params.monW    = std::max(1, sc<int>(params.monSize.x));
     params.monH    = std::max(1, sc<int>(params.monSize.y));
 
-    params.baseShift   = pyramidBaseShift(params.monW, params.monH);
-    int64_t rawPasses  = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
-    float   rawRadius  = m_material->blurSize(ctx, *PBLURSIZE, strength);
+    params.baseShift  = pyramidBaseShift(params.monW, params.monH);
+    int64_t rawPasses = std::clamp<int64_t>(m_material->blurPasses(ctx, *PBLURPASSES), 0, 8);
+    float   rawRadius = m_material->blurSize(ctx, *PBLURSIZE, strength);
     adjustAdaptiveMotionBlur(rawPasses, rawRadius, allowAdaptive && ctx.m_blurAdaptiveMotion, rawPasses, rawRadius);
     params.blurPasses = rawPasses > 0 ? std::clamp<int64_t>(rawPasses, 1, std::max(1, 8 - params.baseShift)) : 0;
     params.blurRadius = params.baseShift > 0 ? std::max(0.5F, rawRadius / sc<float>(1 << params.baseShift)) : rawRadius;
@@ -286,8 +286,8 @@ CDualKawaseBlurProvider::SBlurParams CDualKawaseBlurProvider::resolveBlurParams(
     params.skipPrepare           = (identityPrepare || params.fusedPrepareInFinish) && params.skipCM && !params.requiresPreparedInput;
     params.cacheableMaterial     = (params.rawBackdrop || req.finishFragment == SH_FRAG_BLURFINISH) && !params.requiresPreparedInput;
     const bool halfResFinish     = params.cacheableMaterial && params.blurPasses >= 1;
-    params.identityFinish        = !params.rawBackdrop && params.skipCM && halfResFinish && req.finishFragment == SH_FRAG_BLURFINISH && *PBLURNOISE <= 0.0F &&
-        *PBLURBRIGHTNESS == 1.0F && *PBLURCONTRAST == 1.0F;
+    params.identityFinish = !params.rawBackdrop && params.skipCM && halfResFinish && req.finishFragment == SH_FRAG_BLURFINISH && *PBLURNOISE <= 0.0F && *PBLURBRIGHTNESS == 1.0F &&
+        *PBLURCONTRAST == 1.0F;
     params.fusedFinishInUp  = !params.rawBackdrop && halfResFinish && req.finishFragment == SH_FRAG_BLURFINISH && !params.identityFinish;
     params.singlePassHalfUp = halfResFinish && params.blurPasses == 1 && !params.rawBackdrop && !params.fusedFinishInUp;
     params.cachesFinished   = params.fusedFinishInUp;
@@ -484,9 +484,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::ensureSlotFB(SMonitorBlurCache& cach
     return slot.fb;
 }
 
-CDualKawaseBlurProvider::SKawaseCacheLookup CDualKawaseBlurProvider::lookupBlurCache(CRenderContext& ctx, const SBlurParams& params, float strength,
-                                                                                     const CBox& monitorBox, const CRegion& outputDamage, SMonitorBlurCache* cache,
-                                                                                     bool canUseCache) const {
+CDualKawaseBlurProvider::SKawaseCacheLookup CDualKawaseBlurProvider::lookupBlurCache(CRenderContext& ctx, const SBlurParams& params, float strength, const CBox& monitorBox,
+                                                                                     const CRegion& outputDamage, SMonitorBlurCache* cache, bool canUseCache) const {
     SKawaseCacheLookup result;
     const CRegion      cacheCheck = paddedSampleRegion(outputDamage, params.samplePad, monitorBox);
     result.targetDamage           = cacheCheck;
@@ -514,9 +513,9 @@ CDualKawaseBlurProvider::SKawaseCacheLookup CDualKawaseBlurProvider::lookupBlurC
     }
 
     const uint64_t cacheKey   = combineCacheKey(ctx.m_backdropHash, computeCacheParamsHash(ctx, params));
-    const float    overfillPx = (ctx.m_allowKawaseOverfill && params.ownsHalfCache && ctx.m_backdropCaptures.empty())
-        ? (ctx.m_blurAdaptiveMotion ? (KAWASE_LIQUID_OVERFILL_PX * 1.5F) : KAWASE_LIQUID_OVERFILL_PX)
-        : 2.F;
+    const float    overfillPx = (ctx.m_allowKawaseOverfill && params.ownsHalfCache && ctx.m_backdropCaptures.empty()) ?
+        (ctx.m_blurAdaptiveMotion ? (KAWASE_LIQUID_OVERFILL_PX * 1.5F) : KAWASE_LIQUID_OVERFILL_PX) :
+        2.F;
     result.cacheKey           = cacheKey;
 
     for (size_t i = 0; i < cache->slots.size(); ++i) {
@@ -619,11 +618,10 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::runFinishPass(CRenderContext& ctx, c
     m_impl.setActiveTexture(GL_TEXTURE0);
     configureMipTexture(currentRenderToFB->getTexture());
 
-    const SP<CGLFramebuffer> sharpFB =
-        (params.requiresPreparedInput && preparedFB)
-            ? preparedFB
-            : ((params.requiresRawSharpInput || (params.rawBackdrop && materialReq.finishFragment == SH_FRAG_LIQUIDFINISH)) && source && source != outputFB ? source : nullptr);
-    const bool bindSharpTex = sharpFB && sharpFB->getTexture();
+    const SP<CGLFramebuffer> sharpFB      = (params.requiresPreparedInput && preparedFB) ?
+        preparedFB :
+        ((params.requiresRawSharpInput || (params.rawBackdrop && materialReq.finishFragment == SH_FRAG_LIQUIDFINISH)) && source && source != outputFB ? source : nullptr);
+    const bool               bindSharpTex = sharpFB && sharpFB->getTexture();
     if (bindSharpTex) {
         m_impl.setActiveTexture(GL_TEXTURE1);
         auto sharpTex = sharpFB->getTexture();
@@ -717,14 +715,14 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     const bool        halfResFinish        = PARAMS.cacheableMaterial && BLUR_PASSES >= 1;
     const bool        singlePassLiquidDown = halfResFinish && BLUR_PASSES == 1 && RAW_BACKDROP;
     const bool        singlePassHalfUp     = PARAMS.singlePassHalfUp;
-    bool              liquidDirectFinish   = context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty() &&
-        (!PARAMS.requiresRawSharpInput || context.sharpBGOut != nullptr);
-    const bool        identityFinish       = PARAMS.identityFinish && !outputDamage.empty();
-    bool              directFinish         = liquidDirectFinish || identityFinish;
-    const bool        halfResOutput        = !directFinish && PARAMS.cachesFinished && !outputDamage.empty();
-    const bool        fusedFinishInUp      = PARAMS.fusedFinishInUp && halfResOutput;
-    const bool        needHalfFinish       = halfResOutput || PARAMS.ownsHalfCache;
-    const bool        needHalfUp           = singlePassHalfUp && !fusedFinishInUp && !PARAMS.ownsHalfCache;
+    bool              liquidDirectFinish =
+        context.skipFinish && RAW_BACKDROP && skipCM && halfResFinish && !outputDamage.empty() && (!PARAMS.requiresRawSharpInput || context.sharpBGOut != nullptr);
+    const bool         identityFinish  = PARAMS.identityFinish && !outputDamage.empty();
+    bool               directFinish    = liquidDirectFinish || identityFinish;
+    const bool         halfResOutput   = !directFinish && PARAMS.cachesFinished && !outputDamage.empty();
+    const bool         fusedFinishInUp = PARAMS.fusedFinishInUp && halfResOutput;
+    const bool         needHalfFinish  = halfResOutput || PARAMS.ownsHalfCache;
+    const bool         needHalfUp      = singlePassHalfUp && !fusedFinishInUp && !PARAMS.ownsHalfCache;
 
     SP<CGLFramebuffer> POUTPUTFB;
     if (!directFinish && !halfResOutput) {
@@ -739,8 +737,7 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     auto&           scratch = resources->blurScratch();
 
     const DRMFormat pyramidFormat          = POUTPUTFB ? POUTPUTFB->m_drmFormat : source->m_drmFormat;
-    const bool      isMainOrScopedBackdrop = source == ctx.m_data.currentFB ||
-        (!ctx.m_backdropCaptures.empty() && source == ctx.m_backdropCaptures.back().framebuffer);
+    const bool      isMainOrScopedBackdrop = source == ctx.m_data.currentFB || (!ctx.m_backdropCaptures.empty() && source == ctx.m_backdropCaptures.back().framebuffer);
     const bool      wantCache =
         ctx.m_backdropHash != 0 && halfResFinish && !ctx.readOnlyEffects() && ctx.m_mode == RENDER_MODE_NORMAL && isMainOrScopedBackdrop && !outputDamage.empty();
 
@@ -779,9 +776,9 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     SP<CGLFramebuffer> PPREPAREDFB;
 
     if (!cacheHit) {
-        const int  baseShift = PARAMS.baseShift;
-        const auto upStep    = [&](int64_t srcLevel) -> float { return std::ceil((0.5F * BLUR_RADIUS + 0.5F) * sc<float>(1 << (srcLevel + baseShift))); };
-        const auto downStep  = [&](int64_t dstLevel) -> float { return std::ceil((BLUR_RADIUS + 0.5F) * sc<float>(1 << (dstLevel - 1 + baseShift))); };
+        const int            baseShift = PARAMS.baseShift;
+        const auto           upStep    = [&](int64_t srcLevel) -> float { return std::ceil((0.5F * BLUR_RADIUS + 0.5F) * sc<float>(1 << (srcLevel + baseShift))); };
+        const auto           downStep  = [&](int64_t dstLevel) -> float { return std::ceil((BLUR_RADIUS + 0.5F) * sc<float>(1 << (dstLevel - 1 + baseShift))); };
 
         std::array<float, 9> upRad{};
         std::array<float, 9> downRad{};
@@ -830,8 +827,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 return nullptr;
             m_impl.scheduleIdleVramTrim();
 
-            auto levelFB  = [&](int64_t idx) -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.levels[sc<size_t>(idx)]); };
-            auto halfUpFB = [&]() -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.halfUp); };
+            auto       levelFB  = [&](int64_t idx) -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.levels[sc<size_t>(idx)]); };
+            auto       halfUpFB = [&]() -> SP<CGLFramebuffer> { return dynamicPointerCast<CGLFramebuffer>(scratch.halfUp); };
 
             const auto damageAtRadius = [&](float rad) -> CRegion {
                 const float clampedRad = maxWorkingRad > 0.F ? std::min(rad, maxWorkingRad) : rad;

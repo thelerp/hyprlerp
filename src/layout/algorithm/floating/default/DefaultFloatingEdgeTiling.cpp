@@ -311,7 +311,7 @@ void CDefaultFloatingAlgorithm::applyEdgeSnap(const SP<ITarget>& target, const S
     if (!zone.box || !target || !target->window())
         return;
 
-    const auto WIN = target->window();
+    const auto WIN     = target->window();
     const auto MONITOR = (m_parent && m_parent->space() && m_parent->space()->workspace()) ? m_parent->space()->workspace()->m_monitor.lock() : WIN->m_monitor.lock();
     const Monitor::CLayoutTransactionScope txScope(MONITOR);
     if (zone.maximize) {
@@ -821,7 +821,7 @@ bool CDefaultFloatingAlgorithm::resizeDragMoved(SP<ITarget> target, const Vector
         }
     }
 
-    const auto MONITOR = (m_parent && m_parent->space() && m_parent->space()->workspace()) ? m_parent->space()->workspace()->m_monitor.lock() : nullptr;
+    const auto                             MONITOR = (m_parent && m_parent->space() && m_parent->space()->workspace()) ? m_parent->space()->workspace()->m_monitor.lock() : nullptr;
     const Monitor::CLayoutTransactionScope txScope(MONITOR);
     for (const auto& u : updates) {
         setTargetGeom(insetForReserved(u.outer, u.reserved), u.target);

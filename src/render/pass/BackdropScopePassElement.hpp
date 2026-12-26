@@ -6,7 +6,7 @@
 #include <optional>
 
 struct SBackdropScope {
-    bool     required               = false;
+    bool     required = false;
     CRegion  damage;
     uint32_t blurVariantMask        = 0;
     bool     usesDefaultBlurVariant = false;

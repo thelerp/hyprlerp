@@ -60,9 +60,9 @@ namespace {
 
 TEST(SpringPhysicsUnit, ConvergesAcrossAllThreeDampingRegimesWithAccurateVelocity) {
     const std::array<SSpringParams, 3> CASES = {
-        SSpringParams::fromDampingRatio(200.0, 0.5, 1.0),  // underdamped
-        SSpringParams::fromDampingRatio(200.0, 1.0, 1.0),  // critically damped
-        SSpringParams::fromDampingRatio(200.0, 1.8, 1.0),  // overdamped
+        SSpringParams::fromDampingRatio(200.0, 0.5, 1.0), // underdamped
+        SSpringParams::fromDampingRatio(200.0, 1.0, 1.0), // critically damped
+        SSpringParams::fromDampingRatio(200.0, 1.8, 1.0), // overdamped
     };
 
     constexpr double X0 = -300.0;
@@ -77,8 +77,8 @@ TEST(SpringPhysicsUnit, ConvergesAcrossAllThreeDampingRegimesWithAccurateVelocit
         EXPECT_DOUBLE_EQ(s0.velocity, V0);
 
         // Verify analytical velocity matches central finite difference
-        constexpr double T = 0.08;
-        constexpr double H = 1e-6;
+        constexpr double T     = 0.08;
+        constexpr double H     = 1e-6;
         const auto       sMid  = solveSpringPhysics(X0, V0, T, params);
         const auto       sPrev = solveSpringPhysics(X0, V0, T - H, params);
         const auto       sNext = solveSpringPhysics(X0, V0, T + H, params);
@@ -157,8 +157,8 @@ TEST(SpringPhysicsUnit, PreservesC1ContinuityAcross1DAnd2DRetargets) {
     EXPECT_NEAR(leg2.velocity, combined.velocity, 1e-9);
 
     // Drive a real CHyprAnimationManager with a 2D spring variable across 90-degree and 180-degree retargets.
-    CHyprAnimationManager        animMgr;
-    Config::CAnimationTreeController tree;
+    CHyprAnimationManager              animMgr;
+    Config::CAnimationTreeController   tree;
     Hyprutils::Animation::SSpringCurve springCfg;
     springCfg.stiffness = 240.f;
     springCfg.damping   = static_cast<float>(2.0 * 0.78 * std::sqrt(240.0));
@@ -254,7 +254,7 @@ TEST(MonotonicCurveUnit, DirectFastPathAndOvershootProjection) {
     }
 
     // Underdamped spring curve projected monotonically onto [0, 1].
-    const auto underdampedParams = SSpringParams::fromDampingRatio(180.0, 0.5, 1.0);
+    const auto      underdampedParams = SSpringParams::fromDampingRatio(180.0, 0.5, 1.0);
     CMonotonicCurve springMono([&underdampedParams](double t) {
         const auto s = solveSpringPhysics(-1.0, 0.0, t * 1.5, underdampedParams);
         return 1.0 + s.displacement;
@@ -297,8 +297,8 @@ TEST(MonotonicCurveUnit, DirectFastPathAndOvershootProjection) {
 }
 
 TEST(LifecyclePolicyUnit, UserMutationClearsReturnMonitorBinding) {
-    CMonitorLifecyclePolicy policy;
-    CSimpleLifecycleContext context;
+    CMonitorLifecyclePolicy  policy;
+    CSimpleLifecycleContext  context;
 
     const SWorkspaceIdentity WS_EXT{::Workspace::SWorkspaceNumberedID{2}, "2", ::Workspace::eWorkspaceType::NORMAL};
     const SWorkspaceIdentity WS_INT{::Workspace::SWorkspaceNumberedID{1}, "1", ::Workspace::eWorkspaceType::NORMAL};

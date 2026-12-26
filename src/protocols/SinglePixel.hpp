@@ -27,10 +27,10 @@ class CSinglePixelBuffer : public IHLBuffer {
     bool       m_success = false;
 
   private:
-    uint32_t   m_r     = 0;
-    uint32_t   m_g     = 0;
-    uint32_t   m_b     = 0;
-    uint32_t   m_a     = 0;
+    uint32_t   m_r = 0;
+    uint32_t   m_g = 0;
+    uint32_t   m_b = 0;
+    uint32_t   m_a = 0;
     CHyprColor m_hyprColor;
     uint32_t   m_color = 0x00000000;
 };

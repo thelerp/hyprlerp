@@ -77,8 +77,7 @@ namespace Screenshare {
 namespace Render {
     using CScopeGuard = Hyprutils::Utils::CScopeGuard;
 
-    constexpr uint32_t CURSOR_ONLY_OUTPUT_PROPS =
-        Aquamarine::COutputState::AQ_OUTPUT_STATE_CURSOR_POS | Aquamarine::COutputState::AQ_OUTPUT_STATE_CURSOR_SHAPE;
+    constexpr uint32_t CURSOR_ONLY_OUTPUT_PROPS = Aquamarine::COutputState::AQ_OUTPUT_STATE_CURSOR_POS | Aquamarine::COutputState::AQ_OUTPUT_STATE_CURSOR_SHAPE;
 
     struct SCursorOnlyCommitInput {
         uint32_t committedProperties  = 0;
@@ -234,27 +233,27 @@ namespace Render {
         SP<ITexture>         loadAsset(const std::string& filename);
         virtual bool         shouldUseNewBlurOptimizations(CRenderContext& ctx, PHLLS pLayer, PHLWINDOW pWindow);
         bool                 floatingWindowHasBackdropOnly(const PHLMONITOR& pMonitor, const PHLWINDOW& pWindow);
-        virtual bool         explicitSyncSupported()                                                                                                                            = 0;
-        virtual bool         fp16Supported()                                                                                                                                    = 0;
+        virtual bool         explicitSyncSupported() = 0;
+        virtual bool         fp16Supported()         = 0;
         virtual void         makeContextCurrent() {}
         virtual void         destroyMonitorResources(PHLMONITORREF /*monitor*/) {}
         virtual std::string  backendVersionString() const {
             return "";
         }
-        virtual std::vector<SDRMFormat> getDRMFormats()                                                                                                                         = 0;
-        virtual std::vector<uint64_t>   getDRMFormatModifiers(DRMFormat format)                                                                                                 = 0;
-        virtual SP<IFramebuffer>        createFB(const std::string& name = "")                                                                                                  = 0;
-        virtual void                    disableScissor()                                                                                                                        = 0;
-        virtual void                    blend(bool enabled)                                                                                                                     = 0;
+        virtual std::vector<SDRMFormat> getDRMFormats()                                                                                      = 0;
+        virtual std::vector<uint64_t>   getDRMFormatModifiers(DRMFormat format)                                                              = 0;
+        virtual SP<IFramebuffer>        createFB(const std::string& name = "")                                                               = 0;
+        virtual void                    disableScissor()                                                                                     = 0;
+        virtual void                    blend(bool enabled)                                                                                  = 0;
         virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a,
-                                const SWindowRenderPresentation& presentation)                                                                                                  = 0;
+                                const SWindowRenderPresentation& presentation)                                                               = 0;
         virtual void drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                                const Config::CGradientValueData& grad2, float lerp, float a, const SWindowRenderPresentation& presentation)                                    = 0;
+                                const Config::CGradientValueData& grad2, float lerp, float a, const SWindowRenderPresentation& presentation) = 0;
         virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color,
-                              int glowPower, float a)                                                                                                                           = 0;
+                              int glowPower, float a)                                                                                        = 0;
         virtual void drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
-                              const Config::CGradientValueData& grad2, float lerp, int glowPower, float a)                                                                      = 0;
-        virtual void setViewport(int x, int y, int width, int height)                                                                                                           = 0;
+                              const Config::CGradientValueData& grad2, float lerp, int glowPower, float a)                                   = 0;
+        virtual void setViewport(int x, int y, int width, int height)                                                                        = 0;
 
         bool         preBlurQueued(PHLMONITORREF pMonitor);
         bool         preBlurQueued(CRenderContext& ctx);

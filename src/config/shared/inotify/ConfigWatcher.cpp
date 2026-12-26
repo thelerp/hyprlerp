@@ -159,8 +159,7 @@ void CConfigWatcher::onInotifyEvent() {
 
     if (EventLoop::mgr()) {
         if (!m_debounceTimer || m_debounceTimer->cancelled()) {
-            m_debounceTimer = makeShared<EventLoop::CEventLoopTimer>(
-                m_debounceDelay, [this](SP<EventLoop::CEventLoopTimer>, void*) { flushPendingEvents(); }, nullptr);
+            m_debounceTimer = makeShared<EventLoop::CEventLoopTimer>(m_debounceDelay, [this](SP<EventLoop::CEventLoopTimer>, void*) { flushPendingEvents(); }, nullptr);
             EventLoop::mgr()->addTimer(m_debounceTimer);
         } else {
             m_debounceTimer->updateTimeout(m_debounceDelay);

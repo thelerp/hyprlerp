@@ -17,24 +17,24 @@ namespace NColorManagement {
 class IHLBuffer : public Aquamarine::IBuffer {
   public:
     virtual ~IHLBuffer();
-    virtual Aquamarine::eBufferCapability       caps()                        = 0;
-    virtual Aquamarine::eBufferType             type()                        = 0;
-    virtual void                                update(const CRegion& damage) = 0;
-    virtual bool                                isSynchronous()               = 0; // whether the updates to this buffer are synchronous, aka happen over cpu
-    virtual bool                                good()                        = 0;
-    virtual void                                sendRelease();
-    virtual void                                lock();
-    virtual void                                unlock();
-    virtual bool                                locked();
-    virtual SP<Render::ITexture>                textureFor(const NColorManagement::SColorRepresentation& representation); // what to sample with, given a color representation
+    virtual Aquamarine::eBufferCapability caps()                        = 0;
+    virtual Aquamarine::eBufferType       type()                        = 0;
+    virtual void                          update(const CRegion& damage) = 0;
+    virtual bool                          isSynchronous()               = 0; // whether the updates to this buffer are synchronous, aka happen over cpu
+    virtual bool                          good()                        = 0;
+    virtual void                          sendRelease();
+    virtual void                          lock();
+    virtual void                          unlock();
+    virtual bool                          locked();
+    virtual SP<Render::ITexture>          textureFor(const NColorManagement::SColorRepresentation& representation); // what to sample with, given a color representation
 
-    void                                        onBackendRelease(const std::function<void()>& fn);
-    void                                        addReleasePoint(CDRMSyncPointState& point);
+    void                                  onBackendRelease(const std::function<void()>& fn);
+    void                                  addReleasePoint(CDRMSyncPointState& point);
 
-    SP<Render::ITexture>                        m_texture;
-    bool                                        m_opaque = false;
-    SP<CWLBufferResource>                       m_resource;
-    std::vector<UP<CSyncReleaser>>              m_syncReleasers;
+    SP<Render::ITexture>                  m_texture;
+    bool                                  m_opaque = false;
+    SP<CWLBufferResource>                 m_resource;
+    std::vector<UP<CSyncReleaser>>        m_syncReleasers;
 
     struct {
         CHyprSignalListener backendRelease;

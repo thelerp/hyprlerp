@@ -26,7 +26,7 @@ namespace {
         bool good() override {
             return true;
         }
-        void sendRelease() override {}
+        void                  sendRelease() override {}
 
         Aquamarine::SSHMAttrs shm() override {
             if (!m_validAttrs || m_dma)

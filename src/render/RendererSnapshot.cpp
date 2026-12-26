@@ -58,7 +58,6 @@ using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Render;
 
-
 static DRMFormat snapshotFormat(PHLMONITOR monitor) {
     return monitor->useFP16() ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
 }
@@ -72,7 +71,7 @@ SWindowSnapshotGeometry Render::computeWindowSnapshotGeometry(const CBox& window
     auto         fullMonitor = [&]() -> SWindowSnapshotGeometry {
         const bool     downscale = allowDownscale && std::max(monW, monH) > 2560;
         const float    snapScale = downscale ? 0.5F : 1.F;
-        const Vector2D fbSize    = downscale ? Vector2D{std::max(1.0, std::round(monW * 0.5)), std::max(1.0, std::round(monH * 0.5))} : Vector2D{sc<double>(monW), sc<double>(monH)};
+        const Vector2D fbSize = downscale ? Vector2D{std::max(1.0, std::round(monW * 0.5)), std::max(1.0, std::round(monH * 0.5))} : Vector2D{sc<double>(monW), sc<double>(monH)};
         return {
             .pixelBox   = {0.0, 0.0, sc<double>(monW), sc<double>(monH)},
             .logicalBox = {0.0, 0.0, monitorLogicalSize.x > 0.0 ? monitorLogicalSize.x : (monW / scale), monitorLogicalSize.y > 0.0 ? monitorLogicalSize.y : (monH / scale)},
@@ -194,16 +193,17 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     LOG(Log::DEBUG, "renderer: making a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));
 
-    const auto PRESENTATION = resolveWindowSnapshotPresentation(pWindow->presentation().renderPresentation(mode));
-    const auto NOW          = Time::steadyNow();
-    const bool WANT_BLUR    = withDecorations && !WORKSPACE && windowNeedsSnapshotBlur(pWindow, PRESENTATION);
+    const auto      PRESENTATION = resolveWindowSnapshotPresentation(pWindow->presentation().renderPresentation(mode));
+    const auto      NOW          = Time::steadyNow();
+    const bool      WANT_BLUR    = withDecorations && !WORKSPACE && windowNeedsSnapshotBlur(pWindow, PRESENTATION);
 
-    const CBox RAW_WIN_LOCAL =
-        pWindow->effects().transformBoxForDamage(pWindow->getFullWindowBoundingBox().translate(PRESENTATION.floatingOffset + PRESENTATION.workspaceOffset)).translate(-PMONITOR->m_position);
-    const auto SNAP_GEOM = computeWindowSnapshotGeometry(RAW_WIN_LOCAL, PMONITOR->m_size, PMONITOR->m_transformedSize, PMONITOR->m_scale, !WORKSPACE && !WANT_BLUR);
+    const CBox      RAW_WIN_LOCAL = pWindow->effects()
+                                        .transformBoxForDamage(pWindow->getFullWindowBoundingBox().translate(PRESENTATION.floatingOffset + PRESENTATION.workspaceOffset))
+                                        .translate(-PMONITOR->m_position);
+    const auto      SNAP_GEOM     = computeWindowSnapshotGeometry(RAW_WIN_LOCAL, PMONITOR->m_size, PMONITOR->m_transformedSize, PMONITOR->m_scale, !WORKSPACE && !WANT_BLUR);
 
-    const DRMFormat fmt      = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
-    const auto      imgDesc  = WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription();
+    const DRMFormat fmt     = WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR);
+    const auto      imgDesc = WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription();
 
     // Blurred snapshots render at 1:1 monitor coordinates so blurUV/blurShapes align with backdropFB,
     // then blit only the tight window rectangle into a compact framebuffer.
@@ -225,10 +225,9 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     }
 
     const bool USE_DIRECT_TIGHT = !WANT_BLUR && (SNAP_GEOM.tight || SNAP_GEOM.snapScale != 1.F);
-    CRegion    fakeDamage       = USE_BLUR_BLIT ?
-        CRegion{SNAP_GEOM.pixelBox} :
-        (WANT_BLUR ? CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)} :
-                     CRegion{0, 0, sc<int>(SNAP_GEOM.fbSize.x), sc<int>(SNAP_GEOM.fbSize.y)});
+    CRegion    fakeDamage       = USE_BLUR_BLIT ? CRegion{SNAP_GEOM.pixelBox} :
+                                                  (WANT_BLUR ? CRegion{0, 0, sc<int>(PMONITOR->m_transformedSize.x), sc<int>(PMONITOR->m_transformedSize.y)} :
+                                                               CRegion{0, 0, sc<int>(SNAP_GEOM.fbSize.x), sc<int>(SNAP_GEOM.fbSize.y)});
 
     // Bake the backdrop behind blurred windows into a scratch buffer so translucent/frosted
     // regions stay blurred instead of turning clear during minimize/restore snapshots.

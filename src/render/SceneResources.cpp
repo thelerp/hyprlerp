@@ -222,8 +222,7 @@ SSubtreeCacheEntry* CSubtreeCache::find(const void* ownerKey, const SSubtreeCach
     return nullptr;
 }
 
-bool CSubtreeCache::takeReusable(const void* ownerKey, const Vector2D& targetPixelSize, uint32_t drmFormat, bool needMatte, SP<IFramebuffer>& outFB,
-                                 SP<IFramebuffer>& outMatteFB) {
+bool CSubtreeCache::takeReusable(const void* ownerKey, const Vector2D& targetPixelSize, uint32_t drmFormat, bool needMatte, SP<IFramebuffer>& outFB, SP<IFramebuffer>& outMatteFB) {
     if (!ownerKey)
         return false;
 
@@ -347,11 +346,11 @@ size_t CSubtreeCache::totalBytes() const {
 
 CSceneResources::CSceneResources(PHLMONITORREF monitor) : m_monitor(monitor) {
     if (Event::bus() && !m_monitor.expired()) {
-        m_listeners.renderStage = Event::bus()->m_events.render.stage.listen([this](const Event::SRenderStageEvent& event) {
+        m_listeners.renderStage   = Event::bus()->m_events.render.stage.listen([this](const Event::SRenderStageEvent& event) {
             if (event.stage == RENDER_BEGIN && event.monitor && event.monitor == m_monitor.lock())
                 advanceSubtreeFrame();
         });
-        m_listeners.windowClose = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) {
+        m_listeners.windowClose   = Event::bus()->m_events.window.close.listen([this](PHLWINDOW window) {
             if (window)
                 m_subtreeCache.invalidate(window.get());
         });

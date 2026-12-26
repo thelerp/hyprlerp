@@ -283,12 +283,12 @@ namespace {
         xkb_keymap_unref(km);
         xkb_context_unref(ctx);
 
-        int                             keymapEvents = 0;
-        int                             keyEvents    = 0;
-        CHyprSignalListener             newKbListener;
-        CHyprSignalListener             keymapListener;
-        CHyprSignalListener             keyListener;
-        SP<CVirtualKeyboardV1Resource>  createdKb;
+        int                            keymapEvents = 0;
+        int                            keyEvents    = 0;
+        CHyprSignalListener            newKbListener;
+        CHyprSignalListener            keymapListener;
+        CHyprSignalListener            keyListener;
+        SP<CVirtualKeyboardV1Resource> createdKb;
 
         newKbListener = PROTO::virtualKeyboard->m_events.newKeyboard.listen([&](SP<CVirtualKeyboardV1Resource> kb) {
             createdKb      = kb;
@@ -329,9 +329,8 @@ namespace {
         CHyprSignalListener               newPtrListener;
         CHyprSignalListener               axisListener;
 
-        newPtrListener = PROTO::virtualPointer->m_events.newPointer.listen([&](SP<CVirtualPointerV1Resource> ptr) {
-            axisListener = ptr->m_events.axis.listen([&](const IPointer::SAxisEvent& ev) { axisEvents.push_back(ev); });
-        });
+        newPtrListener = PROTO::virtualPointer->m_events.newPointer.listen(
+            [&](SP<CVirtualPointerV1Resource> ptr) { axisListener = ptr->m_events.axis.listen([&](const IPointer::SAxisEvent& ev) { axisEvents.push_back(ev); }); });
 
         // 1. Extreme discrete values clamp safely without signed overflow UB.
         {

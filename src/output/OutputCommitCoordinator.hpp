@@ -34,15 +34,15 @@ namespace Monitor {
             CRegion                                  renderedDamage;
             PHLWINDOWREF                             scanoutCandidate;
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
-            WP<IHLBuffer>                            overlayBuffer;
+            WP<IHLBuffer> overlayBuffer;
 #endif
-            bool                                     rollbackSwapchain  = false;
-            bool                                     tearing            = false;
-            bool                                     vrr                = false;
-            bool                                     copyFBPrepared     = false;
-            bool                                     submittedToBackend = false;
-            std::optional<uint32_t>                  previousFormat;
-            uint64_t                                 id = 0;
+            bool                    rollbackSwapchain  = false;
+            bool                    tearing            = false;
+            bool                    vrr                = false;
+            bool                    copyFBPrepared     = false;
+            bool                    submittedToBackend = false;
+            std::optional<uint32_t> previousFormat;
+            uint64_t                id = 0;
         };
 
         struct SStagedRender {

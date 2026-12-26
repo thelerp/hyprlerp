@@ -10,7 +10,7 @@ namespace Animation::SpringPhysics {
         constexpr double MIN_MASS_STIFFNESS = 1e-4;
         constexpr double CRITICAL_ZETA_EPS  = 1e-4;
 
-        void sanitizeParams(const SSpringParams& params, double& outMass, double& outStiffness, double& outDamping) {
+        void             sanitizeParams(const SSpringParams& params, double& outMass, double& outStiffness, double& outDamping) {
             outMass      = std::max(MIN_MASS_STIFFNESS, std::isfinite(params.mass) ? params.mass : 1.0);
             outStiffness = std::max(MIN_MASS_STIFFNESS, std::isfinite(params.stiffness) ? params.stiffness : 250.0);
             outDamping   = std::max(0.0, std::isfinite(params.damping) ? params.damping : 25.0);

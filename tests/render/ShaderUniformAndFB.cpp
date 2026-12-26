@@ -140,7 +140,7 @@ TEST_F(CGLFramebufferInvalidateTest, ExactFloatUpdatesAreNotDroppedByEpsilon) {
         }
     )";
 
-    CShader shader;
+    CShader                  shader;
     ASSERT_TRUE(shader.createProgram(VERT, FRAG, true, true));
     glUseProgram(shader.program());
 

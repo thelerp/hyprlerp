@@ -439,9 +439,9 @@ TEST_F(WindowFadeoutSizeChangeUnit, TightSnapshotRenderBoxMapsWindowToExactScree
     // Source window box: (300, 200, 400, 300) -> monitor-local (200, 150, 400, 300).
     // Tight snapshot covers monitor-local logical box (180, 130, 440, 340).
     const CBox SOURCE_BOX{300, 200, 400, 300};
-    auto       win                       = createWindow(SOURCE_BOX);
-    auto       snapshot                  = makeShared<CSizeChangeFadeoutFB>();
-    snapshot->m_snapshotLogicalBox       = CBox{180, 130, 440, 340};
+    auto       win                 = createWindow(SOURCE_BOX);
+    auto       snapshot            = makeShared<CSizeChangeFadeoutFB>();
+    snapshot->m_snapshotLogicalBox = CBox{180, 130, 440, 340};
 
     auto fadeout = CWindowFadeout::createForSizeChange(win, snapshot, SOURCE_BOX);
     ASSERT_TRUE(fadeout);

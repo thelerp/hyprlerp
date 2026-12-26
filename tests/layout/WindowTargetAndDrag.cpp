@@ -173,13 +173,13 @@ class CWindowTargetAndDragTest : public ::testing::Test {
         m_previousLayout             = std::move(Layout::mgr());
         m_previousFullscreen         = std::move(Fullscreen::controller());
 
-        Event::bus()                   = makeUnique<Event::CEventBus>();
-        Desktop::windowState()         = makeUnique<Desktop::CWindowState>();
-        Desktop::floatState()          = makeUnique<Desktop::CFloatStateCache>();
-        State::monitorState()          = makeUnique<State::CMonitorStateTracker>();
-        Core::compositor()             = makeUnique<Core::CCompositor>(true);
-        Config::watcher()              = makeUnique<Config::CConfigWatcher>();
-        Config::mgr()                  = makeUnique<Config::Lua::CConfigManager>();
+        Event::bus()           = makeUnique<Event::CEventBus>();
+        Desktop::windowState() = makeUnique<Desktop::CWindowState>();
+        Desktop::floatState()  = makeUnique<Desktop::CFloatStateCache>();
+        State::monitorState()  = makeUnique<State::CMonitorStateTracker>();
+        Core::compositor()     = makeUnique<Core::CCompositor>(true);
+        Config::watcher()      = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()          = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
         Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
@@ -199,8 +199,8 @@ class CWindowTargetAndDragTest : public ::testing::Test {
         Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
         ASSERT_TRUE(Core::compositor()->m_aqBackend);
 
-        EventLoop::mgr()    = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-        Render::renderer()  = makeUnique<TestMocks::CNullRenderer>();
+        EventLoop::mgr()   = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+        Render::renderer() = makeUnique<TestMocks::CNullRenderer>();
 
         std::array<int, 2> sockets{-1, -1};
         ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
@@ -210,11 +210,11 @@ class CWindowTargetAndDragTest : public ::testing::Test {
         ASSERT_NE(m_client, nullptr);
         serverSocket.take();
 
-        m_previousFractional         = std::move(PROTO::fractional);
-        PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "layout-compositor-test");
-        PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "layout-presentation-test");
-        PROTO::xdgShell     = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "layout-xdg-test");
-        PROTO::fractional   = makeUnique<CFractionalScaleProtocol>(&wp_fractional_scale_manager_v1_interface, 1, "layout-fractional-test");
+        m_previousFractional = std::move(PROTO::fractional);
+        PROTO::compositor    = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "layout-compositor-test");
+        PROTO::presentation  = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "layout-presentation-test");
+        PROTO::xdgShell      = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "layout-xdg-test");
+        PROTO::fractional    = makeUnique<CFractionalScaleProtocol>(&wp_fractional_scale_manager_v1_interface, 1, "layout-fractional-test");
 
         m_monitor                = makeShared<Monitor::CMonitor>(makeShared<CLayoutTestOutput>());
         m_monitor->m_self        = m_monitor;
@@ -247,9 +247,9 @@ class CWindowTargetAndDragTest : public ::testing::Test {
         Config::watcher()              = std::move(m_previousWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
-        EventLoop::mgr()      = std::move(m_previousEventLoop);
-        Core::compositor()    = std::move(m_previousCompositor);
-        Event::bus()          = std::move(m_previousBus);
+        EventLoop::mgr()         = std::move(m_previousEventLoop);
+        Core::compositor()       = std::move(m_previousCompositor);
+        Event::bus()             = std::move(m_previousBus);
         Desktop::floatState()    = std::move(m_previousFloatState);
         Desktop::windowState()   = std::move(m_previousWindows);
         Fullscreen::controller() = std::move(m_previousFullscreen);
@@ -263,7 +263,7 @@ class CWindowTargetAndDragTest : public ::testing::Test {
         xdg->m_self             = xdg;
         xdg->m_current.geometry = {{}, box.size()};
         auto window             = CWindow::create(makeUnique<CWaylandBackend>(xdg));
-        window->m_monitor = m_monitor;
+        window->m_monitor       = m_monitor;
         window->positionAnimation()->setValueAndWarp(box.pos());
         window->sizeAnimation()->setValueAndWarp(box.size());
         window->m_isMapped = true;
@@ -277,19 +277,19 @@ class CWindowTargetAndDragTest : public ::testing::Test {
     }
 
     void beginSyntheticResizeDrag(SP<ITarget> target, const Vector2D& startXY, const CBox& startBox, eRectCorner corner) {
-        auto& d                   = drag();
+        auto& d = drag();
         d.clearResizeGate();
-        d.m_target                = target;
-        d.m_dragMode              = MBIND_RESIZE;
-        d.m_dragThresholdReached  = true;
-        d.m_draggingTiled         = false;
-        d.m_splitResizeActive     = false;
-        d.m_mouseMoveEventCount   = 1;
-        d.m_beginDragXY           = startXY;
-        d.m_lastDragXY            = startXY;
-        d.m_beginDragPositionXY   = startBox.pos();
-        d.m_beginDragSizeXY       = startBox.size();
-        d.m_grabbedCorner         = corner;
+        d.m_target               = target;
+        d.m_dragMode             = MBIND_RESIZE;
+        d.m_dragThresholdReached = true;
+        d.m_draggingTiled        = false;
+        d.m_splitResizeActive    = false;
+        d.m_mouseMoveEventCount  = 1;
+        d.m_beginDragXY          = startXY;
+        d.m_lastDragXY           = startXY;
+        d.m_beginDragPositionXY  = startBox.pos();
+        d.m_beginDragSizeXY      = startBox.size();
+        d.m_grabbedCorner        = corner;
     }
 
     std::optional<Vector2D> pendingResizePos() const {
@@ -316,24 +316,24 @@ class CWindowTargetAndDragTest : public ::testing::Test {
     std::vector<SP<CXDGSurfaceResource>>                       m_xdgs;
 
   private:
-    UP<Core::CCompositor>                m_previousCompositor;
-    UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
-    UP<Render::IHyprRenderer>            m_previousRenderer;
-    UP<Event::CEventBus>                 m_previousBus;
-    UP<Config::CConfigWatcher>           m_previousWatcher;
-    UP<Config::IConfigManager>           m_previousConfig;
-    UP<Animation::CHyprAnimationManager> m_previousAnimations;
-    UP<Config::CAnimationTreeController> m_previousTree;
-    UP<Render::CDecorationPositioner>    m_previousPositioner;
-    UP<State::CMonitorStateTracker>      m_previousMonitors;
-    UP<CWLCompositorProtocol>            m_previousCompositorProtocol;
-    UP<CPresentationProtocol>            m_previousPresentation;
-    UP<CXDGShellProtocol>                m_previousXDG;
-    UP<CFractionalScaleProtocol>         m_previousFractional;
-    UP<Desktop::CWindowState>            m_previousWindows;
-    UP<Desktop::CFloatStateCache>               m_previousFloatState;
-    UP<Fullscreen::CFullscreenController>  m_previousFullscreen;
-    UP<Layout::CLayoutManager>             m_previousLayout;
+    UP<Core::CCompositor>                 m_previousCompositor;
+    UP<EventLoop::CEventLoopManager>      m_previousEventLoop;
+    UP<Render::IHyprRenderer>             m_previousRenderer;
+    UP<Event::CEventBus>                  m_previousBus;
+    UP<Config::CConfigWatcher>            m_previousWatcher;
+    UP<Config::IConfigManager>            m_previousConfig;
+    UP<Animation::CHyprAnimationManager>  m_previousAnimations;
+    UP<Config::CAnimationTreeController>  m_previousTree;
+    UP<Render::CDecorationPositioner>     m_previousPositioner;
+    UP<State::CMonitorStateTracker>       m_previousMonitors;
+    UP<CWLCompositorProtocol>             m_previousCompositorProtocol;
+    UP<CPresentationProtocol>             m_previousPresentation;
+    UP<CXDGShellProtocol>                 m_previousXDG;
+    UP<CFractionalScaleProtocol>          m_previousFractional;
+    UP<Desktop::CWindowState>             m_previousWindows;
+    UP<Desktop::CFloatStateCache>         m_previousFloatState;
+    UP<Fullscreen::CFullscreenController> m_previousFullscreen;
+    UP<Layout::CLayoutManager>            m_previousLayout;
 };
 
 TEST_F(CWindowTargetAndDragTest, DesiredGeometryHandlesOffscreenNullMonitorQueryWithoutCrash) {
@@ -358,12 +358,12 @@ TEST_F(CWindowTargetAndDragTest, DragResizeThrottleRetainsAndAppliesFinalPointer
 
     const auto workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, m_monitor, "layout-test");
     auto       space     = workspace->space();
-    auto algo            = CAlgorithm::create(makeUnique<Tiled::CDwindleAlgorithm>(), makeUnique<Floating::CDefaultFloatingAlgorithm>(), space);
+    auto       algo      = CAlgorithm::create(makeUnique<Tiled::CDwindleAlgorithm>(), makeUnique<Floating::CDefaultFloatingAlgorithm>(), space);
     space->setAlgorithmProvider(algo);
     space->recheckWorkArea();
 
     const CBox initialBox{100, 100, 400, 300};
-    auto       window = makeWaylandFloatingWindow(initialBox);
+    auto       window   = makeWaylandFloatingWindow(initialBox);
     window->m_workspace = workspace;
     auto target         = window->windowTarget();
     target->setFloatingInitial(true);

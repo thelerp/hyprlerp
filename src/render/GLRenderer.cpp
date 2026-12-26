@@ -54,7 +54,7 @@ extern "C" {
 namespace {
     constexpr auto RESET_STATUS_CHECK_INTERVAL = std::chrono::seconds(2);
 
-    void maybeCheckResetStatus(bool force) {
+    void           maybeCheckResetStatus(bool force) {
         static Time::steady_tp lastCheck{};
         const auto             now = Time::steadyNow();
         if (!force && lastCheck != Time::steady_tp{} && (now - lastCheck) < RESET_STATUS_CHECK_INTERVAL)

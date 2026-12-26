@@ -5,9 +5,9 @@
 namespace Animation::SpringPhysics {
 
     struct SSpringParams {
-        double stiffness = 250.0;
-        double damping   = 25.0;
-        double mass      = 1.0;
+        double               stiffness = 250.0;
+        double               damping   = 25.0;
+        double               mass      = 1.0;
 
         static SSpringParams fromDampingRatio(double stiffness, double dampingRatio, double mass = 1.0);
         static SSpringParams fromHyprutilsSpring(const Hyprutils::Animation::SSpringCurve& curve);

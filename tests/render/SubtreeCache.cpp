@@ -169,8 +169,8 @@ namespace Render {
             SDecorationPositioningInfo getPositioningInfo() override {
                 return {};
             }
-            void onPositioningReply(const SDecorationPositioningReply&) override {}
-            void draw(Render::CRenderContext&, PHLMONITOR, float const&, const Render::SWindowRenderPresentation&) override {}
+            void            onPositioningReply(const SDecorationPositioningReply&) override {}
+            void            draw(Render::CRenderContext&, PHLMONITOR, float const&, const Render::SWindowRenderPresentation&) override {}
             eDecorationType getDecorationType() override {
                 return m_type;
             }
@@ -224,12 +224,12 @@ namespace Render {
     }
 
     TEST(SubtreeCache, HitOnMatchingKeyAndMissOnContentSizeOrFormatChange) {
-        auto          stats = makeShared<SSubtreeTestStats>();
-        CSubtreeCache cache;
+        auto                   stats = makeShared<SSubtreeTestStats>();
+        CSubtreeCache          cache;
 
-        const int     ownerToken = 1;
-        const auto    baseInput  = makeBaseContentInput();
-        const uint64_t baseHash  = computeSubtreeContentHash(baseInput);
+        const int              ownerToken = 1;
+        const auto             baseInput  = makeBaseContentInput();
+        const uint64_t         baseHash   = computeSubtreeContentHash(baseInput);
 
         const SSubtreeCacheKey key{
             .contentHash     = baseHash,
@@ -288,8 +288,8 @@ namespace Render {
     }
 
     TEST(SubtreeCache, PruneUnusedEvictsAfterTwoIdleFramesAndReleasesFBOs) {
-        auto          stats = makeShared<SSubtreeTestStats>();
-        CSubtreeCache cache;
+        auto                   stats = makeShared<SSubtreeTestStats>();
+        CSubtreeCache          cache;
 
         const int              owner = 1;
         const SSubtreeCacheKey key{
@@ -322,11 +322,11 @@ namespace Render {
     }
 
     TEST(SubtreeCache, LRUEvictionRespectsMaxEntriesCap) {
-        auto                                       stats = makeShared<SSubtreeTestStats>();
-        CSubtreeCache                              cache;
+        auto                                            stats = makeShared<SSubtreeTestStats>();
+        CSubtreeCache                                   cache;
         std::array<int, CSubtreeCache::MAX_ENTRIES + 4> owners{};
 
-        const auto makeKey = [](uint64_t hash) {
+        const auto                                      makeKey = [](uint64_t hash) {
             return SSubtreeCacheKey{
                 .contentHash     = hash,
                 .targetPixelSize = {64, 64},
@@ -358,11 +358,11 @@ namespace Render {
         CSubtreeCache cache;
 
         // 2048 x 2048 x 4 bytes = 16 MiB per entry; MAX_BYTES = 64 MiB fits 4 entries.
-        constexpr int W = 2048;
-        constexpr int H = 2048;
+        constexpr int      W = 2048;
+        constexpr int      H = 2048;
         std::array<int, 6> owners{};
 
-        const auto makeKey = [](uint64_t hash) {
+        const auto         makeKey = [](uint64_t hash) {
             return SSubtreeCacheKey{
                 .contentHash     = hash,
                 .targetPixelSize = {W, H},
@@ -399,8 +399,8 @@ namespace Render {
     }
 
     TEST(SubtreeCache, InvalidateClearAndReuseReleaseAllFBOsCleanly) {
-        auto          stats = makeShared<SSubtreeTestStats>();
-        CSubtreeCache cache;
+        auto                   stats = makeShared<SSubtreeTestStats>();
+        CSubtreeCache          cache;
 
         const int              ownerA = 1;
         const int              ownerB = 2;
@@ -454,7 +454,7 @@ namespace Render {
 
         // Surface texID change changes hash.
         {
-            auto mod = base;
+            auto mod              = base;
             mod.surfaces[0].texID = 99;
             EXPECT_NE(computeSubtreeContentHash(mod), baseHash);
         }
@@ -503,17 +503,17 @@ namespace Render {
             EXPECT_NE(computeSubtreeContentHash(mod), baseHash);
         }
         {
-            auto mod       = base;
-            mod.hasBlur    = true;
-            mod.needsMatte = true;
+            auto mod          = base;
+            mod.hasBlur       = true;
+            mod.needsMatte    = true;
             mod.matteLocalBox = {1, 1, 800, 600};
             EXPECT_NE(computeSubtreeContentHash(mod), baseHash);
         }
 
         // Viewport source/dest and buffer transform changes hash.
         {
-            auto mod                   = base;
-            mod.surfaces[0].hasSource  = true;
+            auto mod                       = base;
+            mod.surfaces[0].hasSource      = true;
             mod.surfaces[0].viewportSource = {0, 0, 400, 300};
             EXPECT_NE(computeSubtreeContentHash(mod), baseHash);
         }
@@ -525,9 +525,9 @@ namespace Render {
     }
 
     TEST(SubtreeCache, SceneResourcesAdvanceFramePrunesCacheAndKeyHashMatchesEquality) {
-        auto            stats     = makeShared<SSubtreeTestStats>();
-        auto            resources = makeShared<CSceneResources>(PHLMONITORREF{});
-        const int       owner     = 7;
+        auto                   stats     = makeShared<SSubtreeTestStats>();
+        auto                   resources = makeShared<CSceneResources>(PHLMONITORREF{});
+        const int              owner     = 7;
         const SSubtreeCacheKey keyA{
             .contentHash     = 0x11223344ULL,
             .targetPixelSize = {320, 240},
@@ -577,14 +577,14 @@ namespace Render {
     }
 
     TEST(SubtreeCache, WindowDestroyEventEvictsSubtreeCacheAndDynamicDecorationsBypassCache) {
-        auto prevBus        = std::move(Event::bus());
-        auto prevCompositor = std::move(Core::compositor());
-        auto prevWatcher    = std::move(Config::watcher());
-        auto prevConfig     = std::move(Config::mgr());
-        auto prevAnimations = std::move(Animation::mgr());
-        auto prevAnimTree   = std::move(Config::animationTree());
-        auto prevCoreComp   = std::move(PROTO::compositor);
-        auto prevDecoPos    = std::move(Render::decorationPositioner());
+        auto                                                       prevBus        = std::move(Event::bus());
+        auto                                                       prevCompositor = std::move(Core::compositor());
+        auto                                                       prevWatcher    = std::move(Config::watcher());
+        auto                                                       prevConfig     = std::move(Config::mgr());
+        auto                                                       prevAnimations = std::move(Animation::mgr());
+        auto                                                       prevAnimTree   = std::move(Config::animationTree());
+        auto                                                       prevCoreComp   = std::move(PROTO::compositor);
+        auto                                                       prevDecoPos    = std::move(Render::decorationPositioner());
 
         std::unique_ptr<wl_display, decltype(&wl_display_destroy)> display(wl_display_create(), wl_display_destroy);
         ASSERT_TRUE(display);
@@ -604,10 +604,10 @@ namespace Render {
         Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
         Config::mgr()                     = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
-        Animation::mgr()                  = makeUnique<Animation::CHyprAnimationManager>();
-        Config::animationTree()           = makeUnique<Config::CAnimationTreeController>();
-        PROTO::compositor                 = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "subtree-test-compositor");
-        Render::decorationPositioner()    = makeUnique<Render::CDecorationPositioner>();
+        Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
+        Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
+        PROTO::compositor              = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "subtree-test-compositor");
+        Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
 
         auto monitor    = makeShared<Monitor::CMonitor>(makeShared<CSubtreeStubOutput>());
         monitor->m_self = monitor;
@@ -679,10 +679,10 @@ namespace Render {
 
         Render::decorationPositioner() = std::move(prevDecoPos);
         PROTO::compositor              = std::move(prevCoreComp);
-        Animation::mgr()        = std::move(prevAnimations);
-        Config::animationTree() = std::move(prevAnimTree);
-        Config::mgr()           = std::move(prevConfig);
-        Config::watcher()       = std::move(prevWatcher);
+        Animation::mgr()               = std::move(prevAnimations);
+        Config::animationTree()        = std::move(prevAnimTree);
+        Config::mgr()                  = std::move(prevConfig);
+        Config::watcher()              = std::move(prevWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
         Core::compositor() = std::move(prevCompositor);
@@ -690,15 +690,15 @@ namespace Render {
     }
 
     TEST(SubtreeCache, TitleBarSubtreeCacheKeyHitsOnStaticStateAndInvalidatesOnChange) {
-        auto prevBus        = std::move(Event::bus());
-        auto prevCompositor = std::move(Core::compositor());
-        auto prevWatcher    = std::move(Config::watcher());
-        auto prevConfig     = std::move(Config::mgr());
-        auto prevAnimations = std::move(Animation::mgr());
-        auto prevAnimTree   = std::move(Config::animationTree());
-        auto prevCoreComp   = std::move(PROTO::compositor);
-        auto prevDecoPos    = std::move(Render::decorationPositioner());
-        auto prevFS         = std::move(Fullscreen::controller());
+        auto                                                       prevBus        = std::move(Event::bus());
+        auto                                                       prevCompositor = std::move(Core::compositor());
+        auto                                                       prevWatcher    = std::move(Config::watcher());
+        auto                                                       prevConfig     = std::move(Config::mgr());
+        auto                                                       prevAnimations = std::move(Animation::mgr());
+        auto                                                       prevAnimTree   = std::move(Config::animationTree());
+        auto                                                       prevCoreComp   = std::move(PROTO::compositor);
+        auto                                                       prevDecoPos    = std::move(Render::decorationPositioner());
+        auto                                                       prevFS         = std::move(Fullscreen::controller());
 
         std::unique_ptr<wl_display, decltype(&wl_display_destroy)> display(wl_display_create(), wl_display_destroy);
         ASSERT_TRUE(display);
@@ -725,7 +725,7 @@ namespace Render {
         Fullscreen::controller()       = makeUnique<Fullscreen::CFullscreenController>();
         TitleBarDecor::Style::init();
 
-        *CConfigValue<Config::BOOL>("decoration:lerp_titlebars:enabled").ptr()                           = true;
+        *CConfigValue<Config::BOOL>("decoration:lerp_titlebars:enabled").ptr()                             = true;
         *sc<Config::CCornersData*>(CConfigValue<Config::IComplexConfigValue>("decoration:rounding").ptr()) = Config::CCornersData{12};
         TitleBarDecor::Style::reloaded();
 

@@ -295,10 +295,10 @@ namespace {
             Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backendOpts}, Aquamarine::SBackendOptions{});
             ASSERT_TRUE(Core::compositor()->m_aqBackend);
 
-            EventLoop::mgr()               = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-            IPC::Socket2::sock()           = makeUnique<IPC::Socket2::CSocket2>();
-            Config::watcher()              = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()                  = makeUnique<Config::Lua::CConfigManager>();
+            EventLoop::mgr()     = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
+            Config::watcher()    = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()        = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
             Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
@@ -337,7 +337,7 @@ namespace {
             m_monitor->m_position  = {0, 0};
             m_monitor->m_size      = {1920, 1080};
             m_monitor->m_pixelSize = m_monitor->m_transformedSize = {1920, 1080};
-            m_monitor->m_scale     = 1.F;
+            m_monitor->m_scale                                    = 1.F;
             State::monitorState()->m_realMonitors.emplace_back(m_monitor);
             State::monitorState()->m_monitors.emplace_back(m_monitor);
 
@@ -477,8 +477,8 @@ namespace {
         Input::mgr()->simulateMouseMovement();
         dispatch();
 
-        int  moveEvents     = 0;
-        auto moveListener   = Event::bus()->m_events.input.mouse.move.listen([&](Vector2D, Event::SCallbackInfo&) { ++moveEvents; });
+        int  moveEvents   = 0;
+        auto moveListener = Event::bus()->m_events.input.mouse.move.listen([&](Vector2D, Event::SCallbackInfo&) { ++moveEvents; });
 
         for (int i = 0; i < 10; ++i) {
             Input::mgr()->onMouseMoved(IPointer::SMotionEvent{
@@ -514,20 +514,21 @@ namespace {
 
         EXPECT_EQ(moveEvents, 1);
 
-        bool     buttonObserved    = false;
-        Vector2D posAtButtonPress  = {};
-        auto     buttonListener    = Event::bus()->m_events.input.mouse.button.listen([&](IPointer::SButtonEvent, Event::SCallbackInfo&) {
+        bool     buttonObserved   = false;
+        Vector2D posAtButtonPress = {};
+        auto     buttonListener   = Event::bus()->m_events.input.mouse.button.listen([&](IPointer::SButtonEvent, Event::SCallbackInfo&) {
             buttonObserved   = true;
             posAtButtonPress = Pointer::mgr()->position();
         });
 
-        Input::mgr()->onMouseButton(IPointer::SButtonEvent{
-                                        .timeMs = 250,
-                                        .button = BTN_LEFT,
-                                        .state  = WL_POINTER_BUTTON_STATE_PRESSED,
-                                        .mouse  = true,
-                                    },
-                                    m_pointer);
+        Input::mgr()->onMouseButton(
+            IPointer::SButtonEvent{
+                .timeMs = 250,
+                .button = BTN_LEFT,
+                .state  = WL_POINTER_BUTTON_STATE_PRESSED,
+                .mouse  = true,
+            },
+            m_pointer);
 
         EXPECT_TRUE(buttonObserved);
         EXPECT_EQ(moveEvents, 2);
@@ -559,7 +560,7 @@ namespace {
         createdSurface->m_current.input = CRegion{0, 0, 800, 600};
         createdSurface->m_mapped        = true;
 
-        auto window         = CWindow::create(makeUnique<CSurfaceStubBackend>(createdSurface));
+        auto window = CWindow::create(makeUnique<CSurfaceStubBackend>(createdSurface));
         ASSERT_NE(window, nullptr);
         window->m_isMapped  = true;
         window->m_workspace = m_workspace;
@@ -605,7 +606,7 @@ namespace {
     }
 
     TEST_F(CMotionCoalescingTest, PointerManagerCoalescesMoveCursorPerDispatch) {
-        auto cursorBuf = makeShared<CStubCursorBuffer>(Vector2D{24, 24});
+        auto cursorBuf                               = makeShared<CStubCursorBuffer>(Vector2D{24, 24});
         Pointer::mgr()->m_currentCursorImage.pBuffer = cursorBuf;
         Pointer::mgr()->m_currentCursorImage.size    = {24, 24};
         Pointer::mgr()->m_currentCursorImage.scale   = 1.F;

@@ -220,8 +220,8 @@ TEST(CapturePrivacy, DeniedCursorCaptureSessionCreatesResourceAndScreencopyFails
     dispatch();
 
     const auto scEvents = readWire(sock.get());
-    EXPECT_FALSE(hasEvent(scEvents, 1, 0));  // no wl_display.error
-    EXPECT_TRUE(hasEvent(scEvents, 10, 3));  // zwlr_screencopy_frame_v1.failed
+    EXPECT_FALSE(hasEvent(scEvents, 1, 0)); // no wl_display.error
+    EXPECT_TRUE(hasEvent(scEvents, 10, 3)); // zwlr_screencopy_frame_v1.failed
 
     wl_display_destroy_clients(display.get());
     capSource.reset();

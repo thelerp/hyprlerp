@@ -395,9 +395,9 @@ std::optional<CBox> CLayerSurface::computeInputDamageBox(const CBox& geom) const
     if (surf.input.empty())
         return m_lastCommitDamageBox;
 
-    CRegion roi = surf.input;
-    const bool isShapesMode = m_wlSurface && m_wlSurface->m_backdrop.active && m_wlSurface->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_SHAPES &&
-        !m_wlSurface->m_backdrop.shapes.empty();
+    CRegion    roi = surf.input;
+    const bool isShapesMode =
+        m_wlSurface && m_wlSurface->m_backdrop.active && m_wlSurface->m_backdrop.mode == Render::eBlurMode::BLUR_MODE_SHAPES && !m_wlSurface->m_backdrop.shapes.empty();
     roi.expand(isShapesMode ? INPUT_DAMAGE_PAD_SHAPES : INPUT_DAMAGE_PAD);
     roi.intersect(0, 0, surf.size.x, surf.size.y);
 

@@ -620,8 +620,7 @@ void IHyprRenderer::copyFramebufferRegion(CRenderContext& ctx, const SP<IFramebu
         backend->disableScissor();
         backend->bindFramebuffer(GL_READ_FRAMEBUFFER, srcGL->getFBID());
         backend->bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstGL->getFBID());
-        region.forEachRect(
-            [](const auto& RECT) { glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST); });
+        region.forEachRect([](const auto& RECT) { glBlitFramebuffer(RECT.x1, RECT.y1, RECT.x2, RECT.y2, RECT.x1, RECT.y1, RECT.x2, RECT.y2, GL_COLOR_BUFFER_BIT, GL_NEAREST); });
     } else {
         bindFB(ctx, dst);
         ctx.m_data.damage             = region;
@@ -697,11 +696,11 @@ void IHyprRenderer::scheduleFrameForAnimatedBlur(CRenderContext& ctx, const CReg
 }
 
 void IHyprRenderer::preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion& fakeDamage) {
-    const auto blurredFB   = blurMainFramebuffer(ctx, 1, fakeDamage);
-    const auto blurredTex  = blurredFB ? blurredFB->getTexture() : nullptr;
-    const auto resources   = ctx.sceneResources();
-    const auto destination = (resources && resources->isolated()) ? resources->blurFramebuffer() :
-        (ctx.m_data.pMonitor ? ctx.m_data.pMonitor->resources()->ensureBlurFB() : nullptr);
+    const auto blurredFB  = blurMainFramebuffer(ctx, 1, fakeDamage);
+    const auto blurredTex = blurredFB ? blurredFB->getTexture() : nullptr;
+    const auto resources  = ctx.sceneResources();
+    const auto destination =
+        (resources && resources->isolated()) ? resources->blurFramebuffer() : (ctx.m_data.pMonitor ? ctx.m_data.pMonitor->resources()->ensureBlurFB() : nullptr);
     if (!blurredTex || !destination || !destination->isAllocated())
         return;
 
@@ -735,7 +734,7 @@ void IHyprRenderer::preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion&
             const CScopeGuard restoreBlend([this, savedBlend] { blend(savedBlend); });
             blend(false);
 
-            ctx.m_data.fbSize          = dstSize;
+            ctx.m_data.fbSize = dstSize;
             setProjectionType(ctx, RPT_EXPORT);
             ctx.m_data.transformDamage = false;
 
@@ -1059,15 +1058,15 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     if (!shouldRenderMonitor(pMonitor) && damageBlinkCleanup == 0)
         return;
 
-    const auto& OUTPUT_STATE     = pMonitor->m_output->state->state();
-    const bool  OUTPUT_CAPTURED  = Screenshare::mgr() && Screenshare::mgr()->isOutputBeingCaptured(pMonitor);
-    const bool  HAS_ACTIVE_ANIM  = Animation::mgr() && Animation::mgr()->hasActiveAnimationFor(pMonitor, MISSION_ACTIVE);
-    const bool  ZOOM_ACTIVE      = pMonitor->m_cursorZoom->value() != 1.F || pMonitor->m_zoomAnimProgress->value() != 1.F || pMonitor->m_zoomController.m_softwareCursorLocked ||
+    const auto& OUTPUT_STATE    = pMonitor->m_output->state->state();
+    const bool  OUTPUT_CAPTURED = Screenshare::mgr() && Screenshare::mgr()->isOutputBeingCaptured(pMonitor);
+    const bool  HAS_ACTIVE_ANIM = Animation::mgr() && Animation::mgr()->hasActiveAnimationFor(pMonitor, MISSION_ACTIVE);
+    const bool  ZOOM_ACTIVE     = pMonitor->m_cursorZoom->value() != 1.F || pMonitor->m_zoomAnimProgress->value() != 1.F || pMonitor->m_zoomController.m_softwareCursorLocked ||
         pMonitor->m_zoomAnimFrameCounter < 5;
-    const bool  DPMS_ANIM_ACTIVE = pMonitor->m_dpmsBlackOpacity->value() != 0.F || pMonitor->m_pendingDpmsAnimation;
-    const bool  DEBUG_OR_FULL    = *PDEBUGOVERLAY == 1 || *PDAMAGEBLINK || damageBlinkCleanup > 0 || *PVFR == 0 || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE ||
+    const bool DPMS_ANIM_ACTIVE = pMonitor->m_dpmsBlackOpacity->value() != 0.F || pMonitor->m_pendingDpmsAnimation;
+    const bool DEBUG_OR_FULL    = *PDEBUGOVERLAY == 1 || *PDAMAGEBLINK || damageBlinkCleanup > 0 || *PVFR == 0 || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE ||
         *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || (pMonitor->m_solitaryClient && *PSOLDAMAGE);
-    const bool  STATE_PENDING    = (pMonitor->m_colorController && pMonitor->m_colorController->hasPendingUpdates()) || preBlurQueued(pMonitor) ||
+    const bool STATE_PENDING = (pMonitor->m_colorController && pMonitor->m_colorController->hasPendingUpdates()) || preBlurQueued(pMonitor) ||
         (ErrorOverlay::overlay() && ErrorOverlay::overlay()->active()) || ZOOM_ACTIVE || DPMS_ANIM_ACTIVE || DEBUG_OR_FULL || MISSION_ACTIVE
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
         || pMonitor->hasActiveOverlay()
@@ -1336,11 +1335,11 @@ bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::opt
     const auto                                staged = renderedDamage.empty() ? pMonitor->m_commitCoordinator->takeStagedRender() : std::nullopt;
 
     Monitor::COutputCommitCoordinator::SFrame frame{
-        .kind              = Monitor::COutputCommitCoordinator::FRAME_COMPOSED,
-        .damage            = std::move(damage),
-        .renderedDamage    = staged ? staged->damage : renderedDamage,
+        .kind           = Monitor::COutputCommitCoordinator::FRAME_COMPOSED,
+        .damage         = std::move(damage),
+        .renderedDamage = staged ? staged->damage : renderedDamage,
 #ifdef AQUAMARINE_HAS_OVERLAY_PLANES
-        .overlayBuffer     = pMonitor->takePendingOverlayBuffer(),
+        .overlayBuffer = pMonitor->takePendingOverlayBuffer(),
 #endif
         .rollbackSwapchain = true,
         .tearing           = pMonitor->m_output->state->state().presentationMode == Aquamarine::AQ_OUTPUT_PRESENTATION_IMMEDIATE,

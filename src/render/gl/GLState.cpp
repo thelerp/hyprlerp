@@ -43,7 +43,6 @@ using namespace Desktop::View;
 using namespace Render;
 using namespace Render::GL;
 
-
 void Render::GL::compressBands(std::span<const pixman_box32_t> rects, std::vector<pixman_box32_t>& out) {
     out.clear();
     if (rects.empty())
@@ -57,12 +56,12 @@ void Render::GL::compressBands(std::span<const pixman_box32_t> rects, std::vecto
         return;
     }
 
-    static constexpr size_t STACK_CAP = 64;
+    static constexpr size_t       STACK_CAP = 64;
     std::array<size_t, STACK_CAP> activeStack{};
     std::array<size_t, STACK_CAP> nextStack{};
     std::vector<size_t>           activeHeap;
     std::vector<size_t>           nextHeap;
-    size_t                        activeCount = 0;
+    size_t                        activeCount  = 0;
     bool                          activeOnHeap = false;
     int32_t                       prevY2       = std::numeric_limits<int32_t>::min();
 
@@ -105,7 +104,7 @@ void Render::GL::compressBands(std::span<const pixman_box32_t> rects, std::vecto
 
             size_t outIdx = 0;
             if (a < activeCount && out[activePtr[a]].x1 == cur.x1 && out[activePtr[a]].x2 == cur.x2) {
-                outIdx        = activePtr[a];
+                outIdx         = activePtr[a];
                 out[outIdx].y2 = cur.y2;
                 ++a;
             } else {
@@ -622,7 +621,7 @@ void CHyprOpenGLImpl::trimIdleCaches(const PHLMONITOR& /*monitor*/, bool aggress
 
     makeEGLCurrent();
 
-    bool       anyRemaining = m_halfMipCache.trimIdle(now, IDLE_VRAM_TRIM_DELAY, aggressive);
+    bool anyRemaining = m_halfMipCache.trimIdle(now, IDLE_VRAM_TRIM_DELAY, aggressive);
 
     if (aggressive)
         m_shadowNinePatchCache.clear(this);

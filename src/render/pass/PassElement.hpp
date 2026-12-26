@@ -41,9 +41,9 @@ class IPassElement {
     virtual std::optional<CBox> hollowInterior(Render::CRenderContext& ctx) {
         return std::nullopt;
     } // in monitor-local logical coordinates; pixels strictly inside are never drawn
-    virtual CRegion             opaqueRegion(Render::CRenderContext& ctx); // in monitor-local logical coordinates
-    virtual bool                disableSimplification(Render::CRenderContext& ctx);
-    virtual bool                requiresFullDamage(Render::CRenderContext& ctx);
+    virtual CRegion opaqueRegion(Render::CRenderContext& ctx); // in monitor-local logical coordinates
+    virtual bool    disableSimplification(Render::CRenderContext& ctx);
+    virtual bool    requiresFullDamage(Render::CRenderContext& ctx);
 
     // cached results, computed once per frame in CRenderPass::render()
     bool needsLiveBlurCached       = false;

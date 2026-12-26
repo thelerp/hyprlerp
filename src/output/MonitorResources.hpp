@@ -15,9 +15,9 @@ namespace Render {
 
 namespace Monitor {
     struct SBlurScratchPyramid {
-        static constexpr size_t   MAX_LEVELS               = 9; // indices 1..8
-        static constexpr uint32_t UNUSED_LEVEL_IDLE_FRAMES = 60;
-        static constexpr uint32_t FULL_SCRATCH_IDLE_FRAMES = 300;
+        static constexpr size_t                          MAX_LEVELS               = 9; // indices 1..8
+        static constexpr uint32_t                        UNUSED_LEVEL_IDLE_FRAMES = 60;
+        static constexpr uint32_t                        FULL_SCRATCH_IDLE_FRAMES = 300;
 
         Vector2D                                         monitorSize;
         DRMFormat                                        format    = DRM_FORMAT_INVALID;
@@ -38,17 +38,17 @@ namespace Monitor {
         uint32_t                                         halfUpLastUsedFrame = 0;
         std::chrono::steady_clock::time_point            lastUsed            = {};
 
-        bool acquire(const Vector2D& size, DRMFormat fmt, int shift, int maxLevel, bool needHalfUp,
-                     const std::function<SP<Render::IFramebuffer>(const std::string&)>& createFB = nullptr,
-                     const std::function<void(const SP<Render::IFramebuffer>&)>&        onAlloc  = nullptr);
-        void markLevels1Write(uint64_t ownerId, bool preserveOwnerCache);
-        void markHalfUpWrite(uint64_t ownerId, bool preserveOwnerCache);
-        void touchCachedLevels1();
-        void touchCachedHalfUp();
-        void tickFrame();
-        bool trimIdle(std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive);
-        void releaseAll();
-        bool hasAllocatedBuffers() const;
+        bool                                             acquire(const Vector2D& size, DRMFormat fmt, int shift, int maxLevel, bool needHalfUp,
+                                                                 const std::function<SP<Render::IFramebuffer>(const std::string&)>& createFB = nullptr,
+                                                                 const std::function<void(const SP<Render::IFramebuffer>&)>&        onAlloc  = nullptr);
+        void                                             markLevels1Write(uint64_t ownerId, bool preserveOwnerCache);
+        void                                             markHalfUpWrite(uint64_t ownerId, bool preserveOwnerCache);
+        void                                             touchCachedLevels1();
+        void                                             touchCachedHalfUp();
+        void                                             tickFrame();
+        bool                                             trimIdle(std::chrono::steady_clock::time_point now, std::chrono::seconds maxIdle, bool aggressive);
+        void                                             releaseAll();
+        bool                                             hasAllocatedBuffers() const;
     };
 
     class CMonitorResources {

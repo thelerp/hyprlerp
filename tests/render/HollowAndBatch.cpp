@@ -101,10 +101,10 @@ namespace {
             }
         }
 
-        const float tlx = range;
-        const float tly = range;
-        const float brx = fullW - range;
-        const float bry = fullH - range;
+        const float tlx  = range;
+        const float tly  = range;
+        const float brx  = fullW - range;
+        const float bry  = fullH - range;
         const float relX = pixX - (tlx + brx) * 0.5F;
         const float relY = pixY - (tly + bry) * 0.5F;
         const float chx  = (brx - tlx) * 0.5F - radius;
@@ -261,17 +261,17 @@ namespace {
             m_previousXdgShell       = std::move(PROTO::xdgShell);
             m_installedGlobals       = true;
 
-            Event::bus()                           = makeUnique<Event::CEventBus>();
-            Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
-            Desktop::focusState()                  = makeUnique<Desktop::CFocusState>();
-            State::monitorState()                  = makeUnique<State::CMonitorStateTracker>();
-            State::Workspace::state()              = makeUnique<State::Workspace::CState>();
-            Fullscreen::controller()               = makeUnique<Fullscreen::CFullscreenController>();
-            Core::compositor()                     = makeUnique<Core::CCompositor>(true);
-            Core::compositor()->m_wlDisplay        = m_display.get();
-            Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-            Core::compositor()->m_drm.fd           = -1;
-            Core::compositor()->m_drmRenderNode.fd = -1;
+            Event::bus()                             = makeUnique<Event::CEventBus>();
+            Desktop::windowState()                   = makeUnique<Desktop::CWindowState>();
+            Desktop::focusState()                    = makeUnique<Desktop::CFocusState>();
+            State::monitorState()                    = makeUnique<State::CMonitorStateTracker>();
+            State::Workspace::state()                = makeUnique<State::Workspace::CState>();
+            Fullscreen::controller()                 = makeUnique<Fullscreen::CFullscreenController>();
+            Core::compositor()                       = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_wlDisplay          = m_display.get();
+            Core::compositor()->m_wlEventLoop        = wl_display_get_event_loop(m_display.get());
+            Core::compositor()->m_drm.fd             = -1;
+            Core::compositor()->m_drmRenderNode.fd   = -1;
             Core::compositor()->m_explicitConfigPath = "hollow-and-batch-test.lua";
 
             Aquamarine::SBackendImplementationOptions backendOpts;
@@ -282,8 +282,8 @@ namespace {
             EventLoop::mgr()     = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
             IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
             Config::Supplementary::Jeremy::flushCachedCfgPath();
-            Config::watcher()                    = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()                        = makeUnique<Config::Lua::CConfigManager>();
+            Config::watcher() = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             Animation::mgr()                     = makeUnique<Animation::CHyprAnimationManager>();
             Config::animationTree()              = makeUnique<Config::CAnimationTreeController>();
@@ -532,9 +532,9 @@ TEST_F(CHollowPassTest, ShadowPassElementHollowCullingAndSharpDisable) {
     Render::CRenderContext ctx;
     initContext(ctx);
 
-    *CConfigValue<Config::BOOL>("decoration:shadow:enabled").ptr()                                 = true;
-    *CConfigValue<Config::BOOL>("decoration:shadow:sharp").ptr()                                   = false;
-    *CConfigValue<Config::INTEGER>("decoration:shadow:range").ptr()                                = 20;
+    *CConfigValue<Config::BOOL>("decoration:shadow:enabled").ptr()                                     = true;
+    *CConfigValue<Config::BOOL>("decoration:shadow:sharp").ptr()                                       = false;
+    *CConfigValue<Config::INTEGER>("decoration:shadow:range").ptr()                                    = 20;
     *sc<Config::CCornersData*>(CConfigValue<Config::IComplexConfigValue>("decoration:rounding").ptr()) = Config::CCornersData{10};
 
     auto win  = makeMappedWindow(CBox{100, 100, 500, 400});
@@ -591,8 +591,8 @@ TEST_F(CHollowPassTest, InnerGlowPassElementHollowCulling) {
     Render::CRenderContext ctx;
     initContext(ctx);
 
-    *CConfigValue<Config::BOOL>("decoration:glow:enabled").ptr()                                   = true;
-    *CConfigValue<Config::INTEGER>("decoration:glow:range").ptr()                                  = 16;
+    *CConfigValue<Config::BOOL>("decoration:glow:enabled").ptr()                                       = true;
+    *CConfigValue<Config::INTEGER>("decoration:glow:range").ptr()                                      = 16;
     *sc<Config::CCornersData*>(CConfigValue<Config::IComplexConfigValue>("decoration:rounding").ptr()) = Config::CCornersData{10};
 
     auto win  = makeMappedWindow(CBox{100, 100, 500, 400});
@@ -667,10 +667,10 @@ TEST(ShadowNinePatch, RasterizedTexelsMatchShadowGlslAcrossPowersAndCutout) {
     for (const int shadowPower : {1, 2, 3, 4}) {
         for (const float roundingPower : {2.0F, 3.0F}) {
             for (const bool hasCutout : {false, true}) {
-                const float                     range        = 24.0F;
-                const float                     radius       = 12.0F;
-                const float                     cutoutInset  = hasCutout ? 26.0F : 0.0F;
-                const float                     cutoutRadius = hasCutout ? 10.0F : 0.0F;
+                const float                           range        = 24.0F;
+                const float                           radius       = 12.0F;
+                const float                           cutoutInset  = hasCutout ? 26.0F : 0.0F;
+                const float                           cutoutRadius = hasCutout ? 10.0F : 0.0F;
                 const Render::GL::SShadowNinePatchKey key{
                     .rangeQ         = sc<int32_t>(std::lround(range * 16.0F)),
                     .radiusQ        = sc<int32_t>(std::lround(radius * 16.0F)),
@@ -702,8 +702,9 @@ TEST(ShadowNinePatch, RasterizedTexelsMatchShadowGlslAcrossPowersAndCutout) {
                     }
 
                     // Sample along top stretched edge at box center X.
-                    const float py      = sc<float>(y) + 0.5F;
-                    const float refEdge = referenceShadowGlslAlpha(boxW * 0.5F, py, boxW, boxH, range, radius, roundingPower, sc<float>(shadowPower), hasCutout, cutoutInset, cutoutRadius);
+                    const float py = sc<float>(y) + 0.5F;
+                    const float refEdge =
+                        referenceShadowGlslAlpha(boxW * 0.5F, py, boxW, boxH, range, radius, roundingPower, sc<float>(shadowPower), hasCutout, cutoutInset, cutoutRadius);
                     const float gotEdge = sampleNinePatchBilinear(pixels, texSize, uMid, py * invS);
                     EXPECT_NEAR(gotEdge, refEdge, 1.0F / 255.0F + 1e-4F)
                         << "top edge mismatch at y=" << y << " p=" << shadowPower << " rp=" << roundingPower << " cutout=" << hasCutout;
@@ -722,7 +723,7 @@ TEST(ShadowNinePatch, BuildsEightPerimeterQuadsWithZeroInteriorWhenCutout) {
     const int                                          tileSize = 37;
     const int                                          texSize  = 2 * tileSize + 1;
 
-    const size_t perimeterVerts = Render::GL::buildShadowNinePatchQuads(400.0F, 300.0F, tileSize, texSize, false, verts);
+    const size_t                                       perimeterVerts = Render::GL::buildShadowNinePatchQuads(400.0F, 300.0F, tileSize, texSize, false, verts);
     EXPECT_EQ(perimeterVerts, 48uz); // 8 quads * 6 verts, zero interior quad
 
     // Ensure no triangle covers the center point (0.5, 0.5).
@@ -802,7 +803,7 @@ TEST(ShadowNinePatch, AsymmetricOffsetAndNonUniformCutoutMatchReferenceAndClipHo
         EXPECT_GT(hollow.height, 0.0);
 
         std::array<Render::GL::SShadowNinePatchVertex, 216> verts{};
-        const size_t vertCount = Render::GL::buildShadowNinePatchQuadsWithHollow(boxW, boxH, tileSize, texSize, hollow, verts);
+        const size_t                                        vertCount = Render::GL::buildShadowNinePatchQuadsWithHollow(boxW, boxH, tileSize, texSize, hollow, verts);
         ASSERT_GT(vertCount, 0uz);
         ASSERT_EQ(vertCount % 6uz, 0uz);
 
@@ -840,12 +841,12 @@ TEST(ShadowNinePatch, AsymmetricOffsetAndNonUniformCutoutMatchReferenceAndClipHo
 
         for (int y = 0; y < sc<int>(boxH); y += 7) {
             for (int x = 0; x < sc<int>(boxW); x += 7) {
-                const float px        = sc<float>(x) + 0.5F;
-                const float py        = sc<float>(y) + 0.5F;
-                const float expected  = Render::GL::evaluateShadowNinePatchWithCutout(px, py, boxW, boxH, range, radius, roundingPower, shadowPower, cutout);
-                float       u         = 0.0F;
-                float       v         = 0.0F;
-                const bool  covered   = sampleQuadAt(px, py, u, v);
+                const float px       = sc<float>(x) + 0.5F;
+                const float py       = sc<float>(y) + 0.5F;
+                const float expected = Render::GL::evaluateShadowNinePatchWithCutout(px, py, boxW, boxH, range, radius, roundingPower, shadowPower, cutout);
+                float       u        = 0.0F;
+                float       v        = 0.0F;
+                const bool  covered  = sampleQuadAt(px, py, u, v);
                 if (!covered) {
                     EXPECT_FLOAT_EQ(expected, 0.0F) << "uncovered pixel (" << px << "," << py << ") had non-zero shadow";
                     continue;
@@ -895,8 +896,8 @@ TEST(ShaderSpecialization, ShadowSurfaceAndInnerGlowCompileCleanly) {
         for (const bool mirror : {false, true}) {
             for (const bool grad : {false, true}) {
                 Render::CShaderLoader loader(Render::SHADER_INCLUDES, Render::FRAG_SHADERS);
-                const auto            shadowSrc = loader.process("shadow.frag", makeDefines(cm, mirror, grad, false, false));
-                const auto getShadowPos = shadowSrc.find("getShadow(");
+                const auto            shadowSrc    = loader.process("shadow.frag", makeDefines(cm, mirror, grad, false, false));
+                const auto            getShadowPos = shadowSrc.find("getShadow(");
                 ASSERT_NE(getShadowPos, std::string::npos);
                 EXPECT_EQ(shadowSrc.find("discard;", getShadowPos), std::string::npos);
                 parseGlslFragment(shadowSrc, std::format("shadow.frag CM={} MIRROR={} GRAD={}", cm, mirror, grad));

@@ -26,14 +26,14 @@ namespace Animation {
       public:
         CHyprAnimationManager();
 
-        void                    tick(PHLMONITOR pMonitor = nullptr);
-        void                    tickAt(PHLMONITOR pMonitor, Time::steady_tp now);
-        void                    frameTick(PHLMONITOR pMonitor = nullptr);
-        bool                    hasActiveAnimationFor(PHLMONITOR pMonitor, bool ignoreFullscreenSuppression = false) const;
-        void                    requestTick();
-        virtual void            scheduleTick();
-        virtual void            onTicked();
-        float                   lastLeadMs() const {
+        void         tick(PHLMONITOR pMonitor = nullptr);
+        void         tickAt(PHLMONITOR pMonitor, Time::steady_tp now);
+        void         frameTick(PHLMONITOR pMonitor = nullptr);
+        bool         hasActiveAnimationFor(PHLMONITOR pMonitor, bool ignoreFullscreenSuppression = false) const;
+        void         requestTick();
+        virtual void scheduleTick();
+        virtual void onTicked();
+        float        lastLeadMs() const {
             return m_lastLeadMs;
         }
         float                   presentationLeadMsFor(PHLMONITOR pMonitor) const;
@@ -105,22 +105,22 @@ namespace Animation {
         };
 
         template <Animable VarType>
-        void                                               handleUpdate(CAnimatedVariable<VarType>& av, const WP<Hyprutils::Animation::CBaseAnimatedVariable>& weakAV, bool warp,
-                                                                        const PHLMONITOR& frameMonitor, Time::steady_tp now);
-        void                                               pruneSpringTracks();
-        void                                               scheduleTickWithDelay(std::chrono::milliseconds delay);
+        void  handleUpdate(CAnimatedVariable<VarType>& av, const WP<Hyprutils::Animation::CBaseAnimatedVariable>& weakAV, bool warp, const PHLMONITOR& frameMonitor,
+                           Time::steady_tp now);
+        void  pruneSpringTracks();
+        void  scheduleTickWithDelay(std::chrono::milliseconds delay);
 
-        bool                                               m_tickScheduled       = false;
-        bool                                               m_manualTickRequested = false;
-        bool                                               m_lastTickValid       = false;
-        bool                                               m_inFrameTick         = false;
-        float                                              m_lastLeadMs          = 0.f;
-        std::chrono::milliseconds                          m_scheduledDelay{0};
-        PHLMONITORREF                                      m_lastTickMonitor;
-        CTimer                                             m_lastTickTimer;
-        std::unordered_map<const void*, SSpringTrack>      m_springTracks;
+        bool  m_tickScheduled       = false;
+        bool  m_manualTickRequested = false;
+        bool  m_lastTickValid       = false;
+        bool  m_inFrameTick         = false;
+        float m_lastLeadMs          = 0.f;
+        std::chrono::milliseconds                             m_scheduledDelay{0};
+        PHLMONITORREF                                         m_lastTickMonitor;
+        CTimer                                                m_lastTickTimer;
+        std::unordered_map<const void*, SSpringTrack>         m_springTracks;
         std::unordered_map<std::string, SMonotonicCacheEntry> m_monotonicBeziers;
-        CHyprSignalListener                                m_disconnectListener;
+        CHyprSignalListener                                   m_disconnectListener;
     };
 
     UP<CHyprAnimationManager>& mgr();

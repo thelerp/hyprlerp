@@ -305,12 +305,11 @@ namespace Desktop::View::WindowGeometry {
 
         out.updateLastCommitted = true;
 
-        const bool CAN_RECONCILE =
-            in.isFloating && !in.isFullscreenOrMaximized && !in.isEdgeTiled && !in.sizeChangePending && !in.isBeingDragged;
+        const bool CAN_RECONCILE = in.isFloating && !in.isFullscreenOrMaximized && !in.isEdgeTiled && !in.sizeChangePending && !in.isBeingDragged;
         if (!CAN_RECONCILE)
             return out;
 
-        const bool HAS_LAST = in.lastCommittedSize.x >= 5.0 && in.lastCommittedSize.y >= 5.0;
+        const bool HAS_LAST                  = in.lastCommittedSize.x >= 5.0 && in.lastCommittedSize.y >= 5.0;
         const bool CLIENT_CHANGED_WHILE_IDLE = !in.wasPendingResize && !in.animatingIn && HAS_LAST &&
             (std::abs(in.committedSize.x - in.lastCommittedSize.x) > 1.0 || std::abs(in.committedSize.y - in.lastCommittedSize.y) > 1.0);
         if (CLIENT_CHANGED_WHILE_IDLE) {
@@ -320,8 +319,7 @@ namespace Desktop::View::WindowGeometry {
         }
 
         // Floating configure sizes are hints; snap the frame to discrete-step clients (e.g. cell-sized terminals) after ack.
-        const bool DIFFERS_FROM_GOAL =
-            std::abs(in.committedSize.x - in.goalSize.x) > 1.0 || std::abs(in.committedSize.y - in.goalSize.y) > 1.0;
+        const bool DIFFERS_FROM_GOAL = std::abs(in.committedSize.x - in.goalSize.x) > 1.0 || std::abs(in.committedSize.y - in.goalSize.y) > 1.0;
         if (DIFFERS_FROM_GOAL) {
             out.shouldApply = true;
             out.anchor      = settleAnchor;

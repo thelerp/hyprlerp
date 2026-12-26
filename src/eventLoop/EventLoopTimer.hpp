@@ -15,15 +15,15 @@ namespace EventLoop {
 
         // if not specified, disarms.
         // if specified, arms.
-        void  updateTimeout(std::optional<Time::steady_dur> timeout);
+        void    updateTimeout(std::optional<Time::steady_dur> timeout);
 
-        void  cancel();
-        bool  passed();
-        bool  armed();
+        void    cancel();
+        bool    passed();
+        bool    armed();
 
         int64_t leftUs();
 
-        bool  cancelled();
+        bool    cancelled();
         // resets expires
         void call(SP<CEventLoopTimer> self);
 

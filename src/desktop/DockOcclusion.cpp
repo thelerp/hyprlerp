@@ -17,7 +17,7 @@ using namespace Desktop;
 static constexpr size_t MAX_DOCK_RECTS  = 16;
 static constexpr double MAX_DOCK_EXTENT = 1e6;
 
-bool Desktop::dockRectOccluded(double monX, double monY, double monW, double monH, const SDockRect& rect, const SOcclusionWindow& win) {
+bool                    Desktop::dockRectOccluded(double monX, double monY, double monW, double monH, const SDockRect& rect, const SOcclusionWindow& win) {
     if (!win.mapped || win.hidden || win.minimized || !std::isfinite(rect.x) || !std::isfinite(rect.w) || !std::isfinite(rect.h) || rect.w < 0.0 || rect.h <= 0.0)
         return false;
 

@@ -47,7 +47,6 @@ using namespace Desktop::View;
 using namespace Render;
 using namespace Render::GL;
 
-
 void CHyprOpenGLImpl::renderRect(CRenderContext& ctx, const CBox& box, const CHyprColor& col, SRectRenderData data) {
     if (!data.damage)
         data.damage = &ctx.m_data.damage;
@@ -455,9 +454,9 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     if (!grad1.m_colors.empty())
         color = grad1.m_colors[0];
 
-    const auto converted     = Render::renderer()->getConvertedColor(ctx, color.stripA());
-    const bool isSolidShadow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
-    const bool isPureBlack   = isSolidShadow && converted.r == 0.F && converted.g == 0.F && converted.b == 0.F;
+    const auto  converted     = Render::renderer()->getConvertedColor(ctx, color.stripA());
+    const bool  isSolidShadow = grad1.m_colorsOkLabA.size() <= 4 && grad2.m_colorsOkLabA.empty();
+    const bool  isPureBlack   = isSolidShadow && converted.r == 0.F && converted.g == 0.F && converted.b == 0.F;
 
     const auto  TF          = m_renderData.currentFB->imageDescription()->value().transferFunction;
     const bool  needsCM     = m_cmSupported && TF != CM_TRANSFER_FUNCTION_EXT_LINEAR && !isPureBlack;
@@ -520,8 +519,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
                     .radii         = cutoutRadius,
                     .roundingPower = roundingPower,
                 };
-                drewNinePatch =
-                    m_shadowNinePatchCache.draw(*this, ctx, newBox, glMatrix.getMatrix(), drawRegion, baseKey, converted, sc<float>(color.a) * a, needsCM, cutoutData);
+                drewNinePatch = m_shadowNinePatchCache.draw(*this, ctx, newBox, glMatrix.getMatrix(), drawRegion, baseKey, converted, sc<float>(color.a) * a, needsCM, cutoutData);
             }
         }
 

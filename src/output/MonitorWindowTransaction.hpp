@@ -25,16 +25,16 @@ namespace Monitor {
         explicit CMonitorWindowTransaction(PHLMONITOR monitor);
         ~CMonitorWindowTransaction();
 
-        bool queue(PHLWINDOW window, const CBox& box, bool force = false);
-        void remove(PHLWINDOW window, bool discard = true);
-        void clear();
-        void holdFullscreen(PHLWORKSPACE workspace);
-        bool holdClosingWindow(SP<Desktop::CWindowFadeout> fadeout);
-        void flush(PHLWINDOW window);
-        bool hasPendingChanges() const;
-        bool hasPendingPresentation() const;
-        void beginLayoutUpdate();
-        void endLayoutUpdate();
+        bool   queue(PHLWINDOW window, const CBox& box, bool force = false);
+        void   remove(PHLWINDOW window, bool discard = true);
+        void   clear();
+        void   holdFullscreen(PHLWORKSPACE workspace);
+        bool   holdClosingWindow(SP<Desktop::CWindowFadeout> fadeout);
+        void   flush(PHLWINDOW window);
+        bool   hasPendingChanges() const;
+        bool   hasPendingPresentation() const;
+        void   beginLayoutUpdate();
+        void   endLayoutUpdate();
         size_t layoutUpdateDepth() const {
             return m_layoutUpdateDepth;
         }

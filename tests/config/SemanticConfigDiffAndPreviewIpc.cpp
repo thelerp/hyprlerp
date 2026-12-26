@@ -56,8 +56,7 @@ namespace {
     class CSemanticConfigDiffTest : public ::testing::Test {
       protected:
         void SetUp() override {
-            m_dir = std::filesystem::temp_directory_path() /
-                std::format("hyprlerp-semantic-diff-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+            m_dir = std::filesystem::temp_directory_path() / std::format("hyprlerp-semantic-diff-{}", std::chrono::steady_clock::now().time_since_epoch().count());
             std::filesystem::create_directories(m_dir);
             m_cfgPath = m_dir / "hyprland.lua";
 
@@ -75,16 +74,16 @@ namespace {
             m_prevRefresher   = std::move(Config::Supplementary::refresher());
             m_prevPreview     = std::move(Monitor::outputPreviewMgr());
 
-            Event::bus()                      = makeUnique<Event::CEventBus>();
-            Core::compositor()                = makeUnique<Core::CCompositor>(true);
-            Keybinds::mgr()                   = makeUnique<Keybinds::CKeybindManager>();
-            Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
-            Animation::mgr()                  = makeUnique<Animation::CHyprAnimationManager>();
-            Config::animationTree()           = makeUnique<Config::CAnimationTreeController>();
-            ErrorOverlay::overlay()           = makeUnique<ErrorOverlay::COverlay>();
-            State::monitorState()             = makeUnique<State::CMonitorStateTracker>();
-            Config::monitorRuleMgr()          = makeUnique<Config::CMonitorRuleManager>();
-            Config::workspaceRuleMgr()        = makeUnique<Config::CWorkspaceRuleManager>();
+            Event::bus()                       = makeUnique<Event::CEventBus>();
+            Core::compositor()                 = makeUnique<Core::CCompositor>(true);
+            Keybinds::mgr()                    = makeUnique<Keybinds::CKeybindManager>();
+            Config::watcher()                  = makeUnique<Config::CConfigWatcher>();
+            Animation::mgr()                   = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()            = makeUnique<Config::CAnimationTreeController>();
+            ErrorOverlay::overlay()            = makeUnique<ErrorOverlay::COverlay>();
+            State::monitorState()              = makeUnique<State::CMonitorStateTracker>();
+            Config::monitorRuleMgr()           = makeUnique<Config::CMonitorRuleManager>();
+            Config::workspaceRuleMgr()         = makeUnique<Config::CWorkspaceRuleManager>();
             Config::Supplementary::refresher() = makeUnique<Config::Supplementary::CPropRefresher>();
         }
 
@@ -103,17 +102,17 @@ namespace {
             Core::compositor().reset();
             Event::bus().reset();
 
-            Monitor::outputPreviewMgr()       = std::move(m_prevPreview);
+            Monitor::outputPreviewMgr()        = std::move(m_prevPreview);
             Config::Supplementary::refresher() = std::move(m_prevRefresher);
-            State::monitorState()             = std::move(m_prevMonitorSt);
-            Config::workspaceRuleMgr()        = std::move(m_prevWsRule);
-            Config::monitorRuleMgr()          = std::move(m_prevMonitorRule);
-            ErrorOverlay::overlay()           = std::move(m_prevOverlay);
-            Keybinds::mgr()                   = std::move(m_prevKeybinds);
-            Animation::mgr()                  = std::move(m_prevAnimations);
-            Config::animationTree()           = std::move(m_prevAnimTree);
-            Config::mgr()                     = std::move(m_prevConfig);
-            Config::watcher()                 = std::move(m_prevWatcher);
+            State::monitorState()              = std::move(m_prevMonitorSt);
+            Config::workspaceRuleMgr()         = std::move(m_prevWsRule);
+            Config::monitorRuleMgr()           = std::move(m_prevMonitorRule);
+            ErrorOverlay::overlay()            = std::move(m_prevOverlay);
+            Keybinds::mgr()                    = std::move(m_prevKeybinds);
+            Animation::mgr()                   = std::move(m_prevAnimations);
+            Config::animationTree()            = std::move(m_prevAnimTree);
+            Config::mgr()                      = std::move(m_prevConfig);
+            Config::watcher()                  = std::move(m_prevWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
             Core::compositor() = std::move(m_prevCompositor);
@@ -142,22 +141,22 @@ namespace {
             ASSERT_TRUE(Config::mgr()->configVerifPassed()) << Config::mgr()->verify();
         }
 
-        std::filesystem::path                    m_dir;
-        std::filesystem::path                    m_cfgPath;
+        std::filesystem::path                     m_dir;
+        std::filesystem::path                     m_cfgPath;
 
-        UP<Core::CCompositor>                    m_prevCompositor;
-        UP<Event::CEventBus>                     m_prevEventBus;
-        UP<Config::IConfigManager>               m_prevConfig;
-        UP<Config::CConfigWatcher>               m_prevWatcher;
-        UP<Animation::CHyprAnimationManager>     m_prevAnimations;
-        UP<Config::CAnimationTreeController>     m_prevAnimTree;
-        UP<Keybinds::CKeybindManager>            m_prevKeybinds;
-        UP<ErrorOverlay::COverlay>               m_prevOverlay;
-        UP<Config::CMonitorRuleManager>          m_prevMonitorRule;
-        UP<Config::CWorkspaceRuleManager>        m_prevWsRule;
-        UP<State::CMonitorStateTracker>          m_prevMonitorSt;
+        UP<Core::CCompositor>                     m_prevCompositor;
+        UP<Event::CEventBus>                      m_prevEventBus;
+        UP<Config::IConfigManager>                m_prevConfig;
+        UP<Config::CConfigWatcher>                m_prevWatcher;
+        UP<Animation::CHyprAnimationManager>      m_prevAnimations;
+        UP<Config::CAnimationTreeController>      m_prevAnimTree;
+        UP<Keybinds::CKeybindManager>             m_prevKeybinds;
+        UP<ErrorOverlay::COverlay>                m_prevOverlay;
+        UP<Config::CMonitorRuleManager>           m_prevMonitorRule;
+        UP<Config::CWorkspaceRuleManager>         m_prevWsRule;
+        UP<State::CMonitorStateTracker>           m_prevMonitorSt;
         UP<Config::Supplementary::CPropRefresher> m_prevRefresher;
-        UP<Monitor::COutputPreviewManager>       m_prevPreview;
+        UP<Monitor::COutputPreviewManager>        m_prevPreview;
     };
 
     class COutputPreviewIpcTest : public ::testing::Test {
@@ -166,8 +165,7 @@ namespace {
             m_display.reset(wl_display_create());
             ASSERT_NE(m_display, nullptr);
 
-            m_dir = std::filesystem::temp_directory_path() /
-                std::format("hyprlerp-preview-ipc-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+            m_dir = std::filesystem::temp_directory_path() / std::format("hyprlerp-preview-ipc-{}", std::chrono::steady_clock::now().time_since_epoch().count());
             std::filesystem::create_directories(m_dir);
 
             m_prevCompositor  = std::move(Core::compositor());
@@ -186,7 +184,7 @@ namespace {
             Core::compositor()->m_instancePath = m_dir.string();
             EventLoop::mgr()                   = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
 
-            m_now = Time::steadyNow();
+            m_now                       = Time::steadyNow();
             Monitor::outputPreviewMgr() = makeUnique<COutputPreviewManager>(
                 [this](const std::vector<CMonitorRule>& rules) {
                     m_applyLog.push_back(rules);
@@ -431,7 +429,7 @@ hl.config({
     TEST_F(COutputPreviewIpcTest, PreviewStatusAndConfirmRoundtrip) {
         IPC::Socket1::CSocket1 sock1;
 
-        const auto idleStatus = sock1.invoke("outputpreviewstatus");
+        const auto             idleStatus = sock1.invoke("outputpreviewstatus");
         EXPECT_NE(idleStatus.find("active: no"), std::string::npos);
         EXPECT_NE(idleStatus.find("id: 0"), std::string::npos);
         EXPECT_NE(idleStatus.find("remaining_ms: 0"), std::string::npos);
@@ -506,7 +504,7 @@ hl.config({
     TEST_F(COutputPreviewIpcTest, RejectsAllDisabledAndInvalidArguments) {
         IPC::Socket1::CSocket1 sock1;
 
-        const auto allOff = sock1.invoke("previewoutputs 5000 DP-1,disable;HDMI-A-1,disable");
+        const auto             allOff = sock1.invoke("previewoutputs 5000 DP-1,disable;HDMI-A-1,disable");
         EXPECT_NE(allOff.find("at least one display"), std::string::npos);
         EXPECT_FALSE(Monitor::outputPreviewMgr()->active());
         EXPECT_TRUE(m_applyLog.empty());
@@ -534,8 +532,7 @@ hl.config({
                 applyLog.push_back(rules);
                 return true;
             },
-            []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; },
-            [&]() { return now; });
+            []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; }, [&]() { return now; });
 
         initConfig("");
 
@@ -657,20 +654,19 @@ hl.curve("mycurve", { type = "bezier", points = { { 0.2, 0.8 }, { 0.4, 1.0 } } }
         ASSERT_EQ(sock1.invoke("canceloutputs 2"), "ok");
 
         // Re-entrant beginPreview() from inside applyFn is rejected cleanly.
-        bool reentrantCalled = false;
-        bool reentrantOk     = true;
+        bool                   reentrantCalled = false;
+        bool                   reentrantOk     = true;
         COutputPreviewManager* reentrantMgrPtr = nullptr;
-        auto reentrantMgr = makeUnique<COutputPreviewManager>(
+        auto                   reentrantMgr    = makeUnique<COutputPreviewManager>(
             [&](const std::vector<CMonitorRule>&) {
                 if (!reentrantCalled) {
-                    reentrantCalled = true;
+                    reentrantCalled   = true;
                     const auto nested = reentrantMgrPtr->beginPreview({makeRule("DP-1", {1920, 1080}, 60.F)}, 5000ms);
                     reentrantOk       = nested.ok;
                 }
                 return true;
             },
-            []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; },
-            [this]() { return m_now; });
+            []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; }, [this]() { return m_now; });
         reentrantMgrPtr = reentrantMgr.get();
 
         const auto outer = reentrantMgr->beginPreview({makeRule("DP-1", {2560, 1440}, 60.F)}, 5000ms);
@@ -680,11 +676,10 @@ hl.curve("mycurve", { type = "bezier", points = { { 0.2, 0.8 }, { 0.4, 1.0 } } }
     }
 
     TEST_F(CSemanticConfigDiffTest, LuaOutputPreviewHandlesFloatsAndCapsTimeout) {
-        auto now                    = Time::steadyNow();
-        Monitor::outputPreviewMgr() = makeUnique<COutputPreviewManager>(
-            [](const std::vector<CMonitorRule>&) { return true; },
-            []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; },
-            [&]() { return now; });
+        auto now = Time::steadyNow();
+        Monitor::outputPreviewMgr() =
+            makeUnique<COutputPreviewManager>([](const std::vector<CMonitorRule>&) { return true; },
+                                              []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; }, [&]() { return now; });
 
         initConfig("");
         auto* const LUA = dc<Config::Lua::CConfigManager*>(Config::mgr().get());

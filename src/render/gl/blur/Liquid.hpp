@@ -91,8 +91,8 @@ namespace Render::GL {
         CHyprOpenGLImpl&                      m_impl;
         eLiquidStyle                          m_style = eLiquidStyle::REGULAR;
         mutable std::vector<SRecentLiquidBox> m_recentBoxes;
-        Vector2D                                            m_lastPointerDamagePos;
-        bool                                                m_hasLastPointerDamage = false;
+        Vector2D                              m_lastPointerDamagePos;
+        bool                                  m_hasLastPointerDamage = false;
         struct {
             CHyprSignalListener mouseMove;
         } m_listeners;

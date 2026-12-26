@@ -185,8 +185,8 @@ namespace {
             EventLoop::mgr()     = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
             IPC::Socket2::sock() = makeUnique<IPC::Socket2::CSocket2>();
             Config::Supplementary::Jeremy::flushCachedCfgPath();
-            Config::watcher()                    = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()                        = makeUnique<Config::Lua::CConfigManager>();
+            Config::watcher() = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             Animation::mgr()                     = makeUnique<Animation::CHyprAnimationManager>();
             Config::animationTree()              = makeUnique<Config::CAnimationTreeController>();
@@ -386,13 +386,13 @@ TEST(KawaseMultiSlotCache, PacksDisjointRegionsAndIsolatesOverlappingZLayers) {
     constexpr size_t             MAX_SLOTS = CDualKawaseBlurProvider::MAX_CACHE_SLOTS;
     std::vector<SKawaseSlotMeta> slots;
 
-    const CRegion dock{CBox{400, 1000, 1120, 80}};
-    const CRegion topBar{CBox{0, 0, 1920, 36}};
-    const CRegion win1{CBox{100, 100, 500, 600}};
-    const CRegion win2Overlap{CBox{300, 200, 500, 600}};
-    const CRegion win3Overlap{CBox{350, 250, 500, 600}};
-    const CRegion win4Overlap{CBox{380, 280, 500, 600}};
-    const CRegion win5Overlap{CBox{400, 300, 500, 600}};
+    const CRegion                dock{CBox{400, 1000, 1120, 80}};
+    const CRegion                topBar{CBox{0, 0, 1920, 36}};
+    const CRegion                win1{CBox{100, 100, 500, 600}};
+    const CRegion                win2Overlap{CBox{300, 200, 500, 600}};
+    const CRegion                win3Overlap{CBox{350, 250, 500, 600}};
+    const CRegion                win4Overlap{CBox{380, 280, 500, 600}};
+    const CRegion                win5Overlap{CBox{400, 300, 500, 600}};
 
     // 1. First hash allocates slot 0.
     EXPECT_EQ(selectKawaseCacheSlot(slots, 101, dock, MAX_SLOTS), 0u);

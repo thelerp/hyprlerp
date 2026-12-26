@@ -209,22 +209,22 @@ namespace Desktop::View {
         bool operator==(const CWindow& rhs) const;
 
         // methods
-        CBox                       getFullWindowBoundingBox() const;
-        CBox                       layoutBox() const;
-        SBoxExtents                getFullWindowExtents() const;
-        CBox                       getWindowBoxUnified(uint64_t props);
-        SBoxExtents                getWindowExtentsUnified(uint64_t props);
-        CBox                       getWindowIdealBoundingBoxIgnoreReserved();
-        void                       updateToplevel();
-        void                       updateSurfaceScaleTransformDetails(bool force = false);
-        void                       moveToWorkspace(PHLWORKSPACE);
-        void                       syncInitialWorkspaceToken(PHLWORKSPACE);
-        void                       onUnmap();
-        void                       onMap();
-        void                       setHidden(bool hidden);
-        void                       setPinned(bool pinned);
-        bool                       isHidden() const;
-        bool                       isUnmapping() const {
+        CBox        getFullWindowBoundingBox() const;
+        CBox        layoutBox() const;
+        SBoxExtents getFullWindowExtents() const;
+        CBox        getWindowBoxUnified(uint64_t props);
+        SBoxExtents getWindowExtentsUnified(uint64_t props);
+        CBox        getWindowIdealBoundingBoxIgnoreReserved();
+        void        updateToplevel();
+        void        updateSurfaceScaleTransformDetails(bool force = false);
+        void        moveToWorkspace(PHLWORKSPACE);
+        void        syncInitialWorkspaceToken(PHLWORKSPACE);
+        void        onUnmap();
+        void        onMap();
+        void        setHidden(bool hidden);
+        void        setPinned(bool pinned);
+        bool        isHidden() const;
+        bool        isUnmapping() const {
             return m_unmapping;
         }
         bool                       shouldBlur() const;
@@ -335,8 +335,8 @@ namespace Desktop::View {
         bool         m_occluded = false;
 
         // hyprlerp
-        bool             m_selfFramedCSD = false;
-        SCsdContentInset m_csdContentInset;
+        bool                                m_selfFramedCSD = false;
+        SCsdContentInset                    m_csdContentInset;
         Vector2D                            m_lastMaximizedSize;
         Vector2D                            m_lastCommittedClientSize;
         WindowGeometry::eFloatingSizeAnchor m_floatingResizeSettleAnchor = WindowGeometry::eFloatingSizeAnchor::TOP_LEFT;

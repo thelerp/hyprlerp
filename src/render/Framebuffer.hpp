@@ -37,7 +37,7 @@ namespace Render {
         virtual bool                        ensureStencilAttached() {
             return false;
         }
-        virtual void detachStencil() {}
+        virtual void        detachStencil() {}
 
         Vector2D            m_size;
         DRMFormat           m_drmFormat = DRM_FORMAT_INVALID;

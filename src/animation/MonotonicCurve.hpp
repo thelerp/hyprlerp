@@ -20,22 +20,22 @@ namespace Animation {
         explicit CMonotonicCurve(const Hyprutils::Memory::CSharedPointer<Hyprutils::Animation::CBezierCurve>& bezier);
         explicit CMonotonicCurve(const std::function<double(double)>& evaluator);
 
-        void   reset(const Hyprutils::Memory::CSharedPointer<Hyprutils::Animation::CBezierCurve>& bezier);
-        void   reset(const std::function<double(double)>& evaluator);
+        void reset(const Hyprutils::Memory::CSharedPointer<Hyprutils::Animation::CBezierCurve>& bezier);
+        void reset(const std::function<double(double)>& evaluator);
 
-        bool   isDirect() const {
+        bool isDirect() const {
             return m_direct;
         }
 
         double value(double progress) const;
 
       private:
-        void                                                                    buildTable(const std::function<double(double)>& evaluator);
+        void                                                                  buildTable(const std::function<double(double)>& evaluator);
 
-        Hyprutils::Memory::CSharedPointer<Hyprutils::Animation::CBezierCurve>   m_bezier;
-        std::function<double(double)>                                           m_directEvaluator;
-        std::array<double, SAMPLE_COUNT + 1>                                    m_table{};
-        bool                                                                    m_direct = true;
+        Hyprutils::Memory::CSharedPointer<Hyprutils::Animation::CBezierCurve> m_bezier;
+        std::function<double(double)>                                         m_directEvaluator;
+        std::array<double, SAMPLE_COUNT + 1>                                  m_table{};
+        bool                                                                  m_direct = true;
     };
 
 }

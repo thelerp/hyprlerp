@@ -215,15 +215,15 @@ float Render::GL::evaluateShadowNinePatchAlpha(float pixX, float pixY, float ful
         }
     }
 
-    const float halfBoxW   = (fullW - 2.0F * range) * 0.5F;
-    const float halfBoxH   = (fullH - 2.0F * range) * 0.5F;
-    const float clampedR   = std::min(std::max(0.0F, radius), std::max(0.0F, std::min(halfBoxW, halfBoxH)));
-    const float relX       = pixX - fullW * 0.5F;
-    const float relY       = pixY - fullH * 0.5F;
+    const float halfBoxW    = (fullW - 2.0F * range) * 0.5F;
+    const float halfBoxH    = (fullH - 2.0F * range) * 0.5F;
+    const float clampedR    = std::min(std::max(0.0F, radius), std::max(0.0F, std::min(halfBoxW, halfBoxH)));
+    const float relX        = pixX - fullW * 0.5F;
+    const float relY        = pixY - fullH * 0.5F;
     const float cornerHalfX = halfBoxW - clampedR;
     const float cornerHalfY = halfBoxH - clampedR;
-    const float cornerDX   = std::abs(relX) - cornerHalfX;
-    const float cornerDY   = std::abs(relY) - cornerHalfY;
+    const float cornerDX    = std::abs(relX) - cornerHalfX;
+    const float cornerDY    = std::abs(relY) - cornerHalfY;
 
     if (cornerDX > 0.0F && cornerDY > 0.0F) {
         const float falloffRadius = range + clampedR;
@@ -298,7 +298,7 @@ size_t Render::GL::buildShadowNinePatchQuads(float boxW, float boxH, int tileSiz
     const float vMid    = (T + 0.5F) * invS;
     const float vBot0   = (T + 1.0F) * invS;
 
-    size_t      n = 0;
+    size_t      n        = 0;
     auto        emitQuad = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
         if (x1 <= x0 || y1 <= y0)
             return;
@@ -354,8 +354,8 @@ size_t Render::GL::buildShadowNinePatchQuadsWithHollow(float boxW, float boxH, i
     const float hx1     = sc<float>(hollowBox.x + hollowBox.width);
     const float hy1     = sc<float>(hollowBox.y + hollowBox.height);
 
-    size_t      n         = 0;
-    auto        emitRaw   = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
+    size_t      n       = 0;
+    auto        emitRaw = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
         if (x1 <= x0 || y1 <= y0)
             return;
         const float nx0 = x0 * invW;
@@ -505,8 +505,7 @@ CShadowNinePatchCache::SEntry* CShadowNinePatchCache::getOrCreate(CHyprOpenGLImp
 }
 
 bool CShadowNinePatchCache::draw(CHyprOpenGLImpl& gl, CRenderContext& ctx, const CBox& newBox, const std::array<GLfloat, 9>& glMatrix, const CRegion& drawRegion,
-                                 const SShadowNinePatchKey& key, const CHyprColor& convertedColor, float finalAlpha, bool srgbPremultiply,
-                                 const SShadowNinePatchCutout& cutout) {
+                                 const SShadowNinePatchKey& key, const CHyprColor& convertedColor, float finalAlpha, bool srgbPremultiply, const SShadowNinePatchCutout& cutout) {
     if (!ensureShaders(cutout.enabled))
         return false;
 
@@ -537,8 +536,8 @@ bool CShadowNinePatchCache::draw(CHyprOpenGLImpl& gl, CRenderContext& ctx, const
     shader->setUniformInt(SHADER_TEX, 0);
 
     if (srgbPremultiply) {
-        shader->setUniformFloat4(SHADER_COLOR, toLinearSRGB(sc<float>(convertedColor.r)), toLinearSRGB(sc<float>(convertedColor.g)),
-                                 toLinearSRGB(sc<float>(convertedColor.b)), finalAlpha);
+        shader->setUniformFloat4(SHADER_COLOR, toLinearSRGB(sc<float>(convertedColor.r)), toLinearSRGB(sc<float>(convertedColor.g)), toLinearSRGB(sc<float>(convertedColor.b)),
+                                 finalAlpha);
     } else {
         shader->setUniformFloat4(SHADER_COLOR, sc<float>(convertedColor.r), sc<float>(convertedColor.g), sc<float>(convertedColor.b), finalAlpha);
     }

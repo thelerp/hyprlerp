@@ -75,34 +75,34 @@ namespace Desktop::View {
             }
         };
 
-        void                       attach(PHLWINDOWREF window) override;
-        void                       scheduleOrFlushConfigure();
-        void                       updateGeometry(bool emitEvent);
-        void                       updateGeometryHints();
-        void                       updateMetadata(bool emitEvent);
-        void                       updateTraits(bool emitEvent);
-        void                       onAck(uint32_t serial);
+        void                                 attach(PHLWINDOWREF window) override;
+        void                                 scheduleOrFlushConfigure();
+        void                                 updateGeometry(bool emitEvent);
+        void                                 updateGeometryHints();
+        void                                 updateMetadata(bool emitEvent);
+        void                                 updateTraits(bool emitEvent);
+        void                                 onAck(uint32_t serial);
 
-        WP<CXDGSurfaceResource>    m_resource;
-        WP<CWLSurfaceResource>     m_surface;
-        PHLWINDOWREF               m_window;
+        WP<CXDGSurfaceResource>              m_resource;
+        WP<CWLSurfaceResource>               m_surface;
+        PHLWINDOWREF                         m_window;
 
-        pid_t                      m_pid = -1;
-        SBackendClientID           m_clientID;
-        bool                       m_destroyed                    = false;
-        bool                       m_mapped                       = false;
-        bool                       m_initialCommit                = true;
-        bool                       m_awaitingCommitAfterResizeAck = false;
-        bool                       m_lastCommitWasPendingResize   = false;
-        uint8_t                    m_tiledEdges                   = TILED_EDGE_NONE;
+        pid_t                                m_pid = -1;
+        SBackendClientID                     m_clientID;
+        bool                                 m_destroyed                    = false;
+        bool                                 m_mapped                       = false;
+        bool                                 m_initialCommit                = true;
+        bool                                 m_awaitingCommitAfterResizeAck = false;
+        bool                                 m_lastCommitWasPendingResize   = false;
+        uint8_t                              m_tiledEdges                   = TILED_EDGE_NONE;
 
-        SClientGeometry            m_geometry;
-        SGeometryHints             m_currentGeometryHints;
-        SGeometryHints             m_pendingGeometryHints;
-        SBackendMetadata           m_metadata;
-        SBackendTraits             m_traits;
-        Vector2D                   m_reportedSize;
-        std::optional<Vector2D>    m_pendingReportedSize;
+        SClientGeometry                      m_geometry;
+        SGeometryHints                       m_currentGeometryHints;
+        SGeometryHints                       m_pendingGeometryHints;
+        SBackendMetadata                     m_metadata;
+        SBackendTraits                       m_traits;
+        Vector2D                             m_reportedSize;
+        std::optional<Vector2D>              m_pendingReportedSize;
 
         CWindowConfigureAckTracker           m_configureAcks;
         SPendingConfigure                    m_pendingConfigure;

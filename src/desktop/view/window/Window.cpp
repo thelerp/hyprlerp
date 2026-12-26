@@ -1265,9 +1265,9 @@ SP<CWLSurfaceResource> CWindow::getSolitaryResource() const {
         if (containedInParent && subsurfBox.width > 0 && subsurfBox.height > 0)
             return surf;
 #else
-        const auto monitor        = m_monitor.lock();
-        const bool matchesMonitor = monitor &&
-            (surf->m_current.bufferSize == monitor->m_pixelSize || (subsurfBox.width >= monitor->m_size.x && subsurfBox.height >= monitor->m_size.y));
+        const auto monitor = m_monitor.lock();
+        const bool matchesMonitor =
+            monitor && (surf->m_current.bufferSize == monitor->m_pixelSize || (subsurfBox.width >= monitor->m_size.x && subsurfBox.height >= monitor->m_size.y));
 
         if (containedInParent && matchesMonitor)
             return surf;
@@ -2012,7 +2012,7 @@ void CWindow::commitWindow(bool initialCommit) {
         const bool RESTORE_FLOAT = SESSION_RESTORE && CWindowFullscreenPolicy::shouldRestoreSessionFloatingAndMaximize(workspaceIsFloating(m_workspace), IS_SESSION_RECOVERY) &&
             SESSION_RESTORE->state.hasFloating && SESSION_RESTORE->state.floating;
 
-        Vector2D   predSize;
+        Vector2D predSize;
         if (RESTORE_FLOAT && SESSION_RESTORE->state.hasFloatingBox && !SESSION_RESTORE->state.maximized && !SESSION_RESTORE->state.fullscreen) {
             predSize = SESSION_RESTORE->state.floatingBox.size();
         } else if (!m_ruleApplicator->static_.floating.value_or(false) // no float rule

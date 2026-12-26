@@ -322,12 +322,9 @@ namespace {
                 opaqueDmg.intersect(compositeDamage);
             }
 
-            GL->renderTextureMesh(ctx, m_snapshot->getTexture(), BOX, m_vertices,
-                                  {.damage       = &compositeDamage,
-                                   .opaqueDamage = opaqueDmg.empty() ? nullptr : &opaqueDmg,
-                                   .allowDim     = false,
-                                   .genieBlur    = m_genieBlur,
-                                   .genieWarp    = m_genieWarp});
+            GL->renderTextureMesh(
+                ctx, m_snapshot->getTexture(), BOX, m_vertices,
+                {.damage = &compositeDamage, .opaqueDamage = opaqueDmg.empty() ? nullptr : &opaqueDmg, .allowDim = false, .genieBlur = m_genieBlur, .genieWarp = m_genieWarp});
             return {};
         }
 

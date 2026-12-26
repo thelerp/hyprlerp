@@ -210,7 +210,7 @@ void CInputManager::flushPendingMotion() {
     if (!m_pendingMotion.pending)
         return;
 
-    const auto pending = std::exchange(m_pendingMotion, {});
+    const auto  pending = std::exchange(m_pendingMotion, {});
 
     static auto PNOACCEL = CConfigValue<Config::BOOL>("input:force_no_accel");
     const auto  DELTA    = *PNOACCEL == 1 ? pending.unaccel : pending.delta;
@@ -422,8 +422,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     if (CURSOR_MONITOR && CURSOR_MONITOR->m_cursorZoom->value() != 1.f)
         Monitor::Damage::monitor(CURSOR_MONITOR);
 
-    if (CURSOR_MONITOR && !CURSOR_MONITOR->m_solitaryClient.lock() && Pointer::Cursor::visibility() && Pointer::Cursor::visibility()->shouldRender() && Pointer::mgr()->softwareLockedFor(CURSOR_MONITOR_REF) &&
-        !SKIP_CURSOR_FRAME_SCHEDULE)
+    if (CURSOR_MONITOR && !CURSOR_MONITOR->m_solitaryClient.lock() && Pointer::Cursor::visibility() && Pointer::Cursor::visibility()->shouldRender() &&
+        Pointer::mgr()->softwareLockedFor(CURSOR_MONITOR_REF) && !SKIP_CURSOR_FRAME_SCHEDULE)
         CURSOR_MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_CURSOR_MOVE);
 
     if (!pointerOnly && m_pointerConstraints.apply(time, mouseCoords))
@@ -1046,12 +1046,12 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
 
     const bool locked      = SessionLock::CSessionLockManager::locked();
     const auto mouseCoords = Input::mgr()->getMouseCoordsInternal();
-    const auto w           = locked ? nullptr :
-                                      Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
+    const auto w =
+        locked ? nullptr : Desktop::viewState()->hitTest().windowAt(mouseCoords, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
 
     // Check border resize before decorations so clipped titlebar corners can resize.
-    if (!locked && *PRESIZEONBORDER && !m_lastFocusOnLS && e.state == WL_POINTER_BUTTON_STATE_PRESSED && w &&
-        !w->backend().traits().overrideRedirect && !Fullscreen::controller()->isFullscreen(w)) {
+    if (!locked && *PRESIZEONBORDER && !m_lastFocusOnLS && e.state == WL_POINTER_BUTTON_STATE_PRESSED && w && !w->backend().traits().overrideRedirect &&
+        !Fullscreen::controller()->isFullscreen(w)) {
         const auto DIR = borderDirectionFor(w, mouseCoords);
         if (DIR != BORDERICON_NONE) {
             if (!Layout::mgr()->dragController()->target())

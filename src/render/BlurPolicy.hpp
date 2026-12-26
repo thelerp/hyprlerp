@@ -20,7 +20,7 @@ namespace Render::BlurPolicy {
     // Drop-shadow / frosted-glass padding around a blur_input_region layer's input rects.
     constexpr float INPUT_ROI_PAD_DEFAULT = 72.F;
     // Tight padding for key-color Liquid Glass layers whose shapes live strictly inside input rects.
-    constexpr float INPUT_ROI_PAD_LIQUID = 8.F;
+    constexpr float                                  INPUT_ROI_PAD_LIQUID = 8.F;
 
     [[nodiscard]] constexpr std::optional<eBlurType> resolveVariant(std::optional<eBlurType> variant, bool liquid) noexcept {
         return variant ? variant : (liquid ? std::optional<eBlurType>{eBlurType::BLUR_LIQUID} : std::nullopt);

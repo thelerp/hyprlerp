@@ -441,8 +441,8 @@ void CDefaultFloatingAlgorithm::recalculate(eRecalculateReason reason) {
     m_areaMonOrigin                = MON_ORIGIN;
     m_areaMonSize                  = MON_SIZE;
 
-    const bool RESOLUTION_SWITCH = MON_SIZE != PREV_MON_SIZE || (AREA.w * 1.9 <= PREV_AREA.w && AREA.h * 1.9 <= PREV_AREA.h) ||
-        (PREV_AREA.w * 1.9 <= AREA.w && PREV_AREA.h * 1.9 <= AREA.h);
+    const bool RESOLUTION_SWITCH =
+        MON_SIZE != PREV_MON_SIZE || (AREA.w * 1.9 <= PREV_AREA.w && AREA.h * 1.9 <= PREV_AREA.h) || (PREV_AREA.w * 1.9 <= AREA.w && PREV_AREA.h * 1.9 <= AREA.h);
 
     pruneExpiredTargets();
 

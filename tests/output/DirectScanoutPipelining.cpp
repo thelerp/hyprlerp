@@ -165,8 +165,8 @@ namespace {
     };
 
     struct SPipeFence {
-        CFileDescriptor readEnd;
-        CFileDescriptor writeEnd;
+        CFileDescriptor   readEnd;
+        CFileDescriptor   writeEnd;
 
         static SPipeFence create() {
             int fds[2] = {-1, -1};
@@ -299,7 +299,7 @@ class DirectScanoutPipelining : public ::testing::Test {
     };
 
     SDmaBufferWithFence createDmaBuffer() {
-        auto fence = SPipeFence::create();
+        auto                     fence = SPipeFence::create();
 
         Aquamarine::SDMABUFAttrs attrs;
         attrs.success  = true;
@@ -558,8 +558,8 @@ TEST_F(DirectScanoutPipelining, AttemptDirectScanoutRejectsWhenScanoutInFenceDup
     auto prevWinState    = std::move(Desktop::windowState());
     auto prevScreenshare = std::move(Screenshare::mgr());
 
-    Config::watcher()       = makeUnique<Config::CConfigWatcher>();
-    Config::mgr()           = makeUnique<Config::Lua::CConfigManager>();
+    Config::watcher() = makeUnique<Config::CConfigWatcher>();
+    Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
     CConfigValueBase::flushCaches();
     Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
     Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
@@ -583,14 +583,14 @@ TEST_F(DirectScanoutPipelining, AttemptDirectScanoutRejectsWhenScanoutInFenceDup
     mon->m_scale           = 1.F;
     mon->m_drmFormat       = DRM_FORMAT_XRGB8888;
 
-    auto surf                 = createSurface();
-    surf->m_mapped            = true;
-    auto frame                = createDmaBuffer();
-    surf->m_current.buffer    = CHLBufferReference{frame.buffer};
-    auto tex                  = makeShared<CPipelineTestTexture>();
-    tex->m_dma                = true;
-    tex->m_opaque             = true;
-    surf->m_current.texture   = tex;
+    auto surf                  = createSurface();
+    surf->m_mapped             = true;
+    auto frame                 = createDmaBuffer();
+    surf->m_current.buffer     = CHLBufferReference{frame.buffer};
+    auto tex                   = makeShared<CPipelineTestTexture>();
+    tex->m_dma                 = true;
+    tex->m_opaque              = true;
+    surf->m_current.texture    = tex;
     surf->m_current.size       = {1920, 1080};
     surf->m_current.bufferSize = {1920, 1080};
 

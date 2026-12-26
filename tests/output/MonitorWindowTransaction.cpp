@@ -2713,7 +2713,7 @@ TEST_F(CMonitorWindowTransactionTest, ClosingTheLastReplacementRetiresSnapshotsW
 }
 
 TEST_F(CMonitorWindowTransactionTest, SelfFramedCsdInsetMatchesPendingResizeImmediately) {
-    auto window = makeWindow({10, 20, 400, 300});
+    auto window               = makeWindow({10, 20, 400, 300});
     window->m_csdContentInset = CWindow::SCsdContentInset{.left = 12.0, .top = 10.0, .right = 12.0, .bottom = 14.0};
 
     EXPECT_EQ(window->expectedConfiguredClientSize(), Vector2D(424, 324));

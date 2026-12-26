@@ -202,9 +202,9 @@ TEST(FloatingCommittedSize, ReconcilesCellSnappedPostConfigureCommitsAndPreserve
 
     // Case 5: guards (pending resize, fullscreen/maximized, edge-tiled, tiled, dragged, sizeChangePending, X11).
     {
-        auto g            = base;
+        auto g             = base;
         g.hasPendingResize = true;
-        auto r            = decideFloatingCommittedSize(g);
+        auto r             = decideFloatingCommittedSize(g);
         EXPECT_FALSE(r.shouldApply);
         EXPECT_FALSE(r.updateLastCommitted);
     }

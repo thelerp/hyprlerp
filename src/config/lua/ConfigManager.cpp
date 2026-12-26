@@ -63,7 +63,7 @@ namespace {
     constexpr uint64_t FNV_OFFSET = 14695981039346656037ULL;
     constexpr uint64_t FNV_PRIME  = 1099511628211ULL;
 
-    void hashBytes(uint64_t& h, std::string_view sv) {
+    void               hashBytes(uint64_t& h, std::string_view sv) {
         for (const unsigned char c : sv) {
             h ^= c;
             h *= FNV_PRIME;
@@ -897,7 +897,7 @@ CConfigManager::SConfigDomainHashes CConfigManager::computeDomainHashes() const 
     }
 
     if (Config::animationTree()) {
-        const auto& anims = Config::animationTree()->getAnimationConfig();
+        const auto&                                                                                     anims = Config::animationTree()->getAnimationConfig();
         std::vector<std::pair<std::string_view, const Hyprutils::Animation::SAnimationPropertyConfig*>> sortedAnims;
         sortedAnims.reserve(anims.size());
         for (const auto& [name, cfg] : anims) {
@@ -917,7 +917,7 @@ CConfigManager::SConfigDomainHashes CConfigManager::computeDomainHashes() const 
     }
 
     if (Animation::mgr()) {
-        const auto& beziers = Animation::mgr()->getAllBeziers();
+        const auto&                                                                         beziers = Animation::mgr()->getAllBeziers();
         std::vector<std::pair<std::string_view, const Hyprutils::Animation::CBezierCurve*>> sortedBeziers;
         sortedBeziers.reserve(beziers.size());
         for (const auto& [name, curve] : beziers)
@@ -1077,7 +1077,7 @@ uint32_t CConfigManager::diffDomainHashes(const SConfigDomainHashes& prev, const
 void CConfigManager::reload() {
     Event::bus()->m_events.config.preReload.emit();
 
-    const SConfigDomainHashes preHashes = m_isFirstLaunch ? SConfigDomainHashes{} : computeDomainHashes();
+    const SConfigDomainHashes     preHashes = m_isFirstLaunch ? SConfigDomainHashes{} : computeDomainHashes();
 
     Hyprutils::Utils::CScopeGuard x([this] {
         m_isParsingConfig = false;
@@ -1329,7 +1329,8 @@ void CConfigManager::postConfigReload() {
             if (m_lastChangeMask & CONFIG_CHANGE_BLUR)
                 refreshBits |= Supplementary::REFRESH_BLUR_FB;
             if (m_lastChangeMask & CONFIG_CHANGE_DECORATION)
-                refreshBits |= Supplementary::REFRESH_WINDOW_STATES | Supplementary::REFRESH_SCREEN_SHADER | Supplementary::REFRESH_GRADIENTS_GROUPBAR | Supplementary::REFRESH_BLUR_FB;
+                refreshBits |=
+                    Supplementary::REFRESH_WINDOW_STATES | Supplementary::REFRESH_SCREEN_SHADER | Supplementary::REFRESH_GRADIENTS_GROUPBAR | Supplementary::REFRESH_BLUR_FB;
             if (m_lastChangeMask & CONFIG_CHANGE_LAYOUT)
                 refreshBits |= Supplementary::REFRESH_LAYOUTS | Supplementary::REFRESH_WINDOW_STATES;
         }

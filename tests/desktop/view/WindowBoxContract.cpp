@@ -147,9 +147,9 @@ namespace {
             Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
             ASSERT_TRUE(Core::compositor()->m_aqBackend);
 
-            EventLoop::mgr()               = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
-            Config::watcher()              = makeUnique<Config::CConfigWatcher>();
-            Config::mgr()                  = makeUnique<Config::Lua::CConfigManager>();
+            EventLoop::mgr()  = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+            Config::watcher() = makeUnique<Config::CConfigWatcher>();
+            Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
             Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
             Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
@@ -163,17 +163,17 @@ namespace {
             PROTO::xdgShell      = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "box-contract-xdg-shell");
             PROTO::xdgDecoration = makeUnique<CXDGDecorationProtocol>(&zxdg_decoration_manager_v1_interface, 2, "box-contract-xdg-deco");
 
-            uint32_t nextID          = 2;
-            m_wmBase                 = makeShared<CXDGWMBase>(makeShared<CXdgWmBase>(m_client, 6, nextID++));
-            m_wmBase->m_self         = m_wmBase;
-            m_wlSurface              = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(m_client, 6, nextID++));
-            m_wlSurface->m_self      = m_wlSurface;
+            uint32_t nextID           = 2;
+            m_wmBase                  = makeShared<CXDGWMBase>(makeShared<CXdgWmBase>(m_client, 6, nextID++));
+            m_wmBase->m_self          = m_wmBase;
+            m_wlSurface               = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(m_client, 6, nextID++));
+            m_wlSurface->m_self       = m_wlSurface;
             m_wlSurface->m_stateQueue = CSurfaceStateQueue{m_wlSurface};
-            m_xdgSurface             = makeShared<CXDGSurfaceResource>(makeShared<CXdgSurface>(m_client, 6, nextID++), m_wmBase, m_wlSurface);
-            m_xdgSurface->m_self     = m_xdgSurface;
-            m_toplevel               = makeShared<CXDGToplevelResource>(makeShared<CXdgToplevel>(m_client, 6, nextID++), m_xdgSurface);
-            m_toplevel->m_self       = m_toplevel;
-            m_xdgSurface->m_toplevel = m_toplevel;
+            m_xdgSurface              = makeShared<CXDGSurfaceResource>(makeShared<CXdgSurface>(m_client, 6, nextID++), m_wmBase, m_wlSurface);
+            m_xdgSurface->m_self      = m_xdgSurface;
+            m_toplevel                = makeShared<CXDGToplevelResource>(makeShared<CXdgToplevel>(m_client, 6, nextID++), m_xdgSurface);
+            m_toplevel->m_self        = m_toplevel;
+            m_xdgSurface->m_toplevel  = m_toplevel;
 
             m_window = CWindow::create(makeUnique<CWaylandBackend>(m_xdgSurface));
             Desktop::windowState()->removeSafe(m_window);

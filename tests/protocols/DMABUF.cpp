@@ -1177,7 +1177,7 @@ TEST_F(CRenderLifecycleTest, ExplicitSceneBeginRoutesPreblurAndAllScratchWithout
     for (const auto& monitorDescription : {DEFAULT_HDR_IMAGE_DESCRIPTION, CImageDescription::from(icc)}) {
         m_monitor->m_imageDescription = monitorDescription;
         m_monitor->m_output->state->setFormat(DRM_FORMAT_XRGB2101010);
-        const auto monitorResources   = m_monitor->resources();
+        const auto monitorResources = m_monitor->resources();
         ASSERT_TRUE(monitorResources->ensureBlurFB());
         const auto monitorWorkDesc    = m_monitor->workBufferImageDescription();
         const auto monitorBlur        = monitorResources->m_blurFB->getTexture();
@@ -1261,7 +1261,7 @@ TEST_F(CRenderLifecycleTest, InvalidExplicitSceneDescriptorFailsBeginAndScratchW
     using namespace NColorManagement;
     const auto monitorResources = m_monitor->resources();
     ASSERT_TRUE(monitorResources->ensureBlurFB());
-    const auto monitorBlur      = monitorResources->m_blurFB->getTexture();
+    const auto monitorBlur       = monitorResources->m_blurFB->getTexture();
     const auto mirrorFramebuffer = monitorResources->mirrorFB();
     const auto mirrorTexture     = mirrorFramebuffer->getTexture();
     monitorResources->markMirrorFBUpdated();

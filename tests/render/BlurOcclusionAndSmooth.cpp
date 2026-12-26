@@ -111,8 +111,7 @@ namespace {
 
     class CBlurTestRenderer : public TestMocks::CNullRenderer {
       public:
-        explicit CBlurTestRenderer(float blurRadius) :
-            TestMocks::CNullRenderer(makeUnique<CPreBlurCountingElementRenderer>(m_preBlurDraws)), m_blurRadius(blurRadius) {}
+        explicit CBlurTestRenderer(float blurRadius) : TestMocks::CNullRenderer(makeUnique<CPreBlurCountingElementRenderer>(m_preBlurDraws)), m_blurRadius(blurRadius) {}
 
         SP<Render::IFramebuffer> createFB(const std::string& = "") override {
             return makeShared<CStubFramebuffer>();
@@ -142,9 +141,9 @@ namespace {
             return region.copy().subtract(m_cachedRegion).empty();
         }
 
-        int                                                 m_preBlurDraws = 0;
-        uint64_t                                            m_cachedHash   = 0;
-        CRegion                                             m_cachedRegion;
+        int                                                   m_preBlurDraws = 0;
+        uint64_t                                              m_cachedHash   = 0;
+        CRegion                                               m_cachedRegion;
         mutable std::vector<std::optional<Render::eBlurType>> m_expandedVariants;
 
       private:
@@ -372,9 +371,9 @@ namespace {
         ASSERT_NE(client, nullptr);
         server.take();
 
-        auto wlSurface                 = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(client, 6, 2));
-        wlSurface->m_self              = wlSurface;
-        wlSurface->m_current.size      = {1920, 1080};
+        auto wlSurface                  = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(client, 6, 2));
+        wlSurface->m_self               = wlSurface;
+        wlSurface->m_current.size       = {1920, 1080};
         wlSurface->m_current.bufferSize = {1920, 1080};
 
         auto makeBelowSurface = [&]() {

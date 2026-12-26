@@ -13,10 +13,10 @@
 
 using namespace Hyprutils::OS;
 
-static constexpr const char*                               DEFAULT_DIALOG_BINARY = "lerp-dialog";
-static std::vector<std::pair<pid_t, WP<CAsyncDialogBox>>>  asyncDialogBoxes;
+static constexpr const char*                              DEFAULT_DIALOG_BINARY = "lerp-dialog";
+static std::vector<std::pair<pid_t, WP<CAsyncDialogBox>>> asyncDialogBoxes;
 
-bool CAsyncDialogBox::executableExists(const std::string& exe) {
+bool                                                      CAsyncDialogBox::executableExists(const std::string& exe) {
     if (exe.empty())
         return false;
 
@@ -24,7 +24,7 @@ bool CAsyncDialogBox::executableExists(const std::string& exe) {
         if (!exe.starts_with('/'))
             return false;
 
-        struct stat st {};
+        struct stat st{};
         if (::stat(exe.c_str(), &st) != 0)
             return false;
 
@@ -107,8 +107,7 @@ bool CAsyncDialogBox::isPriorityDialogBox(pid_t pid) {
     return false;
 }
 
-CAsyncDialogBox::CAsyncDialogBox(std::string binary, const std::string& title, const std::string& description, std::vector<std::string> buttons,
-                                 SAsyncDialogMetadata metadata) :
+CAsyncDialogBox::CAsyncDialogBox(std::string binary, const std::string& title, const std::string& description, std::vector<std::string> buttons, SAsyncDialogMetadata metadata) :
     m_binary(std::move(binary)), m_title(title), m_description(description), m_buttons(std::move(buttons)), m_metadata(std::move(metadata)) {
     ;
 }

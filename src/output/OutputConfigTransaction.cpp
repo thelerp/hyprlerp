@@ -93,8 +93,8 @@ Config::CMonitorRule Monitor::applyWlrOutputStateToRule(Config::CMonitorRule rul
     rule.m_disabled = !state.enabled;
 
     if ((state.committedProperties & OUTPUT_HEAD_COMMITTED_MODE) || (state.committedProperties & OUTPUT_HEAD_COMMITTED_CUSTOM_MODE)) {
-        LOG(Log::DEBUG, " > overriding mode: {:.0f}x{:.0f}@{:.2f}Hz -> {:.0f}x{:.0f}@{:.2f}Hz", rule.m_resolution.x, rule.m_resolution.y, rule.m_refreshRate,
-            state.resolution.x, state.resolution.y, state.refresh / 1000.F);
+        LOG(Log::DEBUG, " > overriding mode: {:.0f}x{:.0f}@{:.2f}Hz -> {:.0f}x{:.0f}@{:.2f}Hz", rule.m_resolution.x, rule.m_resolution.y, rule.m_refreshRate, state.resolution.x,
+            state.resolution.y, state.refresh / 1000.F);
         rule.m_resolution  = state.resolution;
         rule.m_refreshRate = state.refresh / 1000.F;
         rule.m_drmMode     = {};

@@ -57,14 +57,14 @@ namespace Render {
 
         // called by Hyprland. For more data about what is being rendered, inspect render data.
         // returns the output framebuffer and the monitor-local pixel box represented by it.
-        virtual SWindowTransformBuffer transform(CRenderContext& ctx, const SWindowTransformBuffer& in, const SWindowTransformContext& context) = 0;
+        virtual SWindowTransformBuffer     transform(CRenderContext& ctx, const SWindowTransformBuffer& in, const SWindowTransformContext& context) = 0;
 
-        virtual int                    priority() const;
-        virtual bool                   active() const;
-        virtual bool                   blocksDirectScanout() const;
-        virtual bool                   allocatesOutputBuffer() const;
-        virtual CBox                   transformedExtents(const CBox& currentBox) const;
-        virtual CBox                   sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
+        virtual int                        priority() const;
+        virtual bool                       active() const;
+        virtual bool                       blocksDirectScanout() const;
+        virtual bool                       allocatesOutputBuffer() const;
+        virtual CBox                       transformedExtents(const CBox& currentBox) const;
+        virtual CBox                       sourceBoxForOutput(const CBox& outputBox, const CBox& inputBox) const;
         virtual CBox                       transformBoxForDamage(const CBox& currentBox) const;
         virtual std::optional<SBoxExtents> inscribedOpaqueInset(const CBox& currentBox) const;
 

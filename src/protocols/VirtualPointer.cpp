@@ -119,8 +119,7 @@ CVirtualPointerV1Resource::CVirtualPointerV1Resource(SP<CZwlrVirtualPointerV1> r
         m_axisEvents[m_axis].timeMs        = timeMs;
         m_axisEvents[m_axis].axis          = sc<wl_pointer_axis>(m_axis);
         m_axisEvents[m_axis].delta         = wl_fixed_to_double(value);
-        m_axisEvents[m_axis].deltaDiscrete = sc<int32_t>(
-            std::clamp<int64_t>(scaledDiscrete, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
+        m_axisEvents[m_axis].deltaDiscrete = sc<int32_t>(std::clamp<int64_t>(scaledDiscrete, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
         m_axisEventPending[m_axis]         = true;
     });
 }

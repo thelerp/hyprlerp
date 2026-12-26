@@ -128,9 +128,9 @@ std::optional<SScanoutPlaneBoxes> Monitor::computeScanoutPlaneBoxes(const SScano
             return std::nullopt;
     }
 
-    const bool fullSrc  = DELTALESSTHAN(src.x, 0.0, 1e-3) && DELTALESSTHAN(src.y, 0.0, 1e-3) && DELTALESSTHAN(src.width, in.bufferSize.x, 1e-3) &&
-        DELTALESSTHAN(src.height, in.bufferSize.y, 1e-3);
-    const bool fullDst  = DELTALESSTHAN(dst.x, 0.0, 1e-3) && DELTALESSTHAN(dst.y, 0.0, 1e-3) && DELTALESSTHAN(dst.width, in.monitorPixelSize.x, 1e-3) &&
+    const bool fullSrc =
+        DELTALESSTHAN(src.x, 0.0, 1e-3) && DELTALESSTHAN(src.y, 0.0, 1e-3) && DELTALESSTHAN(src.width, in.bufferSize.x, 1e-3) && DELTALESSTHAN(src.height, in.bufferSize.y, 1e-3);
+    const bool fullDst = DELTALESSTHAN(dst.x, 0.0, 1e-3) && DELTALESSTHAN(dst.y, 0.0, 1e-3) && DELTALESSTHAN(dst.width, in.monitorPixelSize.x, 1e-3) &&
         DELTALESSTHAN(dst.height, in.monitorPixelSize.y, 1e-3);
     const bool sameSize = DELTALESSTHAN(in.bufferSize.x, in.monitorPixelSize.x, 1e-3) && DELTALESSTHAN(in.bufferSize.y, in.monitorPixelSize.y, 1e-3);
 
@@ -151,7 +151,7 @@ bool Monitor::boxIntersectsRoundedCorners(const CBox& innerBox, const CBox& oute
         innerBox.y + innerBox.height > outerBox.y + outerBox.height + EPS)
         return true;
 
-    const auto r = radii.clamped(outerBox.size());
+    const auto r          = radii.clamped(outerBox.size());
     const auto hitsCorner = [&](double cx, double cy, double rad) {
         if (rad <= 0.0)
             return false;
@@ -159,8 +159,7 @@ bool Monitor::boxIntersectsRoundedCorners(const CBox& innerBox, const CBox& oute
         return CBox{cx, cy, pad, pad}.overlaps(innerBox);
     };
 
-    return hitsCorner(outerBox.x, outerBox.y, r.topLeft) ||
-        hitsCorner(outerBox.x + outerBox.width - (r.topRight + EPS), outerBox.y, r.topRight) ||
+    return hitsCorner(outerBox.x, outerBox.y, r.topLeft) || hitsCorner(outerBox.x + outerBox.width - (r.topRight + EPS), outerBox.y, r.topRight) ||
         hitsCorner(outerBox.x + outerBox.width - (r.bottomRight + EPS), outerBox.y + outerBox.height - (r.bottomRight + EPS), r.bottomRight) ||
         hitsCorner(outerBox.x, outerBox.y + outerBox.height - (r.bottomLeft + EPS), r.bottomLeft);
 }
@@ -548,11 +547,9 @@ bool CScanoutController::selectOverlayCandidate() {
         }
     }
 
-    const auto isOccludedByAny = [&occluders](const CBox& box) {
-        return std::ranges::any_of(occluders, [&box](const CBox& occ) { return occ.overlaps(box); });
-    };
+    const auto isOccludedByAny = [&occluders](const CBox& box) { return std::ranges::any_of(occluders, [&box](const CBox& occ) { return occ.overlaps(box); }); };
 
-    auto isSurfaceOpaque = [](const SP<CWLSurfaceResource>& s, uint32_t drmFmt) {
+    auto       isSurfaceOpaque = [](const SP<CWLSurfaceResource>& s, uint32_t drmFmt) {
         if (!s || !s->m_current.texture)
             return false;
         if (s->m_current.texture->m_opaque || NFormatUtils::isFormatYUV(drmFmt))
@@ -623,15 +620,15 @@ bool CScanoutController::selectOverlayCandidate() {
     };
 
     for (const auto& w : orderedWindows) {
-        const CBox winLocalBox{w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - m_monitor.m_position, w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
+        const CBox        winLocalBox{w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - m_monitor.m_position, w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
         const CScopeGuard recordOccluder([&] {
             if (!winLocalBox.empty())
                 occluders.push_back(winLocalBox);
         });
 
-        bool isSubsurface = false;
-        CBox surfLocalBox = winLocalBox;
-        const auto surf   = findOverlayCandidateSurface(w, winLocalBox, isSubsurface, surfLocalBox);
+        bool              isSubsurface = false;
+        CBox              surfLocalBox = winLocalBox;
+        const auto        surf         = findOverlayCandidateSurface(w, winLocalBox, isSubsurface, surfLocalBox);
         if (!surf || !surf->m_current.buffer || !surf->m_current.texture)
             continue;
 
@@ -639,8 +636,8 @@ bool CScanoutController::selectOverlayCandidate() {
         if (!planeBoxes)
             continue;
 
-        const auto params = surf->m_current.buffer->dmabuf();
-        const bool isDma  = params.success && surf->m_current.texture->isDMA();
+        const auto  params = surf->m_current.buffer->dmabuf();
+        const bool  isDma  = params.success && surf->m_current.texture->isDMA();
 
         const auto& cm           = surf->m_colorManagement;
         const bool  surfaceIsHDR = cm.valid() && cm->isHDR();
@@ -658,8 +655,7 @@ bool CScanoutController::selectOverlayCandidate() {
 
         const bool isFullFS    = Fullscreen::controller() && Fullscreen::controller()->isPresentedFullscreen(w, Fullscreen::FSMODE_FULLSCREEN);
         const auto winRadii    = w->presentation().surfaceRounding();
-        const bool hasRounding = !isFullFS && winRadii.isRounded() &&
-            (!isSubsurface || boxIntersectsRoundedCorners(surfLocalBox, winLocalBox, winRadii));
+        const bool hasRounding = !isFullFS && winRadii.isRounded() && (!isSubsurface || boxIntersectsRoundedCorners(surfLocalBox, winLocalBox, winRadii));
         const bool hasEffects  = w->effects().hasActiveTransformers() || w->effects().blocksDirectScanout() || w->positionAnimation()->isBeingAnimated() ||
             w->sizeAnimation()->isBeingAnimated() || w->m_ruleApplicator->dimAround().valueOrDefault() || w->presentation().dimPercent() > 0.F ||
             w->presentation().notRespondingTint() > 0.F;
@@ -669,7 +665,7 @@ bool CScanoutController::selectOverlayCandidate() {
         const bool surfaceOpaque = isSubsurface ? (windowFullAlpha && isSurfaceOpaque(surf, params.format)) :
                                                   (w->presentation().opaque() && (surf->m_current.texture->m_opaque || NFormatUtils::isFormatYUV(params.format)));
 
-        const bool popupOverlaps      = std::ranges::any_of(popupOccluders, [&surfLocalBox](const CBox& box) { return box.overlaps(surfLocalBox); });
+        const bool popupOverlaps = std::ranges::any_of(popupOccluders, [&surfLocalBox](const CBox& box) { return box.overlaps(surfLocalBox); });
 
         auto       candInput          = baseInput;
         candInput.hasRoundedCorners   = hasRounding;
@@ -852,11 +848,10 @@ bool CScanoutController::attemptDirectScanout() {
     const CBox roundedSrc = planeBoxes->srcBox.copy().round();
     const CBox roundedDst = planeBoxes->dstBox.copy().round();
 
-    const auto prevPrimarySrc = m_monitor.m_output->state->primarySrcBox();
-    const auto prevPrimaryDst = m_monitor.m_output->state->primaryDstBox();
-    const bool primaryBoxChanged =
-        planeBoxes->custom ? (!prevPrimarySrc || !prevPrimaryDst || *prevPrimarySrc != planeBoxes->srcBox || *prevPrimaryDst != planeBoxes->dstBox) :
-                             (prevPrimarySrc.has_value() || prevPrimaryDst.has_value());
+    const auto prevPrimarySrc    = m_monitor.m_output->state->primarySrcBox();
+    const auto prevPrimaryDst    = m_monitor.m_output->state->primaryDstBox();
+    const bool primaryBoxChanged = planeBoxes->custom ? (!prevPrimarySrc || !prevPrimaryDst || *prevPrimarySrc != planeBoxes->srcBox || *prevPrimaryDst != planeBoxes->dstBox) :
+                                                        (prevPrimarySrc.has_value() || prevPrimaryDst.has_value());
 #else
     const CBox roundedSrc{};
     const CBox roundedDst{};
@@ -911,8 +906,7 @@ bool CScanoutController::attemptDirectScanout() {
 
     const auto params = PSURFACE->m_current.buffer->dmabuf();
 
-    if (m_failedScanout &&
-        m_failedScanout->matches(PSURFACE, params.format, params.modifier, params.size, m_monitor.m_tearingState.activelyTearing, roundedSrc, roundedDst)) {
+    if (m_failedScanout && m_failedScanout->matches(PSURFACE, params.format, params.modifier, params.size, m_monitor.m_tearingState.activelyTearing, roundedSrc, roundedDst)) {
         setPipelinedScanoutSurface(nullptr);
         return false;
     }
@@ -955,9 +949,9 @@ bool CScanoutController::attemptDirectScanout() {
     bool        scanoutCommitted         = false;
     CScopeGuard rollbackState            = {[this, previousFormat, previousBuffer, previousPresentationMode,
 #ifdef AQUAMARINE_HAS_PLANE_BOXES
-                                             prevPrimarySrc, prevPrimaryDst,
+                                  prevPrimarySrc, prevPrimaryDst,
 #endif
-                                             &scanoutCommitted]() {
+                                  &scanoutCommitted]() {
         if (scanoutCommitted)
             return;
 
@@ -974,7 +968,7 @@ bool CScanoutController::attemptDirectScanout() {
         m_monitor.m_output->state->resetExplicitFences();
     }};
 
-    const bool  NEEDS_TEST = !m_monitor.m_lastScanout || m_monitor.m_drmFormat != params.format || primaryBoxChanged; // retest on entry, format change, or plane box change
+    const bool NEEDS_TEST = !m_monitor.m_lastScanout || m_monitor.m_drmFormat != params.format || primaryBoxChanged; // retest on entry, format change, or plane box change
     if (m_monitor.m_drmFormat != params.format) {
         m_monitor.m_output->state->setFormat(params.format);
         m_monitor.m_drmFormat = params.format;
@@ -1007,8 +1001,8 @@ bool CScanoutController::attemptDirectScanout() {
     }
 
     CFileDescriptor scanoutInFenceDup;
-    const bool      needsScanoutInFence = !multiGpu && m_monitor.m_output && m_monitor.m_output->supportsExplicit && PSURFACE->m_current.scanoutInFence.isValid() &&
-        !PSURFACE->m_current.scanoutInFence.isReadable();
+    const bool      needsScanoutInFence =
+        !multiGpu && m_monitor.m_output && m_monitor.m_output->supportsExplicit && PSURFACE->m_current.scanoutInFence.isValid() && !PSURFACE->m_current.scanoutInFence.isReadable();
     if (needsScanoutInFence) {
         scanoutInFenceDup = PSURFACE->m_current.scanoutInFence.duplicate();
         if (!scanoutInFenceDup.isValid()) {
@@ -1052,13 +1046,13 @@ bool CScanoutController::attemptDirectScanout() {
         m_monitor.m_inFence = std::move(scanoutInFenceDup);
 #ifdef SYNC_IOC_SET_DEADLINE
         if (m_monitor.m_refreshRate > 0.F) {
-            const auto    now      = Time::steadyNow();
-            const auto    target   = (m_monitor.m_frameScheduler && m_monitor.m_frameScheduler->targetVBlank().has_value()) ? *m_monitor.m_frameScheduler->targetVBlank() :
-                                                                                                                              m_monitor.predictNextPresentTime(now);
-            const auto    interval = m_monitor.refreshInterval();
-            const auto    lead     = std::clamp(interval / 4, std::chrono::nanoseconds(1'500'000), std::chrono::nanoseconds(3'500'000));
-            const auto    deadline = std::max(now, target - lead);
-            const int64_t deadlineNs = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count());
+            const auto        now        = Time::steadyNow();
+            const auto        target     = (m_monitor.m_frameScheduler && m_monitor.m_frameScheduler->targetVBlank().has_value()) ? *m_monitor.m_frameScheduler->targetVBlank() :
+                                                                                                                                    m_monitor.predictNextPresentTime(now);
+            const auto        interval   = m_monitor.refreshInterval();
+            const auto        lead       = std::clamp(interval / 4, std::chrono::nanoseconds(1'500'000), std::chrono::nanoseconds(3'500'000));
+            const auto        deadline   = std::max(now, target - lead);
+            const int64_t     deadlineNs = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count());
             sync_set_deadline args{.deadline_ns = sc<uint64_t>(deadlineNs), .pad = 0};
             ioctl(m_monitor.m_inFence.get(), SYNC_IOC_SET_DEADLINE, &args);
         }

@@ -121,7 +121,7 @@ namespace {
         Render::SRenderResult endRender(const std::function<void()>&) override {
             return {};
         }
-        void submitImplicitSync() override {}
+        void                       submitImplicitSync() override {}
         UP<Render::ISyncFDManager> createSyncFDManager() override {
             return nullptr;
         }
@@ -190,7 +190,7 @@ namespace {
         }
 
       private:
-        void renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
+        void                      renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
         SP<Render::IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
             return nullptr;
         }
@@ -210,10 +210,10 @@ class ScalingOverlayAndAsyncQueue : public ::testing::Test {
         m_previousTree         = std::move(Config::animationTree());
         m_previousPresentation = std::move(PROTO::presentation);
 
-        Event::bus()            = makeUnique<Event::CEventBus>();
-        Core::compositor()      = makeUnique<Core::CCompositor>(true);
-        Config::watcher()       = makeUnique<Config::CConfigWatcher>();
-        Config::mgr()           = makeUnique<Config::Lua::CConfigManager>();
+        Event::bus()       = makeUnique<Event::CEventBus>();
+        Core::compositor() = makeUnique<Core::CCompositor>(true);
+        Config::watcher()  = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()      = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
         Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
@@ -235,17 +235,17 @@ class ScalingOverlayAndAsyncQueue : public ::testing::Test {
         Render::renderer()  = makeUnique<CMinimalTestRenderer>();
         PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "scaling-overlay-async-test");
 
-        m_output                     = makeShared<CQueuedTestOutput>();
-        m_monitor                    = makeShared<CMonitor>(m_output);
-        m_monitor->m_self            = m_monitor;
-        m_monitor->m_name            = "TEST-ASYNC-1";
-        m_monitor->m_enabled         = true;
-        m_monitor->m_refreshRate     = 120.F;
-        m_monitor->m_size            = {1920, 1080};
-        m_monitor->m_pixelSize       = {1920, 1080};
-        m_monitor->m_transformedSize = {1920, 1080};
-        m_monitor->m_scale           = 1.F;
-        m_monitor->m_frameScheduler  = makeUnique<CMonitorFrameScheduler>(m_monitor);
+        m_output                            = makeShared<CQueuedTestOutput>();
+        m_monitor                           = makeShared<CMonitor>(m_output);
+        m_monitor->m_self                   = m_monitor;
+        m_monitor->m_name                   = "TEST-ASYNC-1";
+        m_monitor->m_enabled                = true;
+        m_monitor->m_refreshRate            = 120.F;
+        m_monitor->m_size                   = {1920, 1080};
+        m_monitor->m_pixelSize              = {1920, 1080};
+        m_monitor->m_transformedSize        = {1920, 1080};
+        m_monitor->m_scale                  = 1.F;
+        m_monitor->m_frameScheduler         = makeUnique<CMonitorFrameScheduler>(m_monitor);
         m_monitor->m_frameScheduler->m_self = WP<CMonitorFrameScheduler>(m_monitor->m_frameScheduler);
     }
 
@@ -779,8 +779,8 @@ TEST(OverlayRoundedCornerGeometry, AllowsInsetVideoSubsurfaceInsideRoundedWindow
 }
 
 TEST(OverlayTestKey, MatchesOnlyWhenSurfaceFormatModifierBoxesAndRangeMatch) {
-    const CBox src{0, 0, 1920, 1080};
-    const CBox dst{100, 148, 960, 540};
+    const CBox      src{0, 0, 1920, 1080};
+    const CBox      dst{100, 148, 960, 540};
 
     SOverlayTestKey key{
         .format     = DRM_FORMAT_NV12,

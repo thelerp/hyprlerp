@@ -64,8 +64,8 @@ namespace Render::GL {
         struct SMonitorBlurCache {
             PHLMONITORREF                         monitor;
             Vector2D                              monitorSize;
-            DRMFormat                             format     = DRM_FORMAT_INVALID;
-            int                                   baseShift  = 0;
+            DRMFormat                             format    = DRM_FORMAT_INVALID;
+            int                                   baseShift = 0;
             std::vector<SCacheSlot>               slots;
             uint64_t                              nextUseSeq = 1;
             std::chrono::steady_clock::time_point lastUsed   = {};
@@ -108,21 +108,20 @@ namespace Render::GL {
         SP<CGLFramebuffer>       ensureSlotFB(SMonitorBlurCache& cache, size_t slotIndex, DRMFormat format);
         SKawaseCacheLookup       lookupBlurCache(CRenderContext& ctx, const SBlurParams& params, float strength, const CBox& monitorBox, const CRegion& outputDamage,
                                                  SMonitorBlurCache* cache, bool canUseCache) const;
-        SP<CGLFramebuffer>       runPreparePass(CRenderContext& ctx, const SBlurParams& params, const SP<CGLFramebuffer>& source, const CRegion& workingDamage,
-                                                const Mat3x3& glMatrix);
-        SP<CGLFramebuffer>       runFinishPass(CRenderContext& ctx, const SBlurParams& params, const SBlurMaterialContext& materialContext,
-                                               const SP<CGLFramebuffer>& source, const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB,
-                                               const SP<CGLFramebuffer>& outputFB, const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox,
-                                               const Mat3x3& glMatrix, bool halfResOutput, bool cacheFinished, SMonitorBlurCache* cache, size_t slotIndex, uint64_t cacheKey);
-        float                    kawaseRadius(const CRenderContext& ctx) const;
-        float                    damageRadius() const;
-        float                    damageRadius(const CRenderContext& ctx) const;
-        uint64_t                 computeCacheParamsHash(const CRenderContext& ctx, const SBlurParams& params) const;
-        uint64_t                 staticFallbackCacheKey(const CRenderContext& ctx, const SBlurParams& params, float strength, uint64_t backdropHash) const;
+        SP<CGLFramebuffer>  runPreparePass(CRenderContext& ctx, const SBlurParams& params, const SP<CGLFramebuffer>& source, const CRegion& workingDamage, const Mat3x3& glMatrix);
+        SP<CGLFramebuffer>  runFinishPass(CRenderContext& ctx, const SBlurParams& params, const SBlurMaterialContext& materialContext, const SP<CGLFramebuffer>& source,
+                                          const SP<CGLFramebuffer>& currentRenderToFB, const SP<CGLFramebuffer>& preparedFB, const SP<CGLFramebuffer>& outputFB,
+                                          const CRegion& outputDamage, const CRegion& kawaseTargetDamage, const CBox& monitorBox, const Mat3x3& glMatrix, bool halfResOutput,
+                                          bool cacheFinished, SMonitorBlurCache* cache, size_t slotIndex, uint64_t cacheKey);
+        float               kawaseRadius(const CRenderContext& ctx) const;
+        float               damageRadius() const;
+        float               damageRadius(const CRenderContext& ctx) const;
+        uint64_t            computeCacheParamsHash(const CRenderContext& ctx, const SBlurParams& params) const;
+        uint64_t            staticFallbackCacheKey(const CRenderContext& ctx, const SBlurParams& params, float strength, uint64_t backdropHash) const;
 
-        CHyprOpenGLImpl&               m_impl;
-        UP<IGLBlurMaterial>            m_material;
-        const uint64_t                 m_providerId;
+        CHyprOpenGLImpl&    m_impl;
+        UP<IGLBlurMaterial> m_material;
+        const uint64_t      m_providerId;
         std::vector<SMonitorBlurCache> m_caches;
     };
 

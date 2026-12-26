@@ -70,11 +70,11 @@ void Render::cullOccludedWindowDamage(const PHLWINDOW& owner, const PHLMONITOR& 
 
     const Vector2D wsOffset = wsSliding ? ws->m_renderOffset->value() : Vector2D{};
 
-    const bool  ownerFloating = owner->isFloating();
-    const bool  ownerWsFs     = isWorkspaceFullscreenWindow(owner);
-    const auto& windows       = Desktop::windowState()->windows();
+    const bool     ownerFloating = owner->isFloating();
+    const bool     ownerWsFs     = isWorkspaceFullscreenWindow(owner);
+    const auto&    windows       = Desktop::windowState()->windows();
 
-    bool        seenOwner = false;
+    bool           seenOwner = false;
     for (const auto& above : windows) {
         if (above == owner) {
             seenOwner = true;

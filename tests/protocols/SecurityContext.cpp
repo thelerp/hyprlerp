@@ -40,8 +40,8 @@ namespace {
         msg.push_back((sizeBytes << 16) | opcode);
         msg.insert(msg.end(), payload.begin(), payload.end());
 
-        iovec  iov  = {.iov_base = msg.data(), .iov_len = msg.size() * sizeof(uint32_t)};
-        msghdr mhdr = {.msg_iov = &iov, .msg_iovlen = 1};
+        iovec                  iov  = {.iov_base = msg.data(), .iov_len = msg.size() * sizeof(uint32_t)};
+        msghdr                 mhdr = {.msg_iov = &iov, .msg_iovlen = 1};
 
         std::vector<std::byte> control;
         if (!fds.empty()) {
@@ -219,7 +219,7 @@ namespace {
     TEST_F(CSecurityContextProtocolTest, RejectsNonSocketAndNonListeningListenFd) {
         // 1. Passing a pipe as listen_fd must return INVALID_LISTEN_FD.
         {
-            STestClient        client;
+            STestClient client;
             ASSERT_NO_FATAL_FAILURE(client.create(m_display.get()));
             PROTO::securityContext->bindManager(client.client, nullptr, 1, 2);
 

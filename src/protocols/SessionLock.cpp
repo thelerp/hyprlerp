@@ -110,9 +110,9 @@ void CSessionLockSurface::sendConfigure() {
         return;
     }
 
-    const auto     SERIAL = Seat::mgr()->nextSerial(Seat::mgr()->seatResourceForClient(m_resource->client()));
-    const uint32_t width  = sc<uint32_t>(std::max(0.0, m_monitor->m_size.x));
-    const uint32_t height = sc<uint32_t>(std::max(0.0, m_monitor->m_size.y));
+    const auto       SERIAL = Seat::mgr()->nextSerial(Seat::mgr()->seatResourceForClient(m_resource->client()));
+    const uint32_t   width  = sc<uint32_t>(std::max(0.0, m_monitor->m_size.x));
+    const uint32_t   height = sc<uint32_t>(std::max(0.0, m_monitor->m_size.y));
 
     constexpr size_t MAX_PENDING_CONFIGURES = 64;
     if (m_pendingConfigures.size() >= MAX_PENDING_CONFIGURES)
@@ -151,9 +151,7 @@ CSessionLock::CSessionLock(SP<CExtSessionLockV1> resource_) : m_resource(resourc
     });
     m_resource->setOnDestroy([this](CExtSessionLockV1* r) { PROTO::sessionLock->destroyResource(this); });
 
-    m_resource->setGetLockSurface([this](CExtSessionLockV1* r, uint32_t id, wl_resource* surf, wl_resource* output) {
-        PROTO::sessionLock->onGetLockSurface(r, id, surf, output);
-    });
+    m_resource->setGetLockSurface([this](CExtSessionLockV1* r, uint32_t id, wl_resource* surf, wl_resource* output) { PROTO::sessionLock->onGetLockSurface(r, id, surf, output); });
 
     m_resource->setUnlockAndDestroy([this](CExtSessionLockV1* r) {
         if (m_inert || !m_lockedSent) {
@@ -268,9 +266,7 @@ void CSessionLockProtocol::onGetLockSurface(CExtSessionLockV1* lock, uint32_t id
         return;
     }
 
-    auto makeInertSurface = [&]() {
-        m_lockSurfaces.emplace_back(makeShared<CSessionLockSurface>(surfaceRes, nullptr, nullptr, WP<CSessionLock>{}));
-    };
+    auto makeInertSurface = [&]() { m_lockSurfaces.emplace_back(makeShared<CSessionLockSurface>(surfaceRes, nullptr, nullptr, WP<CSessionLock>{})); };
 
     if (!sessionLock || sessionLock->m_inert) {
         LOG(Log::DEBUG, "onGetLockSurface: lock is inert, creating inert lock surface");
@@ -309,9 +305,8 @@ void CSessionLockProtocol::onGetLockSurface(CExtSessionLockV1* lock, uint32_t id
         return;
     }
 
-    const bool duplicateOutput = std::ranges::any_of(m_lockSurfaces, [&](const auto& existing) {
-        return existing && !existing->inert() && existing->m_sessionLock.lock() == sessionLock && existing->monitor() == PMONITOR;
-    });
+    const bool duplicateOutput = std::ranges::any_of(
+        m_lockSurfaces, [&](const auto& existing) { return existing && !existing->inert() && existing->m_sessionLock.lock() == sessionLock && existing->monitor() == PMONITOR; });
     if (duplicateOutput) {
         LOG(Log::ERR, "onGetLockSurface: duplicate output for session lock");
         makeInertSurface();

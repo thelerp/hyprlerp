@@ -43,7 +43,7 @@ namespace Monitor {
     };
 
     struct SApplyMonitorRulesResult {
-        bool        ok             = true;
+        bool        ok = true;
         std::string failedMonitor;
         size_t      refreshedCount = 0;
     };
@@ -68,13 +68,13 @@ namespace Monitor {
         static bool                  rollback(const SOutputConfigSnapshot& snapshot);
 
       private:
-        Config::CMonitorRule                                                                                     resolveRuleFor(const PHLMONITOR& monitor) const;
-        bool                                                                                                     isMonitorTouched(const PHLMONITOR& monitor, const Config::CMonitorRule& resolvedRule) const;
+        Config::CMonitorRule                                  resolveRuleFor(const PHLMONITOR& monitor) const;
+        bool                                                  isMonitorTouched(const PHLMONITOR& monitor, const Config::CMonitorRule& resolvedRule) const;
 
-        eOutputConfigSource                                                                                      m_source;
-        bool                                                                                                     m_hasStagedRuleSet = false;
-        std::vector<Config::CMonitorRule>                                                                        m_stagedRuleSet;
-        std::unordered_map<std::string, Config::CMonitorRule>                                                    m_monitorOverrides;
+        eOutputConfigSource                                   m_source;
+        bool                                                  m_hasStagedRuleSet = false;
+        std::vector<Config::CMonitorRule>                     m_stagedRuleSet;
+        std::unordered_map<std::string, Config::CMonitorRule> m_monitorOverrides;
         std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>> m_stagedWlrOverrides;
     };
 }

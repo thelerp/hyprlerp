@@ -147,14 +147,14 @@ namespace {
             ++m_scheduleFrameCalls;
         }
 
-        bool                                       m_testResult         = true;
-        bool                                       m_commitResult       = true;
-        std::vector<SDRMFormat>                    m_renderFormats;
-        std::function<bool(const CTxTestOutput&)>  m_testPredicate;
-        std::function<bool(const CTxTestOutput&)>  m_commitPredicate;
-        int                                        m_testCalls          = 0;
-        int                                        m_commitCalls        = 0;
-        int                                        m_scheduleFrameCalls = 0;
+        bool                                      m_testResult   = true;
+        bool                                      m_commitResult = true;
+        std::vector<SDRMFormat>                   m_renderFormats;
+        std::function<bool(const CTxTestOutput&)> m_testPredicate;
+        std::function<bool(const CTxTestOutput&)> m_commitPredicate;
+        int                                       m_testCalls          = 0;
+        int                                       m_commitCalls        = 0;
+        int                                       m_scheduleFrameCalls = 0;
     };
 
     class CTxNoopFB : public Render::IFramebuffer {
@@ -185,7 +185,7 @@ namespace {
         Render::SRenderResult endRender(const std::function<void()>&) override {
             return {};
         }
-        void submitImplicitSync() override {}
+        void                       submitImplicitSync() override {}
         UP<Render::ISyncFDManager> createSyncFDManager() override {
             return nullptr;
         }
@@ -252,7 +252,7 @@ namespace {
         bool reloadShaders(const std::string&) override {
             return false;
         }
-        void renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
+        void                      renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
         SP<Render::IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
             return nullptr;
         }
@@ -315,9 +315,8 @@ namespace {
     }
 
     bool hasDisplayError(const std::vector<SWireMsg>& msgs, uint32_t objectID, uint32_t code) {
-        return std::ranges::any_of(msgs, [&](const SWireMsg& m) {
-            return m.objectID == 1 && m.opcode == 0 && m.payload.size() >= 2 && m.payload[0] == objectID && m.payload[1] == code;
-        });
+        return std::ranges::any_of(
+            msgs, [&](const SWireMsg& m) { return m.objectID == 1 && m.opcode == 0 && m.payload.size() >= 2 && m.payload[0] == objectID && m.payload[1] == code; });
     }
 
 }
@@ -333,35 +332,34 @@ class COutputConfigTransactionTest : public ::testing::Test {
             m_hadPrevStateHome = false;
             m_prevStateHome.clear();
         }
-        m_tempStateHome = std::filesystem::temp_directory_path()
-            / ("hyprlerp_tx_state_" + std::to_string(::getpid()) + "_"
-               + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        m_tempStateHome = std::filesystem::temp_directory_path() /
+            ("hyprlerp_tx_state_" + std::to_string(::getpid()) + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::error_code ec;
         std::filesystem::create_directories(m_tempStateHome, ec);
         ::setenv("XDG_STATE_HOME", m_tempStateHome.c_str(), 1);
 
-        m_prevCompositor    = std::move(Core::compositor());
-        m_prevEventLoop     = std::move(EventLoop::mgr());
-        m_prevBus           = std::move(Event::bus());
-        m_prevConfig        = std::move(Config::mgr());
-        m_prevWatcher       = std::move(Config::watcher());
-        m_prevAnimations    = std::move(Animation::mgr());
-        m_prevAnimTree      = std::move(Config::animationTree());
-        m_prevMonitorState  = std::move(State::monitorState());
-        m_prevLayoutCtrl    = std::move(State::monitorLayoutController());
-        m_prevPositionCtrl  = std::move(State::monitorPositionController());
-        m_prevMonitorRules  = std::move(Config::monitorRuleMgr());
-        m_prevWindowState   = std::move(Desktop::windowState());
-        m_prevNotification  = std::move(Notification::overlay());
-        m_prevSocket2       = std::move(IPC::Socket2::sock());
-        m_prevRenderer      = std::move(Render::renderer());
-        m_prevOutputMgmt    = std::move(PROTO::outputManagement);
-        m_prevPreviewMgr    = std::move(Monitor::outputPreviewMgr());
+        m_prevCompositor   = std::move(Core::compositor());
+        m_prevEventLoop    = std::move(EventLoop::mgr());
+        m_prevBus          = std::move(Event::bus());
+        m_prevConfig       = std::move(Config::mgr());
+        m_prevWatcher      = std::move(Config::watcher());
+        m_prevAnimations   = std::move(Animation::mgr());
+        m_prevAnimTree     = std::move(Config::animationTree());
+        m_prevMonitorState = std::move(State::monitorState());
+        m_prevLayoutCtrl   = std::move(State::monitorLayoutController());
+        m_prevPositionCtrl = std::move(State::monitorPositionController());
+        m_prevMonitorRules = std::move(Config::monitorRuleMgr());
+        m_prevWindowState  = std::move(Desktop::windowState());
+        m_prevNotification = std::move(Notification::overlay());
+        m_prevSocket2      = std::move(IPC::Socket2::sock());
+        m_prevRenderer     = std::move(Render::renderer());
+        m_prevOutputMgmt   = std::move(PROTO::outputManagement);
+        m_prevPreviewMgr   = std::move(Monitor::outputPreviewMgr());
 
-        Event::bus()                       = makeUnique<Event::CEventBus>();
-        Core::compositor()                 = makeUnique<Core::CCompositor>(true);
-        Config::watcher()                  = makeUnique<Config::CConfigWatcher>();
-        Config::mgr()                      = makeUnique<Config::Lua::CConfigManager>();
+        Event::bus()       = makeUnique<Event::CEventBus>();
+        Core::compositor() = makeUnique<Core::CCompositor>(true);
+        Config::watcher()  = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()      = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         Animation::mgr()                   = makeUnique<Animation::CHyprAnimationManager>();
         Config::animationTree()            = makeUnique<Config::CAnimationTreeController>();
@@ -442,11 +440,11 @@ class COutputConfigTransactionTest : public ::testing::Test {
         Config::monitorRuleMgr()           = std::move(m_prevMonitorRules);
         State::monitorPositionController() = std::move(m_prevPositionCtrl);
         State::monitorLayoutController()   = std::move(m_prevLayoutCtrl);
-        State::monitorState()            = std::move(m_prevMonitorState);
-        Animation::mgr()                 = std::move(m_prevAnimations);
-        Config::animationTree()          = std::move(m_prevAnimTree);
-        Config::mgr()                    = std::move(m_prevConfig);
-        Config::watcher()                = std::move(m_prevWatcher);
+        State::monitorState()              = std::move(m_prevMonitorState);
+        Animation::mgr()                   = std::move(m_prevAnimations);
+        Config::animationTree()            = std::move(m_prevAnimTree);
+        Config::mgr()                      = std::move(m_prevConfig);
+        Config::watcher()                  = std::move(m_prevWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
         EventLoop::mgr()   = std::move(m_prevEventLoop);
@@ -466,10 +464,10 @@ class COutputConfigTransactionTest : public ::testing::Test {
 
     std::pair<PHLMONITOR, SP<CTxTestOutput>> addTestMonitor(const std::string& name, Vector2D initialRes = {1920, 1080}, unsigned int initialRefreshMhz = 60000,
                                                             Vector2D position = {0, 0}) {
-        auto output       = makeShared<CTxTestOutput>(name, m_allocator);
-        auto mode1080     = makeMode(initialRes, initialRefreshMhz, true);
-        auto mode1440     = makeMode({2560, 1440}, 120000, false);
-        output->modes     = {mode1080, mode1440};
+        auto output   = makeShared<CTxTestOutput>(name, m_allocator);
+        auto mode1080 = makeMode(initialRes, initialRefreshMhz, true);
+        auto mode1440 = makeMode({2560, 1440}, 120000, false);
+        output->modes = {mode1080, mode1440};
         output->state->setMode(mode1080);
         output->state->setFormat(DRM_FORMAT_XRGB8888);
         output->state->setMaxBpc(8);
@@ -522,23 +520,23 @@ class COutputConfigTransactionTest : public ::testing::Test {
     std::string                                                m_prevStateHome;
 
   private:
-    UP<Core::CCompositor>                 m_prevCompositor;
-    UP<EventLoop::CEventLoopManager>      m_prevEventLoop;
-    UP<Event::CEventBus>                  m_prevBus;
-    UP<Config::IConfigManager>            m_prevConfig;
-    UP<Config::CConfigWatcher>            m_prevWatcher;
-    UP<Animation::CHyprAnimationManager>  m_prevAnimations;
-    UP<Config::CAnimationTreeController>  m_prevAnimTree;
-    UP<State::CMonitorStateTracker>       m_prevMonitorState;
-    UP<State::CMonitorLayoutController>   m_prevLayoutCtrl;
-    UP<State::CMonitorPositionController> m_prevPositionCtrl;
-    UP<Config::CMonitorRuleManager>       m_prevMonitorRules;
-    UP<Desktop::CWindowState>             m_prevWindowState;
+    UP<Core::CCompositor>                  m_prevCompositor;
+    UP<EventLoop::CEventLoopManager>       m_prevEventLoop;
+    UP<Event::CEventBus>                   m_prevBus;
+    UP<Config::IConfigManager>             m_prevConfig;
+    UP<Config::CConfigWatcher>             m_prevWatcher;
+    UP<Animation::CHyprAnimationManager>   m_prevAnimations;
+    UP<Config::CAnimationTreeController>   m_prevAnimTree;
+    UP<State::CMonitorStateTracker>        m_prevMonitorState;
+    UP<State::CMonitorLayoutController>    m_prevLayoutCtrl;
+    UP<State::CMonitorPositionController>  m_prevPositionCtrl;
+    UP<Config::CMonitorRuleManager>        m_prevMonitorRules;
+    UP<Desktop::CWindowState>              m_prevWindowState;
     UP<Notification::CNotificationOverlay> m_prevNotification;
     UP<IPC::Socket2::CSocket2>             m_prevSocket2;
     UP<Render::IHyprRenderer>              m_prevRenderer;
-    UP<COutputManagementProtocol>         m_prevOutputMgmt;
-    UP<COutputPreviewManager>             m_prevPreviewMgr;
+    UP<COutputManagementProtocol>          m_prevOutputMgmt;
+    UP<COutputPreviewManager>              m_prevPreviewMgr;
 };
 
 TEST_F(COutputConfigTransactionTest, ValidateRejectsDisablingAllLiveOutputsAndAllowsPartialDisable) {
@@ -675,7 +673,7 @@ TEST_F(COutputConfigTransactionTest, ValidateRejectsInvalidScaleTransformAndDime
 }
 
 TEST_F(COutputConfigTransactionTest, TestOnlyPreservesOutputStateAndSwapchainOnPassAndFail) {
-    auto [mon, output] = addTestMonitor("DP-1", {1920, 1080}, 60000, {0, 0});
+    auto [mon, output]      = addTestMonitor("DP-1", {1920, 1080}, 60000, {0, 0});
     output->m_renderFormats = {
         SDRMFormat{.drmFormat = DRM_FORMAT_XRGB8888, .modifiers = {DRM_FORMAT_MOD_LINEAR}},
         SDRMFormat{.drmFormat = DRM_FORMAT_XRGB2101010, .modifiers = {DRM_FORMAT_MOD_LINEAR}},
@@ -686,13 +684,13 @@ TEST_F(COutputConfigTransactionTest, TestOnlyPreservesOutputStateAndSwapchainOnP
     ASSERT_EQ(output->state->state().committed, 0u);
     ASSERT_FALSE(output->state->needsReconfig());
 
-    const auto origMode      = output->state->state().mode.lock();
-    const auto origBuffer    = output->state->state().buffer;
-    const auto origFormat    = output->state->state().drmFormat;
-    const auto origMaxBpc    = output->state->state().maxBpc;
-    const bool origEnabled   = output->state->state().enabled;
-    const bool origVrr       = output->state->state().adaptiveSync;
-    const auto origSwapOpts  = output->swapchain->currentOptions();
+    const auto origMode     = output->state->state().mode.lock();
+    const auto origBuffer   = output->state->state().buffer;
+    const auto origFormat   = output->state->state().drmFormat;
+    const auto origMaxBpc   = output->state->state().maxBpc;
+    const bool origEnabled  = output->state->state().enabled;
+    const bool origVrr      = output->state->state().adaptiveSync;
+    const auto origSwapOpts = output->swapchain->currentOptions();
 
     ASSERT_NE(origMode, nullptr);
     ASSERT_NE(origBuffer, nullptr);
@@ -1002,7 +1000,7 @@ TEST_F(COutputConfigTransactionTest, PreviewConfirmClearsStaleWlrOverridesAndRol
 
     PROTO::outputManagement->bindManager(m_client, nullptr, 4, 4);
     ASSERT_EQ(PROTO::outputManagement->managers().size(), 2u);
-    auto manager2 = PROTO::outputManagement->managers().back();
+    auto manager2                         = PROTO::outputManagement->managers().back();
     manager2->m_monitorStates["HDMI-A-1"] = SWlrManagerSavedOutputState{
         .committedProperties = OUTPUT_HEAD_COMMITTED_CUSTOM_MODE,
         .resolution          = {2560, 1440},
@@ -1028,11 +1026,13 @@ TEST_F(COutputConfigTransactionTest, PreviewConfirmClearsStaleWlrOverridesAndRol
     EXPECT_EQ(mon1->m_activeMonitorRule.m_resolution, (Vector2D{1920, 1080}));
 
     // DPMS guard: disabling the only DPMS-on monitor while the other monitor is DPMS-off must be rejected.
-    mon2->m_dpmsStatus = false;
-    const auto dpmsBlocked = previewMgr.beginPreview({
-        makeRule("DP-1", {1920, 1080}, 60.F, 1.F, true, {0, 0}),
-        makeRule("HDMI-A-1", {1920, 1080}, 60.F, 1.F, false, {1920, 0}),
-    }, 5000ms);
+    mon2->m_dpmsStatus     = false;
+    const auto dpmsBlocked = previewMgr.beginPreview(
+        {
+            makeRule("DP-1", {1920, 1080}, 60.F, 1.F, true, {0, 0}),
+            makeRule("HDMI-A-1", {1920, 1080}, 60.F, 1.F, false, {1920, 0}),
+        },
+        5000ms);
     EXPECT_FALSE(dpmsBlocked.ok);
     EXPECT_FALSE(previewMgr.active());
 }
@@ -1060,7 +1060,7 @@ TEST_F(COutputConfigTransactionTest, OutputManagementPostsProtocolErrorsForDupli
     {
         auto [cl, peer] = makeFreshClient();
         PROTO::outputManagement->bindManager(cl, nullptr, 4, 1);
-        auto mgr = PROTO::outputManagement->managers().back();
+        auto               mgr = PROTO::outputManagement->managers().back();
 
         constexpr uint32_t CFG_ID = 2;
         auto               cfgRes = makeShared<CZwlrOutputConfigurationV1>(cl, 4, CFG_ID);
@@ -1082,7 +1082,7 @@ TEST_F(COutputConfigTransactionTest, OutputManagementPostsProtocolErrorsForDupli
     {
         auto [cl, peer] = makeFreshClient();
         PROTO::outputManagement->bindManager(cl, nullptr, 4, 1);
-        auto mgr = PROTO::outputManagement->managers().back();
+        auto               mgr = PROTO::outputManagement->managers().back();
 
         constexpr uint32_t CFG_ID = 2;
         auto               cfgRes = makeShared<CZwlrOutputConfigurationV1>(cl, 4, CFG_ID);
@@ -1101,7 +1101,7 @@ TEST_F(COutputConfigTransactionTest, OutputManagementPostsProtocolErrorsForDupli
     {
         auto [cl, peer] = makeFreshClient();
         PROTO::outputManagement->bindManager(cl, nullptr, 4, 1);
-        auto mgr = PROTO::outputManagement->managers().back();
+        auto               mgr = PROTO::outputManagement->managers().back();
 
         constexpr uint32_t CFG_ID = 2;
         auto               cfgRes = makeShared<CZwlrOutputConfigurationV1>(cl, 4, CFG_ID);
@@ -1122,8 +1122,8 @@ TEST_F(COutputConfigTransactionTest, OutputManagementPostsProtocolErrorsForDupli
 }
 
 TEST_F(COutputConfigTransactionTest, ConfirmPersistsShortDescriptionHandlesDuplicatesAndFailsClosedOnMalformedFile) {
-    auto [mon1, out1] = addTestMonitor("eDP-1", {1920, 1080}, 60000, {0, 0});
-    auto [mon2, out2] = addTestMonitor("DP-1", {1920, 1080}, 60000, {1920, 0});
+    auto [mon1, out1]        = addTestMonitor("eDP-1", {1920, 1080}, 60000, {0, 0});
+    auto [mon2, out2]        = addTestMonitor("DP-1", {1920, 1080}, 60000, {1920, 0});
     mon1->m_shortDescription = "BOE 0x07A8";
     mon1->m_description      = "BOE 0x07A8 (eDP-1)";
     mon2->m_shortDescription = "Dell U2723QE";

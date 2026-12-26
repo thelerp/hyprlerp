@@ -363,7 +363,7 @@ void IElementRenderer::drawSurface(CRenderContext& ctx, WP<CSurfacePassElement> 
     const float OVERALL_ALPHA = PSURFACE ? PSURFACE->m_overallOpacity : 1.F;
     const bool  WINDOWOPAQUE =
         m_data.pWindow && m_data.pWindow->wlSurface()->resource() == m_data.surface ? m_data.pWindow->presentation().opaque(m_data.workspacePresentation) : false;
-    const bool FORCE_RGBX = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
+    const bool FORCE_RGBX         = m_data.pWindow && !m_data.popup && m_data.mainSurface && m_data.pWindow->m_ruleApplicator->RGBX().valueOrDefault();
     bool       FULL_OPAQUE_REGION = false;
     if (!WINDOWOPAQUE && !TEXTURE->m_opaque && !FORCE_RGBX && m_data.surface && !m_data.surface->m_current.opaque.empty() && m_data.surface->m_current.size.x > 0 &&
         m_data.surface->m_current.size.y > 0) {
@@ -911,31 +911,31 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                 draw(ctx, element, damage);
                 return;
             }
-            const float      BLUR_STRENGTH = BlurPolicy::resolveStrength(element->m_data.a, element->m_data.liquid, element->m_data.blurMask, element->m_data.blurStrength);
+            const float      BLUR_STRENGTH   = BlurPolicy::resolveStrength(element->m_data.a, element->m_data.liquid, element->m_data.blurMask, element->m_data.blurStrength);
             const bool       WANT_DIRECT_LIQ = element->m_data.liquid && !element->m_data.blurAlphaMatte && !element->m_data.motionBlur.enabled;
             bool             skippedFinish   = false;
             SP<IFramebuffer> sharpFB;
-            blurredFB = Render::renderer()->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
-                                                                {
-                                                                    .patternBox            = patternBox,
-                                                                    .owner                 = element->m_data.blurOwner,
-                                                                    .shape                 = shape,
-                                                                    .blurShapes            = transformedShapes,
-                                                                    .blurShapeBlend        = transformedBlend,
-                                                                    .workspacePresentation = element->m_data.workspacePresentation,
-                                                                    .blurVariant           = element->m_data.blurVariant,
-                                                                    .liquid                = element->m_data.liquid,
-                                                                    .liquidMaskCache       = element->m_data.liquidMaskCache,
-                                                                    .liquidSurfaceTex      = element->m_data.tex,
-                                                                    .liquidBox             = liquidBox,
-                                                                    .liquidSurfaceBox      = liquidSurfaceBox,
-                                                                    .liquidVisibleRegion   = &inverseOpaque,
-                                                                    .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
-                                                                    .liquidCommitRev       = element->m_data.liquidCommitRev,
-                                                                    .skipFinish            = WANT_DIRECT_LIQ,
-                                                                    .skippedFinishOut      = &skippedFinish,
-                                                                    .sharpBGOut            = WANT_DIRECT_LIQ ? &sharpFB : nullptr,
-                                                                });
+            blurredFB                            = Render::renderer()->blurMainFramebuffer(ctx, BLUR_STRENGTH, inverseOpaque,
+                                                                                           {
+                                                                                               .patternBox            = patternBox,
+                                                                                               .owner                 = element->m_data.blurOwner,
+                                                                                               .shape                 = shape,
+                                                                                               .blurShapes            = transformedShapes,
+                                                                                               .blurShapeBlend        = transformedBlend,
+                                                                                               .workspacePresentation = element->m_data.workspacePresentation,
+                                                                                               .blurVariant           = element->m_data.blurVariant,
+                                                                                               .liquid                = element->m_data.liquid,
+                                                                                               .liquidMaskCache       = element->m_data.liquidMaskCache,
+                                                                                               .liquidSurfaceTex      = element->m_data.tex,
+                                                                                               .liquidBox             = liquidBox,
+                                                                                               .liquidSurfaceBox      = liquidSurfaceBox,
+                                                                                               .liquidVisibleRegion   = &inverseOpaque,
+                                                                                               .liquidIgnoreAlpha     = element->m_data.liquidIgnoreAlpha,
+                                                                                               .liquidCommitRev       = element->m_data.liquidCommitRev,
+                                                                                               .skipFinish            = WANT_DIRECT_LIQ,
+                                                                                               .skippedFinishOut      = &skippedFinish,
+                                                                                               .sharpBGOut            = WANT_DIRECT_LIQ ? &sharpFB : nullptr,
+                                                                                           });
             element->m_data.blurredBG            = blurredFB ? blurredFB->getTexture() : nullptr;
             element->m_data.liquidSharpBG        = (skippedFinish && sharpFB) ? sharpFB->getTexture() : nullptr;
             element->m_data.liquidDirect         = skippedFinish && element->m_data.blurredBG;
@@ -952,8 +952,8 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
             CRegion       blurDmg    = fullTexDmg.copy().intersect(blurShapeSplitRegion);
             CRegion       nonBlurDmg = fullTexDmg.copy().subtract(blurShapeSplitRegion);
             if (!blurDmg.empty()) {
-                const bool canSplitTiles = element->m_data.blurShapesRender.size() > 1 && element->m_data.blurShapeBlendRender.x <= 1e-4 &&
-                    element->m_data.blurShapeBlendRender.y <= 1e-4;
+                const bool canSplitTiles =
+                    element->m_data.blurShapesRender.size() > 1 && element->m_data.blurShapeBlendRender.x <= 1e-4 && element->m_data.blurShapeBlendRender.y <= 1e-4;
                 if (canSplitTiles) {
                     // Dispatch non-overlapping shapes individually (blurShapeCount == 1) so surface.frag
                     // hits its constant-index-0 push-constant fast path instead of looping over all shapes.
@@ -1211,9 +1211,9 @@ static std::optional<SSubtreeCacheKey> buildSubtreeCacheKey(const PHLWINDOW& win
             }
             case DECORATION_SHADOW: {
                 if (const auto shadow = dynamicPointerCast<CHyprDropShadowDecoration>(wd)) {
-                    CBox     shadowPhysBox;
-                    uint64_t shadowHash = 0;
-                    const bool visible  = shadow->peekBackdropFingerprint(monitor, effectiveAlpha, normPres, shadowPhysBox, shadowHash);
+                    CBox       shadowPhysBox;
+                    uint64_t   shadowHash = 0;
+                    const bool visible    = shadow->peekBackdropFingerprint(monitor, effectiveAlpha, normPres, shadowPhysBox, shadowHash);
                     BH::mix(h, visible ? 1ULL : 0ULL);
                     BH::mix(h, shadowHash);
                 }
@@ -1222,9 +1222,9 @@ static std::optional<SSubtreeCacheKey> buildSubtreeCacheKey(const PHLWINDOW& win
             case DECORATION_INNER_GLOW: {
                 if (const auto glow = dynamicPointerCast<CHyprInnerGlowDecoration>(wd)) {
                     glow->updateWindow(window);
-                    CBox     glowPhysBox;
-                    uint64_t glowHash = 0;
-                    const bool visible = glow->peekBackdropFingerprint(monitor, effectiveAlpha, normPres, glowPhysBox, glowHash);
+                    CBox       glowPhysBox;
+                    uint64_t   glowHash = 0;
+                    const bool visible  = glow->peekBackdropFingerprint(monitor, effectiveAlpha, normPres, glowPhysBox, glowHash);
                     BH::mix(h, visible ? 1ULL : 0ULL);
                     BH::mix(h, glowHash);
                 }

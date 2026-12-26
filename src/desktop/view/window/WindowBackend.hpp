@@ -128,8 +128,8 @@ namespace Desktop::View {
         virtual bool                   clientDecorated() const {
             return traits().csd;
         }
-        virtual bool             hasPendingResize() const                 = 0;
-        virtual bool             lastCommitWasPendingResize() const {
+        virtual bool hasPendingResize() const = 0;
+        virtual bool lastCommitWasPendingResize() const {
             return false;
         }
         virtual void             syncCommittedClientSize(const Vector2D&) {}

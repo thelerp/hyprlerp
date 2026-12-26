@@ -108,28 +108,27 @@ namespace Render {
 
     class CSubtreeCache {
       public:
-        static constexpr size_t   MAX_ENTRIES           = 16;
-        static constexpr size_t   MAX_BYTES             = 64ULL * 1024ULL * 1024ULL;
+        static constexpr size_t   MAX_ENTRIES             = 16;
+        static constexpr size_t   MAX_BYTES               = 64ULL * 1024ULL * 1024ULL;
         static constexpr uint64_t DEFAULT_MAX_IDLE_FRAMES = 2;
 
         CSubtreeCache() = default;
         ~CSubtreeCache();
 
-        CSubtreeCache(const CSubtreeCache&)            = delete;
-        CSubtreeCache& operator=(const CSubtreeCache&) = delete;
+        CSubtreeCache(const CSubtreeCache&)                 = delete;
+        CSubtreeCache&      operator=(const CSubtreeCache&) = delete;
 
-        static size_t  estimateEntryBytes(const Vector2D& targetPixelSize, uint32_t drmFormat, bool hasMatte);
+        static size_t       estimateEntryBytes(const Vector2D& targetPixelSize, uint32_t drmFormat, bool hasMatte);
 
         SSubtreeCacheEntry* find(const void* ownerKey, const SSubtreeCacheKey& key, uint64_t frameIndex);
-        bool                takeReusable(const void* ownerKey, const Vector2D& targetPixelSize, uint32_t drmFormat, bool needMatte, SP<IFramebuffer>& outFB,
-                                         SP<IFramebuffer>& outMatteFB);
-        bool                store(const void* ownerKey, const SSubtreeCacheKey& key, SP<IFramebuffer> fb, SP<IFramebuffer> matteFB, uint64_t frameIndex);
-        void                invalidate(const void* ownerKey);
-        void                pruneUnused(uint64_t currentFrame, uint64_t maxIdleFrames = DEFAULT_MAX_IDLE_FRAMES);
-        void                clear();
+        bool   takeReusable(const void* ownerKey, const Vector2D& targetPixelSize, uint32_t drmFormat, bool needMatte, SP<IFramebuffer>& outFB, SP<IFramebuffer>& outMatteFB);
+        bool   store(const void* ownerKey, const SSubtreeCacheKey& key, SP<IFramebuffer> fb, SP<IFramebuffer> matteFB, uint64_t frameIndex);
+        void   invalidate(const void* ownerKey);
+        void   pruneUnused(uint64_t currentFrame, uint64_t maxIdleFrames = DEFAULT_MAX_IDLE_FRAMES);
+        void   clear();
 
-        size_t              entryCount() const;
-        size_t              totalBytes() const;
+        size_t entryCount() const;
+        size_t totalBytes() const;
 
       private:
         struct SSlot {

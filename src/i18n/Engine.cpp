@@ -221,8 +221,7 @@ I18n::CI18nEngine::CI18nEngine() {
     registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_CURSOR_POS, "An application {app} is trying to capture your cursor position.\n\nDo you want to allow it to?");
     registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_PLUGIN, "An application {app} is trying to load a plugin: {plugin}.\n\nDo you want to allow it to?");
     registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_KEYBOARD, "A new keyboard has been detected: {keyboard}.\n\nDo you want to allow it to operate?");
-    huEngine->registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_INPUT_CAPTURE,
-                            "An application {app} is trying to capture your inputs.\n\nDo you want to allow it to do so?");
+    huEngine->registerEntry("en_US", TXT_KEY_PERMISSION_REQUEST_INPUT_CAPTURE, "An application {app} is trying to capture your inputs.\n\nDo you want to allow it to do so?");
     registerEntry("en_US", TXT_KEY_PERMISSION_UNKNOWN_NAME, "(unknown)");
     registerEntry("en_US", TXT_KEY_PERMISSION_TITLE, "Permission request");
     registerEntry("en_US", TXT_KEY_PERMISSION_PERSISTENCE_HINT, "Hint: you can set persistent rules for these in the Hyprland config file.");
@@ -483,10 +482,9 @@ I18n::CI18nEngine::CI18nEngine() {
     registerEntry("fa_IR", TXT_KEY_PERMISSION_REQUEST_SCREENCOPY,
                   "برنامه {app} می‌خواهد صفحه‌نمایش شما را ضبط کند.\n\nآیا اجازه می‌دهید؟");
 
-    registerEntry(
-        "fa_IR", TXT_KEY_PERMISSION_REQUEST_PLUGIN,
-        "برنامه {app} می‌خواهد پلاگین {plugin} را بارگذاری کند.\n\nآیا اجازه می‌دهید پلاگین بارگذاری "
-        "شود؟");
+    registerEntry("fa_IR", TXT_KEY_PERMISSION_REQUEST_PLUGIN,
+                  "برنامه {app} می‌خواهد پلاگین {plugin} را بارگذاری کند.\n\nآیا اجازه می‌دهید پلاگین بارگذاری "
+                  "شود؟");
 
     registerEntry("fa_IR", TXT_KEY_PERMISSION_REQUEST_KEYBOARD,
                   "یک کیبورد جدید شناسایی شد: {keyboard}.\n\nآیا اجازه استفاده از آن را صادر می‌کنید؟");

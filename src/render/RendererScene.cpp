@@ -67,7 +67,6 @@ using namespace Hyprutils::OS;
 using namespace Desktop::View;
 using namespace Render;
 
-
 bool IHyprRenderer::shouldRenderMonitor(PHLMONITOR monitor) {
     static auto PDAMAGETRACKINGMODE = CConfigValue<Config::INTEGER>("debug:damage_tracking");
     bool        hasChanged          = monitor->m_output->needsFrame || monitor->m_damage.hasChanged();
@@ -501,7 +500,7 @@ static void applySurfaceBackdrop(CSurfacePassElement::SRenderData& elemData, SP<
         for (const auto& sh : bd.shapes)
             elemData.blurShapes.push_back(Render::SBlurShape{.box = sh.box, .radius = sh.radius, .alpha = sh.alpha});
         elemData.blurShapeBlend = bd.shapeBlend;
-        elemData.blurMask = 0.F;
+        elemData.blurMask       = 0.F;
         elemData.liquidMaskCache.reset();
         elemData.liquidCommitRev = 0;
         elemData.blurStrength    = bd.strength;
@@ -793,25 +792,24 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
             CBox blurBox = {renderdata.pos.x - pMonitor->m_position.x, renderdata.pos.y - pMonitor->m_position.y, renderdata.w, renderdata.h};
             blurBox.scale(pMonitor->m_scale).round();
 
-            addPassElement(ctx,
-                           makeUnique<CTransformedWindowPassElement>(CTransformedWindowPassElement::SData{
-                               .pass                  = std::move(transformedPass),
-                               .window                = pWindow,
-                               .currentBox            = currentBox,
-                               .blurBox               = blurBox,
-                               .blur                  = windowBlur,
-                               .blurUsesLive          = windowBlurUsesLive,
-                               .blurA                 = renderdata.fadeAlpha,
-                               .blurRound = renderdata.dontRound
-                                   ? Math::SCornerRadii{}
-                                   : (pWindow->presentation().borderSize() > 0 ? renderdata.rounding.inset(1.F) : renderdata.rounding),
-                               .blurRoundingPower     = renderdata.roundingPower,
-                               .transformedBox        = transformedBox,
-                               .motionBlur            = windowMotionBlur,
-                               .standalone            = standalone,
-                               .renderingSnapshot     = ctx.m_renderingSnapshot,
-                               .workspacePresentation = presentation,
-                           }));
+            addPassElement(
+                ctx,
+                makeUnique<CTransformedWindowPassElement>(CTransformedWindowPassElement::SData{
+                    .pass         = std::move(transformedPass),
+                    .window       = pWindow,
+                    .currentBox   = currentBox,
+                    .blurBox      = blurBox,
+                    .blur         = windowBlur,
+                    .blurUsesLive = windowBlurUsesLive,
+                    .blurA        = renderdata.fadeAlpha,
+                    .blurRound    = renderdata.dontRound ? Math::SCornerRadii{} : (pWindow->presentation().borderSize() > 0 ? renderdata.rounding.inset(1.F) : renderdata.rounding),
+                    .blurRoundingPower     = renderdata.roundingPower,
+                    .transformedBox        = transformedBox,
+                    .motionBlur            = windowMotionBlur,
+                    .standalone            = standalone,
+                    .renderingSnapshot     = ctx.m_renderingSnapshot,
+                    .workspacePresentation = presentation,
+                }));
 
             renderdata.blur = windowBlur;
         }
@@ -968,14 +966,13 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
                 elemData.texture           = s->m_current.texture;
                 elemData.surface           = s;
                 elemData.mainSurface       = IS_MAIN_SURFACE;
-                elemData.liquid            = elemData.blur && (LIQUID_RULE || (LAYER_BLUR_VAR.has_value() && Render::isLiquidBlur(*LAYER_BLUR_VAR) && *PLIQUIDENABLED)) && IS_MAIN_SURFACE;
-                elemData.blurMask          = (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE) ? LAYER_BLUR_MASK : 0.F;
+                elemData.liquid   = elemData.blur && (LIQUID_RULE || (LAYER_BLUR_VAR.has_value() && Render::isLiquidBlur(*LAYER_BLUR_VAR) && *PLIQUIDENABLED)) && IS_MAIN_SURFACE;
+                elemData.blurMask = (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE) ? LAYER_BLUR_MASK : 0.F;
                 if (elemData.blur && !elemData.liquid && IS_MAIN_SURFACE && LAYER_BLUR_VAR.has_value() && (!Render::isLiquidBlur(*LAYER_BLUR_VAR) || *PLIQUIDENABLED))
                     elemData.blurVariant = LAYER_BLUR_VAR;
 
                 if (elemData.liquid) {
-                    elemData.blurVariant =
-                        (LAYER_BLUR_VAR.has_value() && Render::isLiquidBlur(*LAYER_BLUR_VAR)) ? *LAYER_BLUR_VAR : Render::eBlurType::BLUR_LIQUID;
+                    elemData.blurVariant       = (LAYER_BLUR_VAR.has_value() && Render::isLiquidBlur(*LAYER_BLUR_VAR)) ? *LAYER_BLUR_VAR : Render::eBlurType::BLUR_LIQUID;
                     elemData.liquidMaskCache   = pLayer->m_liquidMaskCache;
                     elemData.liquidIgnoreAlpha = pLayer->m_ruleApplicator->ignoreAlpha().hasValue() ? pLayer->m_ruleApplicator->ignoreAlpha().valueOrDefault() : 0.06F;
                     elemData.liquidCommitRev   = pLayer->m_commitRevision;

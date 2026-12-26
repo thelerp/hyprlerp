@@ -87,58 +87,58 @@ namespace Monitor {
         CMonitor(SP<Aquamarine::IOutput> output);
         virtual ~CMonitor() override;
 
-        Vector2D                    m_position         = Vector2D(-1, -1); // means unset
-        Vector2D                    m_xwaylandPosition = Vector2D(-1, -1); // means unset
-        Vector2D                    m_size             = Vector2D(0, 0);
-        Vector2D                    m_pixelSize        = Vector2D(0, 0);
-        Vector2D                    m_transformedSize  = Vector2D(0, 0);
+        Vector2D                       m_position         = Vector2D(-1, -1); // means unset
+        Vector2D                       m_xwaylandPosition = Vector2D(-1, -1); // means unset
+        Vector2D                       m_size             = Vector2D(0, 0);
+        Vector2D                       m_pixelSize        = Vector2D(0, 0);
+        Vector2D                       m_transformedSize  = Vector2D(0, 0);
 
-        MONITORID                   m_id                     = MONITOR_INVALID;
-        PHLWORKSPACE                m_activeWorkspace        = nullptr;
-        PHLWORKSPACE                m_activeSpecialWorkspace = nullptr;
-        float                       m_scale                  = 1; // real scale
+        MONITORID                      m_id                     = MONITOR_INVALID;
+        PHLWORKSPACE                   m_activeWorkspace        = nullptr;
+        PHLWORKSPACE                   m_activeSpecialWorkspace = nullptr;
+        float                          m_scale                  = 1; // real scale
 
-        std::string                 m_name             = "";
-        std::string                 m_description      = "";
-        std::string                 m_shortDescription = "";
+        std::string                    m_name             = "";
+        std::string                    m_description      = "";
+        std::string                    m_shortDescription = "";
 
-        Desktop::CReservedArea      m_reservedArea;
+        Desktop::CReservedArea         m_reservedArea;
 
-        CMonitorState               m_state;
-        CDamageRing                 m_damage;
+        CMonitorState                  m_state;
+        CDamageRing                    m_damage;
 
-        SP<Aquamarine::IOutput>     m_output;
-        float                       m_refreshRate     = 60; // Hz
-        int                         m_forceFullFrames = 0;
-        bool                        m_scheduledRecalc = false;
-        wl_output_transform         m_transform       = WL_OUTPUT_TRANSFORM_NORMAL;
-        float                       m_xwaylandScale   = 1.f;
+        SP<Aquamarine::IOutput>        m_output;
+        float                          m_refreshRate     = 60; // Hz
+        int                            m_forceFullFrames = 0;
+        bool                           m_scheduledRecalc = false;
+        wl_output_transform            m_transform       = WL_OUTPUT_TRANSFORM_NORMAL;
+        float                          m_xwaylandScale   = 1.f;
 
-        uint32_t                    m_dirtyFlags      = MONITOR_DIRTY_NONE;
-        SP<Aquamarine::SOutputMode> m_currentMode;
-        SP<Aquamarine::CSwapchain>  m_cursorSwapchain;
-        uint32_t                    m_drmFormat = DRM_FORMAT_INVALID;
+        uint32_t                       m_dirtyFlags = MONITOR_DIRTY_NONE;
+        SP<Aquamarine::SOutputMode>    m_currentMode;
+        SP<Aquamarine::CSwapchain>     m_cursorSwapchain;
+        uint32_t                       m_drmFormat = DRM_FORMAT_INVALID;
 
-        CMonitorZoomController      m_zoomController;
+        CMonitorZoomController         m_zoomController;
 
-        bool                        m_dpmsStatus       = true;
-        bool                        m_vrrActive        = false; // this can be TRUE even if VRR is not active in the case that this display does not support it.
-        bool                        m_enabled10bit     = false; // as above, this can be TRUE even if 10 bit failed.
-        NCMType::eCMType            m_cmType           = NCMType::CM_SRGB;
-        NTransferFunction::eTF      m_sdrEotf          = NTransferFunction::TF_DEFAULT;
-        float                       m_sdrSaturation    = 1.0f;
-        float                       m_sdrBrightness    = 1.0f;
-        float                       m_sdrMinLuminance  = 0.2f;
-        int                         m_sdrMaxLuminance  = 80;
-        bool                        m_createdByUser    = false;
-        bool                        m_isUnsafeFallback = false;
+        bool                           m_dpmsStatus       = true;
+        bool                           m_vrrActive        = false; // this can be TRUE even if VRR is not active in the case that this display does not support it.
+        bool                           m_enabled10bit     = false; // as above, this can be TRUE even if 10 bit failed.
+        NCMType::eCMType               m_cmType           = NCMType::CM_SRGB;
+        NTransferFunction::eTF         m_sdrEotf          = NTransferFunction::TF_DEFAULT;
+        float                          m_sdrSaturation    = 1.0f;
+        float                          m_sdrBrightness    = 1.0f;
+        float                          m_sdrMinLuminance  = 0.2f;
+        int                            m_sdrMaxLuminance  = 80;
+        bool                           m_createdByUser    = false;
+        bool                           m_isUnsafeFallback = false;
 
-        bool                        m_pendingFrame    = false; // if we schedule a frame during rendering, reschedule it after
-        bool                        m_renderingActive = false;
+        bool                           m_pendingFrame    = false; // if we schedule a frame during rendering, reschedule it after
+        bool                           m_renderingActive = false;
 
-        CTimer                      m_lastPresentationTimer;
+        CTimer                         m_lastPresentationTimer;
 
-        bool                        m_isBeingLeased = false;
+        bool                           m_isBeingLeased = false;
 
         bool                           m_ratsScheduled = false;
         Time::steady_tp                m_lastPresentTime{};
@@ -149,8 +149,8 @@ namespace Monitor {
 
         Config::CMonitorRule           m_activeMonitorRule;
 
-        SP<Render::ITexture>        m_splash;
-        SP<Render::ITexture>        m_background;
+        SP<Render::ITexture>           m_splash;
+        SP<Render::ITexture>           m_background;
 
         // explicit sync
         Hyprutils::OS::CFileDescriptor       m_inFence; // TODO: remove when aq uses CFileDescriptor
@@ -179,8 +179,8 @@ namespace Monitor {
         // for direct scanout
         using SFailedScanoutKey = Monitor::SFailedScanoutKey;
         PHLWINDOWREF m_lastScanout;
-        bool         m_directScanoutIsActive    = false; // for cleanup logic. m_lastScanout.expired() can become true before the DS cleanup if client crashes/exits while DS is active.
-        bool         m_scanoutNeedsCursorUpdate = false;
+        bool m_directScanoutIsActive    = false; // for cleanup logic. m_lastScanout.expired() can become true before the DS cleanup if client crashes/exits while DS is active.
+        bool m_scanoutNeedsCursorUpdate = false;
 
         // hyprlerp: VRR repaint driver timestamp
         Time::steady_tp m_vrrLastDriverCommit;
@@ -306,35 +306,35 @@ namespace Monitor {
         };
 
         // methods
-        void                     onConnect(bool noRule);
-        void                     onDisconnect(bool destroy = false);
-        void                     markDirty(uint32_t flags);
-        void                     clearDirty(uint32_t flags);
-        void                     flushDirty(uint32_t mask = ~0u);
-        uint32_t                 dirtyFlags() const {
+        void     onConnect(bool noRule);
+        void     onDisconnect(bool destroy = false);
+        void     markDirty(uint32_t flags);
+        void     clearDirty(uint32_t flags);
+        void     flushDirty(uint32_t mask = ~0u);
+        uint32_t dirtyFlags() const {
             return m_dirtyFlags;
         }
-        void                     applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
-        void                     addDamage(const pixman_region32_t* rg);
-        void                     addDamage(const CRegion& rg);
-        void                     addDamage(const CBox& box);
-        void                     scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason = Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN);
+        void applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
+        void addDamage(const pixman_region32_t* rg);
+        void addDamage(const CRegion& rg);
+        void addDamage(const CBox& box);
+        void scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason = Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN);
         // makes sure at least the next n frames are fully rendered
-        void                     requestFullFrames(int n);
-        bool                     shouldSkipScheduleFrameOnMouseEvent();
-        void                     setMirror(const std::string&);
-        bool                     isMirror();
-        float                    getDefaultScale();
-        void                     changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
-        void                     setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
-        PHLWORKSPACE             getCurrentWorkspace();
-        void                     scheduleDone();
-        uint32_t                 isSolitaryBlocked(bool full = false);
-        void                     recheckSolitary();
-        uint8_t                  isTearingBlocked(bool full = false);
-        void                     updateSurfaceScaleTransformDetails();
-        bool                     updateTearing();
-        uint16_t isDSBlocked(bool full = false) {
+        void         requestFullFrames(int n);
+        bool         shouldSkipScheduleFrameOnMouseEvent();
+        void         setMirror(const std::string&);
+        bool         isMirror();
+        float        getDefaultScale();
+        void         changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
+        void         setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeProps flag = WORKSPACE_CHANGE_UNKNOWN);
+        PHLWORKSPACE getCurrentWorkspace();
+        void         scheduleDone();
+        uint32_t     isSolitaryBlocked(bool full = false);
+        void         recheckSolitary();
+        uint8_t      isTearingBlocked(bool full = false);
+        void         updateSurfaceScaleTransformDetails();
+        bool         updateTearing();
+        uint16_t     isDSBlocked(bool full = false) {
             return m_scanout.isDSBlocked(full);
         }
         bool attemptDirectScanout() {
@@ -445,9 +445,9 @@ namespace Monitor {
         NColorManagement::PImageDescription m_imageDescription   = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
         bool                                m_desktopNoShaderCTM = false; // desktop SDR primaries offloaded to KMS CTM
 
-        bool                                m_blurFBDirty          = true;
-        bool                                m_blurFBShouldRender   = false;
-        bool                                m_blurAdaptiveMotion   = false;
+        bool                                m_blurFBDirty        = true;
+        bool                                m_blurFBShouldRender = false;
+        bool                                m_blurAdaptiveMotion = false;
         CRegion                             m_lastMotionBlurRegion;
 
         // For the list lookup

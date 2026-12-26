@@ -196,15 +196,15 @@ namespace {
             PROTO::compositor   = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "perf-test-comp");
             PROTO::xdgShell     = makeUnique<CXDGShellProtocol>(&xdg_wm_base_interface, 6, "perf-test-xdg");
 
-            auto output                  = makeShared<CPerfTestOutput>();
-            output->name                 = "perf-test-mon";
-            m_monitor                    = makeShared<CMonitor>(output);
-            m_monitor->m_self            = m_monitor;
-            m_monitor->m_enabled         = true;
-            m_monitor->m_position        = {0, 0};
-            m_monitor->m_size            = {1920, 1080};
-            m_monitor->m_pixelSize       = {1920, 1080};
-            m_monitor->m_transformedSize = {1920, 1080};
+            auto output                    = makeShared<CPerfTestOutput>();
+            output->name                   = "perf-test-mon";
+            m_monitor                      = makeShared<CMonitor>(output);
+            m_monitor->m_self              = m_monitor;
+            m_monitor->m_enabled           = true;
+            m_monitor->m_position          = {0, 0};
+            m_monitor->m_size              = {1920, 1080};
+            m_monitor->m_pixelSize         = {1920, 1080};
+            m_monitor->m_transformedSize   = {1920, 1080};
             m_monitor->m_windowTransaction = makeUnique<CMonitorWindowTransaction>(m_monitor);
 
             m_workspace = Workspace::CRegularWorkspace::create(Workspace::SWorkspaceNumberedID{1}, m_monitor, "1");

@@ -185,7 +185,7 @@ CWaylandBackend::CWaylandBackend(SP<CXDGSurfaceResource> resource) : m_resource(
         m_lastCommitWasPendingResize   = false;
         m_configureFlushLock.reset();
         m_pendingConfigure.clear();
-        m_listeners                    = {};
+        m_listeners = {};
         m_events.destroy.emit();
     });
     m_listeners.ack     = resource->m_events.ack.listen([this](uint32_t serial) { onAck(serial); });

@@ -23,12 +23,12 @@ namespace Config {
         CMonitorRuleManager();
         ~CMonitorRuleManager();
 
-        void                             clear();
-        void                             add(CMonitorRule&&);
+        void clear();
+        void add(CMonitorRule&&);
 
-        void                             scheduleReload();
-        void                             cancelScheduledReload();
-        bool                             reloadScheduled() const {
+        void scheduleReload();
+        void cancelScheduledReload();
+        bool reloadScheduled() const {
             return m_reloadScheduled;
         }
 
@@ -44,10 +44,10 @@ namespace Config {
         } m_events;
 
       private:
-        void                                enqueueDeferredReload();
+        void                                 enqueueDeferredReload();
 
-        std::vector<CMonitorRule>           m_rules;
-        bool                                m_reloadScheduled = false;
+        std::vector<CMonitorRule>            m_rules;
+        bool                                 m_reloadScheduled = false;
         UP<EventLoop::SEventLoopDoLaterLock> m_reloadIdle;
     };
 

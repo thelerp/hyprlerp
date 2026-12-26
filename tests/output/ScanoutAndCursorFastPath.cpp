@@ -218,8 +218,8 @@ TEST(CursorAndDamageLessFastPath, DamageLessEligibility) {
     }
 
     {
-        auto mirrored      = idle;
-        mirrored.isMirror  = true;
+        auto mirrored     = idle;
+        mirrored.isMirror = true;
         EXPECT_FALSE(Render::canUseDamageLessFastPath(mirrored));
     }
 }

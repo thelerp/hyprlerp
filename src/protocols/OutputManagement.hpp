@@ -134,11 +134,11 @@ class COutputConfiguration {
   public:
     COutputConfiguration(SP<CZwlrOutputConfigurationV1> resource_, SP<COutputManager> owner_);
 
-    bool                                            good();
-    bool                                            addEnabledHead(SP<COutputConfigurationHead> head);
-    bool                                            disableHead(PHLMONITOR pMonitor);
-    bool                                            applyTestConfiguration(bool test);
-    const std::vector<PHLMONITORREF>&               disabledHeads() const {
+    bool                              good();
+    bool                              addEnabledHead(SP<COutputConfigurationHead> head);
+    bool                              disableHead(PHLMONITOR pMonitor);
+    bool                              applyTestConfiguration(bool test);
+    const std::vector<PHLMONITORREF>& disabledHeads() const {
         return m_disabledHeads;
     }
     const std::vector<WP<COutputConfigurationHead>>& enabledHeads() const {
@@ -166,10 +166,10 @@ class COutputManagementProtocol : public IWaylandProtocol {
     virtual void bindManager(wl_client* client, void* data, uint32_t ver, uint32_t id);
 
     // doesn't have to return one
-    SP<SWlrManagerSavedOutputState>                                                                          getOutputStateFor(PHLMONITOR pMonitor);
+    SP<SWlrManagerSavedOutputState>                              getOutputStateFor(PHLMONITOR pMonitor);
 
-    std::unordered_map<std::string, SWlrManagerSavedOutputState>                                             snapshotOutputStates() const;
-    void                                                                                                     restoreOutputStates(const std::unordered_map<std::string, SWlrManagerSavedOutputState>& states);
+    std::unordered_map<std::string, SWlrManagerSavedOutputState> snapshotOutputStates() const;
+    void                                                         restoreOutputStates(const std::unordered_map<std::string, SWlrManagerSavedOutputState>& states);
     std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>> snapshotPerManagerStates() const;
     void restorePerManagerStates(const std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>>& states);
 

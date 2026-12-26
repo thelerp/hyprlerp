@@ -239,8 +239,8 @@ float CHyprAnimationManager::presentationLeadMsFor(PHLMONITOR pMonitor) const {
 }
 
 template <Animable VarType>
-void CHyprAnimationManager::handleUpdate(CAnimatedVariable<VarType>& av, const WP<Hyprutils::Animation::CBaseAnimatedVariable>& weakAV, bool warp,
-                                         const PHLMONITOR& frameMonitor, Time::steady_tp now) {
+void CHyprAnimationManager::handleUpdate(CAnimatedVariable<VarType>& av, const WP<Hyprutils::Animation::CBaseAnimatedVariable>& weakAV, bool warp, const PHLMONITOR& frameMonitor,
+                                         Time::steady_tp now) {
     bool       animationsDisabled = warp;
     PHLMONITOR ownerMonitor       = frameMonitor;
 
@@ -283,8 +283,8 @@ void CHyprAnimationManager::handleUpdate(CAnimatedVariable<VarType>& av, const W
                 }
 
                 constexpr double MAX_HANDOFF_VELOCITY = 100000.0;
-                const auto       LEAD_NS = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(sc<double>(LEAD_MS)));
-                const auto       EVAL_TP = now + LEAD_NS;
+                const auto       LEAD_NS              = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(sc<double>(LEAD_MS)));
+                const auto       EVAL_TP              = now + LEAD_NS;
 
                 const Vector2D   CUR_VALUE = toSpringVec(av.value());
                 const Vector2D   CUR_GOAL  = toSpringVec(av.goal());
@@ -329,9 +329,9 @@ void CHyprAnimationManager::handleUpdate(CAnimatedVariable<VarType>& av, const W
                     track.startTp         = std::min(EVAL_TP, std::max(SEEDED, track.lastEvalTp));
                 }
 
-                const double ELAPSED_SEC = std::max(0.0, std::chrono::duration<double>(EVAL_TP - track.startTp).count());
+                const double                 ELAPSED_SEC = std::max(0.0, std::chrono::duration<double>(EVAL_TP - track.startTp).count());
 
-                const auto   SAMPLE_X = SpringPhysics::solveSpringPhysics(track.from.x - track.goal.x, track.initialVelocity.x, ELAPSED_SEC, params);
+                const auto                   SAMPLE_X = SpringPhysics::solveSpringPhysics(track.from.x - track.goal.x, track.initialVelocity.x, ELAPSED_SEC, params);
                 SpringPhysics::SSpringSample sampleY{};
                 if constexpr (std::same_as<VarType, Vector2D>)
                     sampleY = SpringPhysics::solveSpringPhysics(track.from.y - track.goal.y, track.initialVelocity.y, ELAPSED_SEC, params);

@@ -14,8 +14,8 @@ class CWLSurfaceResource;
 class CLerpBlurProtocol;
 
 struct SLerpBlurState {
-    bool                             active         = false;
-    bool                             disabled       = false;
+    bool                             active   = false;
+    bool                             disabled = false;
     std::optional<Render::eBlurType> variant;
     Render::eBlurMode                mode           = Render::eBlurMode::BLUR_MODE_NORMAL;
     float                            strength       = 1.F;
@@ -38,10 +38,10 @@ class CLerpBlurSurface {
     SP<CLerpBlurSurfaceV1>           m_resource;
     WP<CWLSurfaceResource>           m_surface;
 
-    bool                             m_pendingDisabled       = false;
+    bool                             m_pendingDisabled = false;
     std::optional<Render::eBlurType> m_pendingVariant;
-    Render::eBlurMode                m_pendingMode           = Render::eBlurMode::BLUR_MODE_NORMAL;
-    float                            m_pendingStrength       = 1.F;
+    Render::eBlurMode                m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
+    float                            m_pendingStrength = 1.F;
     std::vector<Render::SBlurShape>  m_pendingShapes;
     Vector2D                         m_pendingShapeBlend     = {};
     bool                             m_pendingHasCornerRadii = false;

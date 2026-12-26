@@ -484,7 +484,7 @@ bool CDragStateController::dragEnd() {
     if (m_dragThresholdReached && draggingTarget->floating())
         emitWindowGeom(draggingTarget);
 
-    m_wasDraggingWindow     = false;
+    m_wasDraggingWindow             = false;
     const bool        WAS_RESIZE    = isResizeMode(m_dragMode);
     const eRectCorner RESIZE_CORNER = m_grabbedCorner;
     if (WAS_RESIZE)
@@ -498,7 +498,7 @@ bool CDragStateController::dragEnd() {
     m_forcedGrabbedCorner.reset();
 
     if (WAS_RESIZE && draggingTarget->floating() && draggingTarget->window()) {
-        using Anchor = Desktop::View::WindowGeometry::eFloatingSizeAnchor;
+        using Anchor  = Desktop::View::WindowGeometry::eFloatingSizeAnchor;
         Anchor anchor = Anchor::TOP_LEFT;
         if (edgeLeft(RESIZE_CORNER) && edgeTop(RESIZE_CORNER))
             anchor = Anchor::BOTTOM_RIGHT;
@@ -541,14 +541,13 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
         m_events.motion.emit();
     }
 
-    const auto  NOW         = Time::steadyNow();
-    const auto  DELTA       = Vector2D(mousePos.x - m_beginDragXY.x, mousePos.y - m_beginDragXY.y);
-    const auto  TICKDELTA   = Vector2D(mousePos.x - m_lastDragXY.x, mousePos.y - m_lastDragXY.y);
-    const bool  RESIZE_MODE = isResizeMode(m_dragMode);
-    const auto  DRAG_WINDOW = DRAGGINGTARGET->window();
+    const auto NOW         = Time::steadyNow();
+    const auto DELTA       = Vector2D(mousePos.x - m_beginDragXY.x, mousePos.y - m_beginDragXY.y);
+    const auto TICKDELTA   = Vector2D(mousePos.x - m_lastDragXY.x, mousePos.y - m_lastDragXY.y);
+    const bool RESIZE_MODE = isResizeMode(m_dragMode);
+    const auto DRAG_WINDOW = DRAGGINGTARGET->window();
 
-    if (RESIZE_MODE && !bypassGate && DRAG_WINDOW && DRAG_WINDOW->backend().hasPendingResize() && m_lastResizeTime.has_value() &&
-        NOW - *m_lastResizeTime < RESIZE_GATE_TIMEOUT) {
+    if (RESIZE_MODE && !bypassGate && DRAG_WINDOW && DRAG_WINDOW->backend().hasPendingResize() && m_lastResizeTime.has_value() && NOW - *m_lastResizeTime < RESIZE_GATE_TIMEOUT) {
         m_pendingResizePos = mousePos;
         if (armTimeout && (!m_resizeTimeoutTimer || !m_resizeTimeoutTimer->armed()))
             armResizeTimeout(RESIZE_GATE_TIMEOUT);
@@ -557,12 +556,8 @@ void CDragStateController::mouseMoveInternal(const Vector2D& mousePos, bool bypa
 
     static auto  SNAPENABLED = CConfigValue<Config::BOOL>("general:snap:enabled");
 
-    const double TIMERDELTA_MS = m_lastApplyTime.has_value()
-        ? std::chrono::duration<double, std::milli>(NOW - *m_lastApplyTime).count()
-        : std::numeric_limits<double>::infinity();
-    const double MSDELTA_MS = m_lastMotionSampleTime.has_value()
-        ? std::chrono::duration<double, std::milli>(NOW - *m_lastMotionSampleTime).count()
-        : 0.0;
+    const double TIMERDELTA_MS = m_lastApplyTime.has_value() ? std::chrono::duration<double, std::milli>(NOW - *m_lastApplyTime).count() : std::numeric_limits<double>::infinity();
+    const double MSDELTA_MS    = m_lastMotionSampleTime.has_value() ? std::chrono::duration<double, std::milli>(NOW - *m_lastMotionSampleTime).count() : 0.0;
 
     PHLMONITOR   rateMonitor = (DRAG_WINDOW && DRAG_WINDOW->m_monitor) ? DRAG_WINDOW->m_monitor.lock() : nullptr;
     if (!rateMonitor)

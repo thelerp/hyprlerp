@@ -215,12 +215,12 @@ namespace Render::GL {
             } genieBlur;
 
             struct SGenieWarpData {
-                bool  enabled  = false;
-                float sSlope   = 0.F;
-                float sOffset  = 0.F;
-                float bend     = 0.F;
-                float frameX0  = 0.F;
-                float frameX1  = 1.F;
+                bool  enabled   = false;
+                float sSlope    = 0.F;
+                float sOffset   = 0.F;
+                float bend      = 0.F;
+                float frameX0   = 0.F;
+                float frameX1   = 1.F;
                 float targetX0  = 0.F;
                 float targetX1  = 1.F;
                 float boundU0   = 0.F;
@@ -304,42 +304,42 @@ namespace Render::GL {
             m_halfMipCache.evict(texID);
         }
 
-        bool                    saveBufferForMirror(CRenderContext& ctx, const CBox&);
+        bool                                  saveBufferForMirror(CRenderContext& ctx, const CBox&);
 
-        void                    applyScreenShader(const std::string& path);
+        void                                  applyScreenShader(const std::string& path);
 
-        void                    renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off);
+        void                                  renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off);
 
-        std::vector<SDRMFormat> getDRMFormats();
-        std::vector<uint64_t>   getDRMFormatModifiers(DRMFormat format);
-        EGLImageKHR             createEGLImage(const Aquamarine::SDMABUFAttrs& attrs, const NColorManagement::SColorRepresentation& representation = {});
+        std::vector<SDRMFormat>               getDRMFormats();
+        std::vector<uint64_t>                 getDRMFormatModifiers(DRMFormat format);
+        EGLImageKHR                           createEGLImage(const Aquamarine::SDMABUFAttrs& attrs, const NColorManagement::SColorRepresentation& representation = {});
 
-        bool                    initShaders(const std::string& path = "");
+        bool                                  initShaders(const std::string& path = "");
 
-        WP<CShader>             useShader(WP<CShader> prog);
+        WP<CShader>                           useShader(WP<CShader> prog);
 
-        void                                      useRawProgram(GLuint prog);
+        void                                  useRawProgram(GLuint prog);
 
-        bool                                      explicitSyncSupported();
-        bool                                      waitSyncFD(int fd);
-        bool                                      fp16Supported();
-        WP<CShader>                               getShaderVariant(Render::ePreparedFragmentShader frag, Render::ShaderFeatureFlags features = 0,
-                                                                   NColorManagement::eTransferFunction sourceTF = Render::SHADER_DEFAULT_TF,
-                                                                   NColorManagement::eTransferFunction targetTF = Render::SHADER_DEFAULT_TF);
-        WP<CShader>                               getShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant);
-        bool                                      hasShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant) const;
+        bool                                  explicitSyncSupported();
+        bool                                  waitSyncFD(int fd);
+        bool                                  fp16Supported();
+        WP<CShader>                           getShaderVariant(Render::ePreparedFragmentShader frag, Render::ShaderFeatureFlags features = 0,
+                                                               NColorManagement::eTransferFunction sourceTF = Render::SHADER_DEFAULT_TF,
+                                                               NColorManagement::eTransferFunction targetTF = Render::SHADER_DEFAULT_TF);
+        WP<CShader>                           getShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant);
+        bool                                  hasShaderVariant(Render::ePreparedFragmentShader frag, const Render::SShaderVariant& variant) const;
 
-        EGLDisplay                                m_eglDisplay = nullptr;
+        EGLDisplay                            m_eglDisplay = nullptr;
 
-        std::array<SP<GL::CGLFramebuffer>, 3>     m_liquidScratchFBs;
-        std::vector<SP<IFramebuffer>>             m_liquidFinalFBPool;
-        uint32_t                                  m_liquidScratchIdleFrames = 0;
-        std::chrono::steady_clock::time_point     m_liquidScratchLastUsed   = {};
-        GLuint                                    m_liquidLinearSampler     = 0;
+        std::array<SP<GL::CGLFramebuffer>, 3> m_liquidScratchFBs;
+        std::vector<SP<IFramebuffer>>         m_liquidFinalFBPool;
+        uint32_t                              m_liquidScratchIdleFrames = 0;
+        std::chrono::steady_clock::time_point m_liquidScratchLastUsed   = {};
+        GLuint                                m_liquidLinearSampler     = 0;
 
-        void                                      destroyMonitorResources(PHLMONITORREF pMonitor);
-        void                                      scheduleIdleVramTrim();
-        void                                      trimIdleCaches(const PHLMONITOR& monitor = nullptr, bool aggressive = false);
+        void                                  destroyMonitorResources(PHLMONITORREF pMonitor);
+        void                                  scheduleIdleVramTrim();
+        void                                  trimIdleCaches(const PHLMONITOR& monitor = nullptr, bool aggressive = false);
 
         struct {
             PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC glEGLImageTargetRenderbufferStorageOES = nullptr;
@@ -416,10 +416,10 @@ namespace Render::GL {
         } m_lastViewport;
 
         struct SScissorBox {
-            GLint   x      = 0;
-            GLint   y      = 0;
-            GLsizei width  = 0;
-            GLsizei height = 0;
+            GLint   x                                    = 0;
+            GLint   y                                    = 0;
+            GLsizei width                                = 0;
+            GLsizei height                               = 0;
             bool    operator==(const SScissorBox&) const = default;
         };
         SScissorBox                      m_lastScissorBox  = {};
@@ -461,10 +461,10 @@ namespace Render::GL {
         void                           initEGL(bool gbm);
         EGLDeviceEXT                   eglDeviceFromDRMFD(int drmFD);
         // hyprlerp: shadowed texture unit bindings & idle VRAM trim timer
-        static constexpr size_t                    MAX_SHADOWED_TEX_UNITS     = 8;
+        static constexpr size_t                    MAX_SHADOWED_TEX_UNITS      = 8;
         static constexpr size_t                    MAX_PRIMARIES_CACHE_ENTRIES = 64;
-        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTex2D               = {};
-        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTexExt              = {};
+        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTex2D                = {};
+        std::array<GLuint, MAX_SHADOWED_TEX_UNITS> m_boundTexExt               = {};
         SP<EventLoop::CEventLoopTimer>             m_idleVramTrimTimer;
 
         struct SPrimariesCacheEntry {

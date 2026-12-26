@@ -439,9 +439,9 @@ bool COutputConfiguration::applyTestConfiguration(bool test) {
         return false;
     }
 
-    auto                                                         stagedStates = m_owner->m_monitorStates;
-    Monitor::COutputConfigTransaction                            tx(Monitor::eOutputConfigSource::WLR_OUTPUT_MANAGEMENT);
-    std::unordered_map<std::string, PHLMONITOR>                  touchedMonitors;
+    auto                                        stagedStates = m_owner->m_monitorStates;
+    Monitor::COutputConfigTransaction           tx(Monitor::eOutputConfigSource::WLR_OUTPUT_MANAGEMENT);
+    std::unordered_map<std::string, PHLMONITOR> touchedMonitors;
 
     for (auto const& headw : m_heads) {
         auto head = headw.lock();
@@ -823,8 +823,7 @@ std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrMa
     return out;
 }
 
-void COutputManagementProtocol::restorePerManagerStates(
-    const std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>>& states) {
+void COutputManagementProtocol::restorePerManagerStates(const std::vector<std::pair<WP<COutputManager>, std::unordered_map<std::string, SWlrManagerSavedOutputState>>>& states) {
     for (auto const& mgr : m_managers) {
         if (!mgr)
             continue;

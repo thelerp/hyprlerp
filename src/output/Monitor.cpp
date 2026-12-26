@@ -86,8 +86,7 @@ using namespace Desktop::View;
 using namespace Render::GL;
 using namespace Monitor;
 
-CMonitor::CMonitor(SP<Aquamarine::IOutput> output_) :
-    m_name(output_->name), m_state(this), m_output(output_), m_scanout(*this), m_imageDescription(getDefaultImageDescription()) {
+CMonitor::CMonitor(SP<Aquamarine::IOutput> output_) : m_name(output_->name), m_state(this), m_output(output_), m_scanout(*this), m_imageDescription(getDefaultImageDescription()) {
     Animation::mgr()->createAnimation(0.f, m_specialFade, Config::animationTree()->getAnimationPropertyConfig("specialWorkspaceIn"), AVARDAMAGE_NONE);
     m_specialFade->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     Animation::mgr()->createAnimation(0.f, m_specialDim, Config::animationTree()->getAnimationPropertyConfig("specialWorkspaceIn"), AVARDAMAGE_NONE);
@@ -1180,8 +1179,8 @@ bool CMonitor::testMonitorRule(const Config::CMonitorRule& rule) {
         if (!m_output->getBackend() || m_output->getBackend()->type() != Aquamarine::eBackendType::AQ_BACKEND_DRM)
             return false;
 
-        auto customMode = makeShared<Aquamarine::SOutputMode>(Aquamarine::SOutputMode{
-            .pixelSize = {rule.m_drmMode.hdisplay, rule.m_drmMode.vdisplay}, .refreshRate = rule.m_drmMode.vrefresh, .modeInfo = rule.m_drmMode});
+        auto customMode = makeShared<Aquamarine::SOutputMode>(
+            Aquamarine::SOutputMode{.pixelSize = {rule.m_drmMode.hdisplay, rule.m_drmMode.vdisplay}, .refreshRate = rule.m_drmMode.vrefresh, .modeInfo = rule.m_drmMode});
         return runTest(customMode, true);
     }
 
@@ -1234,8 +1233,7 @@ bool CMonitor::testMonitorRule(const Config::CMonitorRule& rule) {
         addBest3Modes([](auto const& a, auto const& b) {
             if (a->pixelSize.x > b->pixelSize.x && a->pixelSize.y > b->pixelSize.y)
                 return true;
-            if (DELTALESSTHAN(a->pixelSize.x, b->pixelSize.x, 1) && DELTALESSTHAN(a->pixelSize.y, b->pixelSize.y, 1) &&
-                std::round(a->refreshRate) > std::round(b->refreshRate))
+            if (DELTALESSTHAN(a->pixelSize.x, b->pixelSize.x, 1) && DELTALESSTHAN(a->pixelSize.y, b->pixelSize.y, 1) && std::round(a->refreshRate) > std::round(b->refreshRate))
                 return true;
             return false;
         });

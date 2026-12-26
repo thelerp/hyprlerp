@@ -628,8 +628,8 @@ void CRenderPass::clear() {
 
 void CRenderPass::planBackdropScopes(CRenderContext& ctx) {
     struct SScopeTrack {
-        bool     hadDrawBeforeBlur  = false;
-        int      blurCount          = 0;
+        bool     hadDrawBeforeBlur = false;
+        int      blurCount         = 0;
         CRegion  pendingBlur;
         uint32_t variantMask        = 0;
         bool     usesDefaultVariant = false;
@@ -984,8 +984,8 @@ void CRenderPass::planBlurDamage(CRenderContext& ctx, const CBox& monBounds, con
 }
 
 CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
-    const auto  pMonitor   = ctx.m_data.pMonitor;
-    static auto PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
+    const auto            pMonitor   = ctx.m_data.pMonitor;
+    static auto           PDEBUGPASS = CConfigValue<Config::BOOL>("debug:pass");
 
     const CBox            monBounds = {{}, pMonitor->m_transformedSize};
     const SPassScanResult scan      = scanPassElements(ctx, monBounds);

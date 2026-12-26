@@ -3,7 +3,7 @@
 
 void CBackdropScopePlanner::begin(SP<SBackdropScope> scope) {
     RASSERT(scope, "Cannot plan a null backdrop scope");
-    scope->required               = false;
+    scope->required = false;
     scope->damage.clear();
     scope->blurVariantMask        = 0;
     scope->usesDefaultBlurVariant = false;
@@ -18,7 +18,7 @@ void CBackdropScopePlanner::addLiveBlur(const CRegion& damage, uint32_t variantM
     if (m_scopes.empty())
         return;
 
-    auto& top = m_scopes.back();
+    auto& top     = m_scopes.back();
     top->required = true;
     top->damage.add(damage);
     top->blurVariantMask |= variantMask;

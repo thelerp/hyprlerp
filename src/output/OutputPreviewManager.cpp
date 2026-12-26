@@ -96,8 +96,7 @@ namespace {
                 continue;
             // Use m_shortDescription (matches LuaMonitor `m.description` and `j/monitors`).
             const std::string shortDesc = Hyprutils::String::trim(m->m_shortDescription);
-            const std::string sel =
-                (!shortDesc.empty() && descCounts[shortDesc] == 1) ? ("desc:" + shortDesc) : m->m_name;
+            const std::string sel       = (!shortDesc.empty() && descCounts[shortDesc] == 1) ? ("desc:" + shortDesc) : m->m_name;
             if (sel.empty())
                 continue;
             topoIds.push_back(sel);
@@ -246,8 +245,8 @@ namespace {
         int         fd = -1;
         std::string tmpName;
         for (int attempt = 0; attempt < 16; ++attempt) {
-            const auto rnd = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())
-                ^ (static_cast<uint64_t>(::getpid()) << 32) ^ static_cast<uint64_t>(attempt * 0x9e3779b9ULL);
+            const auto rnd = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (static_cast<uint64_t>(::getpid()) << 32) ^
+                static_cast<uint64_t>(attempt * 0x9e3779b9ULL);
             tmpName = std::format(".{}.tmp.{:x}", baseName, rnd);
             fd      = ::openat(dirFd, tmpName.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
             if (fd >= 0)
@@ -327,8 +326,8 @@ namespace {
         Config::monitorRuleMgr()->ensureMonitorStatus();
         rescue->setDPMS(true);
         if (!rescue->m_enabled || !rescue->m_dpmsStatus) {
-            LOG(Log::ERR, "[OutputPreviewManager] rescue of '{}' did not produce an active lit output (enabled={}, dpms={})",
-                rescue->m_name, rescue->m_enabled, rescue->m_dpmsStatus);
+            LOG(Log::ERR, "[OutputPreviewManager] rescue of '{}' did not produce an active lit output (enabled={}, dpms={})", rescue->m_name, rescue->m_enabled,
+                rescue->m_dpmsStatus);
         }
     }
 
@@ -703,9 +702,8 @@ bool COutputPreviewManager::applyRules(const std::vector<Config::CMonitorRule>& 
     Config::monitorRuleMgr()->ensureMonitorStatus();
 
     if (State::monitorState() && !State::monitorState()->allMonitors().empty()) {
-        const bool anyVisible = std::ranges::any_of(State::monitorState()->allMonitors(), [](const auto& m) {
-            return m && !m->m_isUnsafeFallback && m->m_enabled && m->m_dpmsStatus;
-        });
+        const bool anyVisible =
+            std::ranges::any_of(State::monitorState()->allMonitors(), [](const auto& m) { return m && !m->m_isUnsafeFallback && m->m_enabled && m->m_dpmsStatus; });
         if (!anyVisible)
             return false;
     }
@@ -813,16 +811,15 @@ SPreviewResult COutputPreviewManager::beginPreview(const std::vector<Config::CMo
             }
         }
 
-        const uint64_t id      = ++m_nextId;
-        auto           pending = makeUnique<SPendingPreview>();
+        const uint64_t id        = ++m_nextId;
+        auto           pending   = makeUnique<SPendingPreview>();
         pending->id              = id;
         pending->deadline        = now() + timeout;
         pending->snapshots       = std::move(previewSnapshots);
         pending->rollbackRules   = snapshot.managerRules;
         pending->snapshot        = std::move(snapshot);
         pending->usedTransaction = true;
-        pending->timer           = makeShared<EventLoop::CEventLoopTimer>(
-            timeout, [this, id](SP<EventLoop::CEventLoopTimer>, void*) { onTimeout(id); }, nullptr);
+        pending->timer           = makeShared<EventLoop::CEventLoopTimer>(timeout, [this, id](SP<EventLoop::CEventLoopTimer>, void*) { onTimeout(id); }, nullptr);
 
         if (EventLoop::mgr())
             EventLoop::mgr()->addTimer(pending->timer);
@@ -850,8 +847,7 @@ SPreviewResult COutputPreviewManager::beginPreview(const std::vector<Config::CMo
     pending->deadline      = now() + timeout;
     pending->snapshots     = snapshots;
     pending->rollbackRules = std::move(rollbackRules);
-    pending->timer         = makeShared<EventLoop::CEventLoopTimer>(
-        timeout, [this, id](SP<EventLoop::CEventLoopTimer>, void*) { onTimeout(id); }, nullptr);
+    pending->timer         = makeShared<EventLoop::CEventLoopTimer>(timeout, [this, id](SP<EventLoop::CEventLoopTimer>, void*) { onTimeout(id); }, nullptr);
 
     if (EventLoop::mgr())
         EventLoop::mgr()->addTimer(pending->timer);

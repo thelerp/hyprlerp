@@ -15,7 +15,7 @@ namespace Animation {
     }
 
     void CMonotonicCurve::reset(const Hyprutils::Memory::CSharedPointer<Hyprutils::Animation::CBezierCurve>& bezier) {
-        m_bezier = bezier;
+        m_bezier          = bezier;
         m_directEvaluator = nullptr;
 
         if (!bezier) {

@@ -44,12 +44,12 @@ CRegion Render::BlurPolicy::mapBlurShapes(std::span<const SBlurShape> srcShapes,
     if (srcShapes.empty() || srcBox.width <= 0.0 || srcBox.height <= 0.0 || dstBox.width <= 0.0 || dstBox.height <= 0.0)
         return region;
 
-    const double sx         = dstBox.width / srcBox.width;
-    const double sy         = dstBox.height / srcBox.height;
-    const double sr         = 0.5 * (sx + sy);
-    const float  ms         = renderModif ? renderModif->combinedScale() : 1.F;
-    const size_t n          = std::min(srcShapes.size(), MAX_BLUR_SHAPES);
-    const double blendScale = sr * sc<double>(ms);
+    const double   sx         = dstBox.width / srcBox.width;
+    const double   sy         = dstBox.height / srcBox.height;
+    const double   sr         = 0.5 * (sx + sy);
+    const float    ms         = renderModif ? renderModif->combinedScale() : 1.F;
+    const size_t   n          = std::min(srcShapes.size(), MAX_BLUR_SHAPES);
+    const double   blendScale = sr * sc<double>(ms);
     const Vector2D scaledBlend{std::max(0.0, srcShapeBlend.x * blendScale), std::max(0.0, srcShapeBlend.y * blendScale)};
     if (outShapeBlend)
         *outShapeBlend = scaledBlend;

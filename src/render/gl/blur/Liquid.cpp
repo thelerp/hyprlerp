@@ -22,9 +22,9 @@ using namespace Render::GL;
 
 static constexpr double LIQUID_AMBIENT_LIGHT_X = 0.0;
 static constexpr double LIQUID_AMBIENT_LIGHT_Y = -1.0;
-static uint64_t         g_liquidMaskBuilds   = 0;
+static uint64_t         g_liquidMaskBuilds     = 0;
 
-eLiquidStyle Render::GL::liquidStyleForVariant(std::optional<eBlurType> variant) noexcept {
+eLiquidStyle            Render::GL::liquidStyleForVariant(std::optional<eBlurType> variant) noexcept {
     if (!variant.has_value())
         return eLiquidStyle::REGULAR;
     switch (*variant) {
@@ -46,7 +46,7 @@ float Render::GL::liquidStyleBlurRadius(float baseBlur, eLiquidStyle style) noex
     }
 }
 
-SLiquidSdfGeometry      Render::GL::computeLiquidSdfGeometry(const CBox& box, float minStep) {
+SLiquidSdfGeometry Render::GL::computeLiquidSdfGeometry(const CBox& box, float minStep) {
     const float maxDim   = std::max(sc<float>(box.width), sc<float>(box.height));
     const float rawStep  = std::ceil((maxDim + (2.0F * sc<float>(LIQUID_SDF_PADDING))) / sc<float>(LIQUID_SDF_MAX_TEXELS - (2 * LIQUID_SDF_PADDING)));
     const float areaDim  = std::sqrt(std::max(sc<float>(box.width), 0.0F) * std::max(sc<float>(box.height), 0.0F));
@@ -299,8 +299,8 @@ bool Render::GL::buildLiquidSdfMask(CHyprOpenGLImpl& impl, SLiquidMaskCache& cac
         return false;
     }
 
-    const auto scaledSdfRect = [&geom](const Vector2D& fbSize) { return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx}; };
-    const CBox maskBounds    = {0.0, 0.0, sc<double>(maskW), sc<double>(maskH)};
+    const auto scaledSdfRect  = [&geom](const Vector2D& fbSize) { return CBox{geom.sdfRect.x, geom.sdfRect.y, fbSize.x * geom.texelPx, fbSize.y * geom.texelPx}; };
+    const CBox maskBounds     = {0.0, 0.0, sc<double>(maskW), sc<double>(maskH)};
     const bool hasVisibleClip = visibleRegion && !visibleRegion->empty();
     CRegion    requestedMask;
     if (hasVisibleClip) {
@@ -854,19 +854,17 @@ int64_t CLiquidBlurMaterial::blurSizeForDamage(const CRenderContext& ctx, int64_
 }
 
 float CLiquidBlurMaterial::sampleRadius() const {
-    const auto cfg    = readLiquidConfig();
-    const auto scales = maxActiveLiquidScales();
-    const float disp  = cfg.dispersion * scales.dispersion;
-    return std::max(liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, disp),
-                    liquidOpticalSampleRadius(m_style, cfg.strength, disp, scales.pixel));
+    const auto  cfg    = readLiquidConfig();
+    const auto  scales = maxActiveLiquidScales();
+    const float disp   = cfg.dispersion * scales.dispersion;
+    return std::max(liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, disp), liquidOpticalSampleRadius(m_style, cfg.strength, disp, scales.pixel));
 }
 
 float CLiquidBlurMaterial::sampleRadius(const CRenderContext& ctx) const {
-    const auto cfg    = readLiquidConfig();
-    const auto scales = liquidScalesFor(ctx);
-    const float disp  = cfg.dispersion * scales.dispersion;
-    return std::max(liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, disp),
-                    liquidOpticalSampleRadius(m_style, cfg.strength, disp, scales.pixel));
+    const auto  cfg    = readLiquidConfig();
+    const auto  scales = liquidScalesFor(ctx);
+    const float disp   = cfg.dispersion * scales.dispersion;
+    return std::max(liquidSampleRadius(cfg.strength, cfg.thickness * scales.monitor, disp), liquidOpticalSampleRadius(m_style, cfg.strength, disp, scales.pixel));
 }
 
 void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContext& context) {
@@ -887,7 +885,7 @@ void CLiquidBlurMaterial::prepare(CRenderContext& ctx, const SBlurMaterialContex
     const float                effBezel       = std::max(cfg.bezelWidth * sizeScale * scales.monitor, 1.0F);
     const float                maxDistance    = liquidMaxDistance(effBezel);
 
-    float sdfStep = cfg.sdfStep;
+    float                      sdfStep = cfg.sdfStep;
     if (sdfStep < 1.0F) {
         const auto  autoGeom = computeLiquidSdfGeometry(context.blurContext.liquidBox, 0.0F);
         const float scaleMin = (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_scale >= 1.75F) ? std::floor(sc<float>(ctx.m_data.pMonitor->m_scale)) : 2.0F;
@@ -919,16 +917,16 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     const auto         cfg   = readLiquidConfig();
     const eLiquidStyle style = liquidStyleForVariant(context.blurContext.blurVariant);
 
-    float      effTint       = cfg.tint;
-    float      effTintR      = sc<float>(cfg.tintColor.r);
-    float      effTintG      = sc<float>(cfg.tintColor.g);
-    float      effTintB      = sc<float>(cfg.tintColor.b);
-    float      effSat        = std::clamp(cfg.saturation, 1.0F, 1.24F);
-    float      effDark       = cfg.dark;
-    float      bezelScale    = 0.85F;
-    float      thickScale    = 0.72F;
-    float      dispScale     = 0.75F;
-    float      rimScale      = 1.00F;
+    float              effTint    = cfg.tint;
+    float              effTintR   = sc<float>(cfg.tintColor.r);
+    float              effTintG   = sc<float>(cfg.tintColor.g);
+    float              effTintB   = sc<float>(cfg.tintColor.b);
+    float              effSat     = std::clamp(cfg.saturation, 1.0F, 1.24F);
+    float              effDark    = cfg.dark;
+    float              bezelScale = 0.85F;
+    float              thickScale = 0.72F;
+    float              dispScale  = 0.75F;
+    float              rimScale   = 1.00F;
 
     if (style == eLiquidStyle::CLEAR) {
         // Mode-invariant Clear Glass (Dock, tooltips): minimal opaque veil,
@@ -1077,7 +1075,6 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
     shader->setUniformFloat3(SHADER_LIQUID_POINTER, sc<float>(pointerPx.x), sc<float>(pointerPx.y), hasPointer ? 1.0F : 0.0F);
 }
 
-CLiquidBlurProvider::CLiquidBlurProvider(CHyprOpenGLImpl& impl, eLiquidStyle style) :
-    CDualKawaseBlurProvider(impl, makeUnique<CLiquidBlurMaterial>(impl, style)) {
+CLiquidBlurProvider::CLiquidBlurProvider(CHyprOpenGLImpl& impl, eLiquidStyle style) : CDualKawaseBlurProvider(impl, makeUnique<CLiquidBlurMaterial>(impl, style)) {
     ;
 }

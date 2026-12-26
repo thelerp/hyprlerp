@@ -214,8 +214,7 @@ TEST(Render, transformerListPresentationIgnoresResolvedPresence) {
 namespace {
     class CTestConservativeInsetTransformer : public Render::IWindowTransformer {
       public:
-        CTestConservativeInsetTransformer(int priority, std::optional<SBoxExtents> inset, bool active = true) :
-            m_priority(priority), m_inset(inset), m_active(active) {
+        CTestConservativeInsetTransformer(int priority, std::optional<SBoxExtents> inset, bool active = true) : m_priority(priority), m_inset(inset), m_active(active) {
             ;
         }
 
@@ -340,7 +339,7 @@ TEST(Render, deformableMeshMaxAbsDisplacementAndErodeOpaqueRegion) {
 TEST(Render, transformedWindowOpaqueRegionRejectsTranslucentBlurredOrRotated) {
     Render::CRenderContext ctx;
 
-    auto makePass = [] {
+    auto                   makePass = [] {
         auto pass = makeUnique<Render::CRenderPass>();
         pass->add(makeUnique<COpaqueStubPassElement>(CRegion{CBox{100, 100, 400, 300}}));
         return pass;

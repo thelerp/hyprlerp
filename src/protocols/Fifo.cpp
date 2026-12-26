@@ -151,8 +151,7 @@ bool CFifoResource::isOnActivePresentingOutput() const {
             if (const auto view = m_surface->m_hlSurface->view()) {
                 const auto window        = view->type() == Desktop::View::VIEW_TYPE_WINDOW ? dynamicPointerCast<Desktop::View::CWindow>(view) : nullptr;
                 const auto alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
-                const bool visible       = view->mapped() && (!alphaModifier || alphaModifier->alphaNonZero()) &&
-                    (!window || window->presentation().visibleOn(m));
+                const bool visible       = view->mapped() && (!alphaModifier || alphaModifier->alphaNonZero()) && (!window || window->presentation().visibleOn(m));
                 if (!visible)
                     return false;
             }

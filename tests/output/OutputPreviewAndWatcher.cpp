@@ -95,10 +95,10 @@ class COutputPreviewAndWatcherTest : public ::testing::Test {
     wl_event_loop*                                             m_wlLoop = nullptr;
 
   private:
-    UP<EventLoop::CEventLoopManager>   m_previousEventLoop;
-    UP<Event::CEventBus>               m_previousBus;
-    UP<State::CMonitorStateTracker>    m_previousMonitorState;
-    UP<Config::CMonitorRuleManager>    m_previousMonitorRules;
+    UP<EventLoop::CEventLoopManager> m_previousEventLoop;
+    UP<Event::CEventBus>             m_previousBus;
+    UP<State::CMonitorStateTracker>  m_previousMonitorState;
+    UP<Config::CMonitorRuleManager>  m_previousMonitorRules;
 };
 
 TEST_F(COutputPreviewAndWatcherTest, ConfirmBeforeDeadlineKeepsCandidateAndDisarmsTimer) {
@@ -110,8 +110,7 @@ TEST_F(COutputPreviewAndWatcherTest, ConfirmBeforeDeadlineKeepsCandidateAndDisar
             applyLog.push_back(rules);
             return true;
         },
-        []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; },
-        [&]() { return now; });
+        []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; }, [&]() { return now; });
 
     const std::vector<CMonitorRule> candidate = {makeRule("DP-1", {2560, 1440}, 120.F)};
     const auto                      res       = mgr.beginPreview(candidate, 5000ms);
@@ -196,8 +195,7 @@ TEST_F(COutputPreviewAndWatcherTest, ConfirmAfterDeadlineRejectsAndRollsBack) {
             applyLog.push_back(rules);
             return true;
         },
-        []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; },
-        [&]() { return now; });
+        []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; }, [&]() { return now; });
 
     const std::vector<CMonitorRule> candidate = {makeRule("DP-1", {2560, 1440}, 120.F)};
     const auto                      res       = mgr.beginPreview(candidate, 5000ms);
@@ -310,10 +308,9 @@ TEST_F(COutputPreviewAndWatcherTest, HotplugDuringActivePreviewRollsBackSnapshot
 
 TEST_F(COutputPreviewAndWatcherTest, DestructorCancelsAndRemovesArmedTimer) {
     {
-        COutputPreviewManager mgr(
-            [](const std::vector<CMonitorRule>&) { return true; },
-            []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; });
-        const auto res = mgr.beginPreview({makeRule("DP-1", {2560, 1440}, 120.F)}, 5000ms);
+        COutputPreviewManager mgr([](const std::vector<CMonitorRule>&) { return true; },
+                                  []() { return std::vector<SOutputPreviewSnapshot>{makeSnapshot("DP-1", {1920, 1080}, 60.F)}; });
+        const auto            res = mgr.beginPreview({makeRule("DP-1", {2560, 1440}, 120.F)}, 5000ms);
         ASSERT_TRUE(res.ok);
         EXPECT_TRUE(timerFdArmed());
     }
@@ -322,7 +319,7 @@ TEST_F(COutputPreviewAndWatcherTest, DestructorCancelsAndRemovesArmedTimer) {
 }
 
 TEST_F(COutputPreviewAndWatcherTest, ConfigWatcherCoalescesRapidWritesAndMutatesWatchesSafely) {
-    const auto tmpDir = std::filesystem::temp_directory_path() / ("hyprlerp-watcher-test-" + std::to_string(getpid()));
+    const auto      tmpDir = std::filesystem::temp_directory_path() / ("hyprlerp-watcher-test-" + std::to_string(getpid()));
     std::error_code ec;
     std::filesystem::create_directories(tmpDir, ec);
     ASSERT_FALSE(ec);
@@ -331,8 +328,8 @@ TEST_F(COutputPreviewAndWatcherTest, ConfigWatcherCoalescesRapidWritesAndMutates
         std::filesystem::remove_all(tmpDir, rmEc);
     });
 
-    const auto fileA = tmpDir / "hyprland.lua";
-    const auto fileB = tmpDir / "colors.lua";
+    const auto                          fileA = tmpDir / "hyprland.lua";
+    const auto                          fileB = tmpDir / "colors.lua";
     writeFileContents(fileA, "return { a = 1 }\n");
     writeFileContents(fileB, "return { b = 1 }\n");
 
@@ -373,7 +370,7 @@ TEST_F(COutputPreviewAndWatcherTest, ConfigWatcherHeadlessFallbackCoalescesBuffe
     // Drop EventLoop::mgr() to test headless / unit-test fallback path.
     EventLoop::mgr().reset();
 
-    const auto tmpDir = std::filesystem::temp_directory_path() / ("hyprlerp-watcher-headless-" + std::to_string(getpid()));
+    const auto      tmpDir = std::filesystem::temp_directory_path() / ("hyprlerp-watcher-headless-" + std::to_string(getpid()));
     std::error_code ec;
     std::filesystem::create_directories(tmpDir, ec);
     ASSERT_FALSE(ec);
@@ -382,7 +379,7 @@ TEST_F(COutputPreviewAndWatcherTest, ConfigWatcherHeadlessFallbackCoalescesBuffe
         std::filesystem::remove_all(tmpDir, rmEc);
     });
 
-    const auto fileA = tmpDir / "hyprland.lua";
+    const auto                          fileA = tmpDir / "hyprland.lua";
     writeFileContents(fileA, "return { v = 1 }\n");
 
     CConfigWatcher watcher;

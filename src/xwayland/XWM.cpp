@@ -1812,8 +1812,8 @@ int SXSelection::onRead(int fd, uint32_t mask) {
             wl_event_source_remove(transfer->eventSource);
             transfer->eventSource = nullptr;
         }
-        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, transfer->request.requestor, transfer->request.property, transfer->request.target, 8,
-                            sc<uint32_t>(transfer->data.size()), transfer->data.data());
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, transfer->request.requestor, transfer->request.property, transfer->request.target, 8, sc<uint32_t>(transfer->data.size()),
+                            transfer->data.data());
         xcb_flush(conn);
         transfer->data.clear();
         transfer->propertySet = true;

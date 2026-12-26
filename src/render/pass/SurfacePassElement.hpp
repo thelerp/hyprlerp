@@ -65,7 +65,7 @@ class CSurfacePassElement : public IPassElement {
         uint64_t                          liquidCommitRev   = 0;
         bool                              useBlurShapes     = false;
         std::vector<Render::SBlurShape>   blurShapes;
-        Vector2D                          blurShapeBlend    = {};
+        Vector2D                          blurShapeBlend = {};
         Render::SWindowRenderPresentation workspacePresentation;
     };
 

@@ -452,18 +452,8 @@ bool CXWaylandServer::start() {
     const std::string        binPath  = resolveExecutableInPath("Xwayland");
 
     std::vector<std::string> argStorage = {
-        "Xwayland",
-        m_displayName,
-        "-rootless",
-        "-core",
-        "-listenfd",
-        std::to_string(xFd0),
-        "-listenfd",
-        std::to_string(xFd1),
-        "-displayfd",
-        std::to_string(notifyFd),
-        "-wm",
-        std::to_string(xwmFd),
+        "Xwayland", m_displayName,         "-rootless", "-core", "-listenfd", std::to_string(xFd0), "-listenfd", std::to_string(xFd1), "-displayfd", std::to_string(notifyFd),
+        "-wm",      std::to_string(xwmFd),
     };
 
     std::vector<char*> argv;

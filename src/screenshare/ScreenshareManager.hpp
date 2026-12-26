@@ -142,9 +142,9 @@ namespace Screenshare {
         static SCursorConstraints resolveConstraints(const SP<Aquamarine::IBuffer>& buffer, const SP<Render::ITexture>& bufferTex, const SSurfaceState* surfaceState,
                                                      const Vector2D& size, const Vector2D& hotspot);
 
-        DRMFormat format() const;
-        Vector2D  bufferSize() const;
-        Vector2D  hotspot() const;
+        DRMFormat                 format() const;
+        Vector2D                  bufferSize() const;
+        Vector2D                  hotspot() const;
 
         struct {
             CSignalT<> stopped;

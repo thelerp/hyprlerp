@@ -273,7 +273,7 @@ void CDynamicPermissionManager::askForPermission(wl_client* client, const std::s
     const auto               ALLOW_ONCE         = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_ALLOW_ONCE);
     const auto               DENY               = I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_DENY);
 
-    SAsyncDialogMetadata metadata{
+    SAsyncDialogMetadata     metadata{
         .kind    = "permission",
         .appName = appName,
     };

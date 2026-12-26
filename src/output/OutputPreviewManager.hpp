@@ -50,15 +50,14 @@ namespace Monitor {
         COutputPreviewManager(const COutputPreviewManager&)            = delete;
         COutputPreviewManager& operator=(const COutputPreviewManager&) = delete;
 
-        SPreviewResult                             beginPreview(const std::vector<Config::CMonitorRule>& candidateRules,
-                                                                std::chrono::milliseconds                 timeout = DEFAULT_TIMEOUT);
-        bool                                       confirmPreview(uint64_t id, std::string* errOut = nullptr);
-        bool                                       cancelPreview(uint64_t id);
-        bool                                       cancelActivePreview();
-        void                                       onMonitorTopologyChanged(bool allowRescue = false);
+        SPreviewResult         beginPreview(const std::vector<Config::CMonitorRule>& candidateRules, std::chrono::milliseconds timeout = DEFAULT_TIMEOUT);
+        bool                   confirmPreview(uint64_t id, std::string* errOut = nullptr);
+        bool                   cancelPreview(uint64_t id);
+        bool                   cancelActivePreview();
+        void                   onMonitorTopologyChanged(bool allowRescue = false);
 
-        bool                                       active() const;
-        bool                                       hasActivePreview() const {
+        bool                   active() const;
+        bool                   hasActivePreview() const {
             return active();
         }
         uint64_t                                   activePreviewId() const;
@@ -81,21 +80,20 @@ namespace Monitor {
         Time::steady_tp                     now() const;
         std::vector<SOutputPreviewSnapshot> captureSnapshots() const;
         std::vector<Config::CMonitorRule>   buildRollbackRules(const std::vector<SOutputPreviewSnapshot>& snapshots) const;
-        bool                                validateCandidateRules(const std::vector<SOutputPreviewSnapshot>& snapshots,
-                                                                   const std::vector<Config::CMonitorRule>&   candidateRules) const;
-        bool                                applyRules(const std::vector<Config::CMonitorRule>& rules);
-        bool                                rollbackActive();
-        void                                clearPending();
-        void                                disarmTimer(SP<EventLoop::CEventLoopTimer>& timer);
-        void                                handleTimeoutRollback(uint64_t id);
-        void                                onTimeout(uint64_t id);
+        bool                validateCandidateRules(const std::vector<SOutputPreviewSnapshot>& snapshots, const std::vector<Config::CMonitorRule>& candidateRules) const;
+        bool                applyRules(const std::vector<Config::CMonitorRule>& rules);
+        bool                rollbackActive();
+        void                clearPending();
+        void                disarmTimer(SP<EventLoop::CEventLoopTimer>& timer);
+        void                handleTimeoutRollback(uint64_t id);
+        void                onTimeout(uint64_t id);
 
-        ApplyFn                             m_applyFn;
-        SnapshotFn                          m_snapshotFn;
-        ClockFn                             m_clockFn;
-        UP<SPendingPreview>                 m_pending;
-        uint64_t                            m_nextId   = 0;
-        bool                                m_applying = false;
+        ApplyFn             m_applyFn;
+        SnapshotFn          m_snapshotFn;
+        ClockFn             m_clockFn;
+        UP<SPendingPreview> m_pending;
+        uint64_t            m_nextId   = 0;
+        bool                m_applying = false;
 
         struct {
             CHyprSignalListener newMon;
@@ -103,8 +101,8 @@ namespace Monitor {
         } m_listeners;
     };
 
-    UP<COutputPreviewManager>&                                         outputPreviewMgr();
-    COutputPreviewManager*                                             ensureOutputPreviewMgr();
-    std::expected<Config::CMonitorRule, std::string>                   parseMonitorRuleSpec(std::string_view spec);
-    std::expected<std::vector<Config::CMonitorRule>, std::string>      parseMonitorRuleList(std::string_view specs);
+    UP<COutputPreviewManager>&                                    outputPreviewMgr();
+    COutputPreviewManager*                                        ensureOutputPreviewMgr();
+    std::expected<Config::CMonitorRule, std::string>              parseMonitorRuleSpec(std::string_view spec);
+    std::expected<std::vector<Config::CMonitorRule>, std::string> parseMonitorRuleList(std::string_view specs);
 }

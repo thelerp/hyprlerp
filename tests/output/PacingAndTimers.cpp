@@ -73,7 +73,7 @@ namespace {
         Render::SRenderResult endRender(const std::function<void()>&) override {
             return {};
         }
-        void submitImplicitSync() override {}
+        void                       submitImplicitSync() override {}
         UP<Render::ISyncFDManager> createSyncFDManager() override {
             return nullptr;
         }
@@ -142,7 +142,7 @@ namespace {
         }
 
       private:
-        void renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
+        void                      renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
         SP<Render::IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
             return nullptr;
         }
@@ -188,10 +188,10 @@ class CPacingAndTimersTest : public ::testing::Test {
         m_previousTree         = std::move(Config::animationTree());
         m_previousPresentation = std::move(PROTO::presentation);
 
-        Event::bus()            = makeUnique<Event::CEventBus>();
-        Core::compositor()      = makeUnique<Core::CCompositor>(true);
-        Config::watcher()       = makeUnique<Config::CConfigWatcher>();
-        Config::mgr()           = makeUnique<Config::Lua::CConfigManager>();
+        Event::bus()       = makeUnique<Event::CEventBus>();
+        Core::compositor() = makeUnique<Core::CCompositor>(true);
+        Config::watcher()  = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()      = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
         Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
@@ -277,8 +277,8 @@ TEST_F(CPacingAndTimersTest, TimerLeftUsPreserves64BitPrecisionBeyond16Seconds) 
     static_assert(std::is_same_v<decltype(unarmed->leftUs()), int64_t>);
     EXPECT_EQ(unarmed->leftUs(), std::numeric_limits<int64_t>::max());
 
-    auto timer60s   = makeShared<EventLoop::CEventLoopTimer>(std::chrono::seconds(60), [](SP<EventLoop::CEventLoopTimer>, void*) {}, nullptr);
-    auto timer3600s = makeShared<EventLoop::CEventLoopTimer>(std::chrono::seconds(3600), [](SP<EventLoop::CEventLoopTimer>, void*) {}, nullptr);
+    auto          timer60s   = makeShared<EventLoop::CEventLoopTimer>(std::chrono::seconds(60), [](SP<EventLoop::CEventLoopTimer>, void*) {}, nullptr);
+    auto          timer3600s = makeShared<EventLoop::CEventLoopTimer>(std::chrono::seconds(3600), [](SP<EventLoop::CEventLoopTimer>, void*) {}, nullptr);
 
     const int64_t left60s   = timer60s->leftUs();
     const int64_t left3600s = timer3600s->leftUs();
@@ -290,10 +290,10 @@ TEST_F(CPacingAndTimersTest, TimerLeftUsPreserves64BitPrecisionBeyond16Seconds) 
     EXPECT_LE(left3600s, 3'600'000'000LL);
 
     // 32-bit float loses microsecond precision above 2^24 (~16.77s); verify 64-bit delta precision at 1 hour.
-    auto          timer3600sPlus50us = makeShared<EventLoop::CEventLoopTimer>(std::chrono::seconds(3600) + std::chrono::microseconds(50),
-                                                                              [](SP<EventLoop::CEventLoopTimer>, void*) {}, nullptr);
-    const int64_t laterLeft          = timer3600sPlus50us->leftUs();
-    const int64_t earlierLeft        = timer3600s->leftUs();
+    auto timer3600sPlus50us =
+        makeShared<EventLoop::CEventLoopTimer>(std::chrono::seconds(3600) + std::chrono::microseconds(50), [](SP<EventLoop::CEventLoopTimer>, void*) {}, nullptr);
+    const int64_t laterLeft   = timer3600sPlus50us->leftUs();
+    const int64_t earlierLeft = timer3600s->leftUs();
     EXPECT_GE(laterLeft - earlierLeft, 50LL);
 }
 
@@ -464,7 +464,7 @@ TEST_F(CPacingAndTimersTest, FrameSchedulerTightBudgetDispatchesImmediatelyInste
 }
 
 TEST_F(CPacingAndTimersTest, SurfaceStateQueueRetainsIndependentSyncFdsForSharedBuffer) {
-    SP<IHLBuffer>      sharedBuffer = makeShared<CTestSyncBuffer>();
+    SP<IHLBuffer> sharedBuffer = makeShared<CTestSyncBuffer>();
     sharedBuffer->lock();
     CSurfaceStateQueue queue;
 
@@ -475,11 +475,11 @@ TEST_F(CPacingAndTimersTest, SurfaceStateQueueRetainsIndependentSyncFdsForShared
     const int fd1Raw = efd1.get();
     const int fd2Raw = efd2.get();
 
-    auto state1 = makeUnique<SSurfaceState>();
-    state1->buffer = CHLBufferReference(sharedBuffer);
+    auto      state1 = makeUnique<SSurfaceState>();
+    state1->buffer   = CHLBufferReference(sharedBuffer);
     state1->syncFds.emplace_back(std::move(efd1));
 
-    auto state2 = makeUnique<SSurfaceState>();
+    auto state2    = makeUnique<SSurfaceState>();
     state2->buffer = CHLBufferReference(sharedBuffer);
     state2->syncFds.emplace_back(std::move(efd2));
 

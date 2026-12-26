@@ -168,10 +168,10 @@ void main() {
                 const bool wasOpaque = entry.probed && entry.isOpaque;
                 if (!allOpaq)
                     entry.everSeenTranslucent = true;
-                entry.isOpaque       = allOpaq;
-                entry.probed         = true;
-                entry.lastVerify     = Clock::now();
-                entry.needsReverify  = (jobSerial != entry.commitSerial);
+                entry.isOpaque      = allOpaq;
+                entry.probed        = true;
+                entry.lastVerify    = Clock::now();
+                entry.needsReverify = (jobSerial != entry.commitSerial);
 
                 // If a previously-opaque window genuinely became translucent, damage it so
                 // backdrop/blur behind it renders on the next frame.

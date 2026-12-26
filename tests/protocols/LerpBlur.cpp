@@ -57,8 +57,8 @@ namespace {
         msg.push_back((sizeBytes << 16) | opcode);
         msg.insert(msg.end(), payload.begin(), payload.end());
 
-        iovec  iov  = {.iov_base = msg.data(), .iov_len = msg.size() * sizeof(uint32_t)};
-        msghdr mhdr = {.msg_iov = &iov, .msg_iovlen = 1};
+        iovec                  iov  = {.iov_base = msg.data(), .iov_len = msg.size() * sizeof(uint32_t)};
+        msghdr                 mhdr = {.msg_iov = &iov, .msg_iovlen = 1};
 
         std::vector<std::byte> control;
         if (!fds.empty()) {
@@ -297,12 +297,12 @@ namespace {
             Config::watcher() = makeUnique<Config::CConfigWatcher>();
             Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
-            Animation::mgr()         = makeUnique<Animation::CHyprAnimationManager>();
-            Config::animationTree()  = makeUnique<Config::CAnimationTreeController>();
-            Layout::mgr()            = makeUnique<Layout::CLayoutManager>();
-            Fullscreen::controller() = makeUnique<Fullscreen::CFullscreenController>();
+            Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
+            Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
+            Layout::mgr()                  = makeUnique<Layout::CLayoutManager>();
+            Fullscreen::controller()       = makeUnique<Fullscreen::CFullscreenController>();
             Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
-            Render::renderer()       = makeUnique<TestMocks::CNullRenderer>(nullptr);
+            Render::renderer()             = makeUnique<TestMocks::CNullRenderer>(nullptr);
 
             PROTO::presentation  = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "blur-win-presentation");
             PROTO::compositor    = makeUnique<CWLCompositorProtocol>(&wl_compositor_interface, 6, "blur-win-compositor");
@@ -310,16 +310,16 @@ namespace {
             PROTO::xdgDecoration = makeUnique<CXDGDecorationProtocol>(&zxdg_decoration_manager_v1_interface, 2, "blur-win-xdg-deco");
             PROTO::lerpBlur      = makeUnique<CLerpBlurProtocol>(&lerp_blur_manager_v1_interface, 1, "blur-win-lerp-blur");
 
-            m_wmBase                 = makeShared<CXDGWMBase>(makeShared<CXdgWmBase>(m_client.client, 6, m_client.nextID++));
-            m_wmBase->m_self         = m_wmBase;
-            m_wlSurface              = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(m_client.client, 6, m_client.nextID++));
-            m_wlSurface->m_self      = m_wlSurface;
+            m_wmBase                  = makeShared<CXDGWMBase>(makeShared<CXdgWmBase>(m_client.client, 6, m_client.nextID++));
+            m_wmBase->m_self          = m_wmBase;
+            m_wlSurface               = makeShared<CWLSurfaceResource>(makeShared<CWlSurface>(m_client.client, 6, m_client.nextID++));
+            m_wlSurface->m_self       = m_wlSurface;
             m_wlSurface->m_stateQueue = CSurfaceStateQueue{m_wlSurface};
-            m_xdgSurface             = makeShared<CXDGSurfaceResource>(makeShared<CXdgSurface>(m_client.client, 6, m_client.nextID++), m_wmBase, m_wlSurface);
-            m_xdgSurface->m_self     = m_xdgSurface;
-            m_toplevel               = makeShared<CXDGToplevelResource>(makeShared<CXdgToplevel>(m_client.client, 6, m_client.nextID++), m_xdgSurface);
-            m_toplevel->m_self       = m_toplevel;
-            m_xdgSurface->m_toplevel = m_toplevel;
+            m_xdgSurface              = makeShared<CXDGSurfaceResource>(makeShared<CXdgSurface>(m_client.client, 6, m_client.nextID++), m_wmBase, m_wlSurface);
+            m_xdgSurface->m_self      = m_xdgSurface;
+            m_toplevel                = makeShared<CXDGToplevelResource>(makeShared<CXdgToplevel>(m_client.client, 6, m_client.nextID++), m_xdgSurface);
+            m_toplevel->m_self        = m_toplevel;
+            m_xdgSurface->m_toplevel  = m_toplevel;
 
             m_window = Desktop::View::CWindow::create(makeUnique<Desktop::View::CWaylandBackend>(m_xdgSurface));
             Desktop::windowState()->removeSafe(m_window);
@@ -334,26 +334,26 @@ namespace {
             if (m_display)
                 wl_display_destroy_clients(m_display.get());
             if (m_installedGlobals) {
-                PROTO::lerpBlur         = std::move(m_prevLerpBlur);
-                PROTO::xdgDecoration    = std::move(m_prevXdgDecoration);
-                PROTO::xdgShell         = std::move(m_prevXdgShell);
-                PROTO::compositor       = std::move(m_prevCoreCompositor);
-                PROTO::presentation     = std::move(m_prevPresentation);
-                Fullscreen::controller() = std::move(m_prevFullscreen);
-                Layout::mgr()           = std::move(m_prevLayout);
-                Render::renderer()      = std::move(m_prevRenderer);
+                PROTO::lerpBlur                = std::move(m_prevLerpBlur);
+                PROTO::xdgDecoration           = std::move(m_prevXdgDecoration);
+                PROTO::xdgShell                = std::move(m_prevXdgShell);
+                PROTO::compositor              = std::move(m_prevCoreCompositor);
+                PROTO::presentation            = std::move(m_prevPresentation);
+                Fullscreen::controller()       = std::move(m_prevFullscreen);
+                Layout::mgr()                  = std::move(m_prevLayout);
+                Render::renderer()             = std::move(m_prevRenderer);
                 Render::decorationPositioner() = std::move(m_prevDecoPositioner);
-                Animation::mgr()        = std::move(m_prevAnimations);
-                Config::animationTree() = std::move(m_prevTree);
-                Config::mgr()           = std::move(m_prevConfig);
-                Config::watcher()       = std::move(m_prevWatcher);
+                Animation::mgr()               = std::move(m_prevAnimations);
+                Config::animationTree()        = std::move(m_prevTree);
+                Config::mgr()                  = std::move(m_prevConfig);
+                Config::watcher()              = std::move(m_prevWatcher);
                 if (Config::mgr())
                     CConfigValueBase::flushCaches();
-                EventLoop::mgr()      = std::move(m_prevEventLoop);
-                Core::compositor()    = std::move(m_prevCompositor);
-                State::monitorState() = std::move(m_prevMonitorState);
+                EventLoop::mgr()       = std::move(m_prevEventLoop);
+                Core::compositor()     = std::move(m_prevCompositor);
+                State::monitorState()  = std::move(m_prevMonitorState);
                 Desktop::windowState() = std::move(m_prevWindows);
-                Event::bus()          = std::move(m_prevEventBus);
+                Event::bus()           = std::move(m_prevEventBus);
             }
             m_display.reset();
         }
@@ -373,24 +373,24 @@ namespace {
         bool                                                       m_installedGlobals = false;
 
       private:
-        UP<Core::CCompositor>                m_prevCompositor;
-        UP<EventLoop::CEventLoopManager>     m_prevEventLoop;
-        UP<State::CMonitorStateTracker>      m_prevMonitorState;
-        UP<Render::IHyprRenderer>            m_prevRenderer;
-        UP<Render::CDecorationPositioner>    m_prevDecoPositioner;
-        UP<Desktop::CWindowState>            m_prevWindows;
-        UP<Event::CEventBus>                 m_prevEventBus;
-        UP<Config::CConfigWatcher>           m_prevWatcher;
-        UP<Config::IConfigManager>           m_prevConfig;
-        UP<Animation::CHyprAnimationManager> m_prevAnimations;
-        UP<Config::CAnimationTreeController> m_prevTree;
-        UP<Layout::CLayoutManager>           m_prevLayout;
+        UP<Core::CCompositor>                 m_prevCompositor;
+        UP<EventLoop::CEventLoopManager>      m_prevEventLoop;
+        UP<State::CMonitorStateTracker>       m_prevMonitorState;
+        UP<Render::IHyprRenderer>             m_prevRenderer;
+        UP<Render::CDecorationPositioner>     m_prevDecoPositioner;
+        UP<Desktop::CWindowState>             m_prevWindows;
+        UP<Event::CEventBus>                  m_prevEventBus;
+        UP<Config::CConfigWatcher>            m_prevWatcher;
+        UP<Config::IConfigManager>            m_prevConfig;
+        UP<Animation::CHyprAnimationManager>  m_prevAnimations;
+        UP<Config::CAnimationTreeController>  m_prevTree;
+        UP<Layout::CLayoutManager>            m_prevLayout;
         UP<Fullscreen::CFullscreenController> m_prevFullscreen;
-        UP<CPresentationProtocol>            m_prevPresentation;
-        UP<CWLCompositorProtocol>            m_prevCoreCompositor;
-        UP<CXDGShellProtocol>                m_prevXdgShell;
-        UP<CXDGDecorationProtocol>           m_prevXdgDecoration;
-        UP<CLerpBlurProtocol>                m_prevLerpBlur;
+        UP<CPresentationProtocol>             m_prevPresentation;
+        UP<CWLCompositorProtocol>             m_prevCoreCompositor;
+        UP<CXDGShellProtocol>                 m_prevXdgShell;
+        UP<CXDGDecorationProtocol>            m_prevXdgDecoration;
+        UP<CLerpBlurProtocol>                 m_prevLerpBlur;
     };
 
     TEST_F(CLerpBlurTest, BlurStateAndShapesAreDoubleBuffered) {
@@ -409,8 +409,7 @@ namespace {
         ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 2, {LERP_BLUR_SURFACE_V1_MODE_SHAPES}));
         ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 3, {fixedWord(0.65)}));
         ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 4)); // clear_shapes
-        ASSERT_NO_FATAL_FAILURE(
-            sendWireWithFds(c.sock.get(), blurID, 5, {fixedWord(10.0), fixedWord(12.0), fixedWord(100.0), fixedWord(40.0), fixedWord(8.0), fixedWord(0.9)}));
+        ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 5, {fixedWord(10.0), fixedWord(12.0), fixedWord(100.0), fixedWord(40.0), fixedWord(8.0), fixedWord(0.9)}));
         ASSERT_NO_FATAL_FAILURE(dispatch());
 
         // Double-buffered: nothing applied before commit.
@@ -443,7 +442,7 @@ namespace {
         const uint32_t                blurID = c.nextID++;
 
         ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), mgrID, 1, {blurID, surf->id()}));
-        ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 6, {16, 20, 8, 12})); // set_corner_radii(tl, tr, br, bl)
+        ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 6, {16, 20, 8, 12}));  // set_corner_radii(tl, tr, br, bl)
         ASSERT_NO_FATAL_FAILURE(sendWireWithFds(c.sock.get(), blurID, 7, {24, 10, 14, 10})); // set_csd_padding(t, r, b, l)
         ASSERT_NO_FATAL_FAILURE(dispatch());
 
@@ -510,10 +509,10 @@ namespace {
         const uint32_t mgrID = sandboxed.nextID++;
         PROTO::lerpBlur->bindManager(sandboxed.client, nullptr, 1, mgrID);
 
-        constexpr size_t                            CAP = CLerpBlurProtocol::MAX_SANDBOXED_LIQUID_KEY_SURFACES;
-        std::vector<SP<CWLSurfaceResource>>         surfs;
-        std::vector<SP<Desktop::View::CWLSurface>>  hlSurfs;
-        std::vector<uint32_t>                       blurIDs;
+        constexpr size_t                           CAP = CLerpBlurProtocol::MAX_SANDBOXED_LIQUID_KEY_SURFACES;
+        std::vector<SP<CWLSurfaceResource>>        surfs;
+        std::vector<SP<Desktop::View::CWLSurface>> hlSurfs;
+        std::vector<uint32_t>                      blurIDs;
 
         // First CAP (4) liquid_key surfaces are accepted.
         for (size_t i = 0; i < CAP; ++i) {
@@ -637,7 +636,7 @@ namespace {
         EXPECT_FALSE(m_window->isSelfFramedCSD());
 
         // Destroying the blur controller and committing clears the declared inset.
-        ASSERT_NO_FATAL_FAILURE(sendWireWithFds(m_client.sock.get(), blurID, 0)); // destroy
+        ASSERT_NO_FATAL_FAILURE(sendWireWithFds(m_client.sock.get(), blurID, 0));            // destroy
         ASSERT_NO_FATAL_FAILURE(sendWireWithFds(m_client.sock.get(), m_wlSurface->id(), 6)); // wl_surface.commit
         ASSERT_NO_FATAL_FAILURE(dispatch());
 

@@ -7,7 +7,7 @@
 #include <string>
 
 TEST(AsyncDialogBox, buildDialogArgsBasicWithoutMetadata) {
-    const auto args = CAsyncDialogBox::buildDialogArgs("Title", "Description text", {"Deny", "Allow"});
+    const auto                     args     = CAsyncDialogBox::buildDialogArgs("Title", "Description text", {"Deny", "Allow"});
     const std::vector<std::string> expected = {"--title", "Title", "--text", "Description text", "--buttons", "Deny;Allow"};
     EXPECT_EQ(args, expected);
 }
@@ -21,18 +21,12 @@ TEST(AsyncDialogBox, buildDialogArgsIncludesAllMetadataFlags) {
 
     const auto args = CAsyncDialogBox::buildDialogArgs("Permission Request", "grim wants to capture the screen.", {"Deny", "Allow and remember", "Allow once"}, metadata);
     const std::vector<std::string> expected = {
-        "--title",
-        "Permission Request",
-        "--text",
-        "grim wants to capture the screen.",
-        "--buttons",
-        "Deny;Allow and remember;Allow once",
-        "--kind",
-        "permission",
-        "--app",
-        "grim",
-        "--hint",
-        "Allow and remember persists for this session.",
+        "--title",   "Permission Request",
+        "--text",    "grim wants to capture the screen.",
+        "--buttons", "Deny;Allow and remember;Allow once",
+        "--kind",    "permission",
+        "--app",     "grim",
+        "--hint",    "Allow and remember persists for this session.",
     };
     EXPECT_EQ(args, expected);
 }
@@ -44,37 +38,21 @@ TEST(AsyncDialogBox, buildDialogArgsOmitsEmptyMetadataFields) {
         .hint    = "",
     };
 
-    const auto args = CAsyncDialogBox::buildDialogArgs("App Not Responding", "firefox is not responding.", {"Terminate", "Wait"}, metadata);
+    const auto                     args     = CAsyncDialogBox::buildDialogArgs("App Not Responding", "firefox is not responding.", {"Terminate", "Wait"}, metadata);
     const std::vector<std::string> expected = {
-        "--title",
-        "App Not Responding",
-        "--text",
-        "firefox is not responding.",
-        "--buttons",
-        "Terminate;Wait",
-        "--kind",
-        "anr",
-        "--app",
-        "firefox",
+        "--title", "App Not Responding", "--text", "firefox is not responding.", "--buttons", "Terminate;Wait", "--kind", "anr", "--app", "firefox",
     };
     EXPECT_EQ(args, expected);
 }
 
 TEST(AsyncDialogBox, buildDialogArgsHandlesSingleAndEmptyButtons) {
-    const auto single = CAsyncDialogBox::buildDialogArgs("Safe Mode", "Crash detected.", {"Understood"}, SAsyncDialogMetadata{.kind = "safemode"});
+    const auto                     single         = CAsyncDialogBox::buildDialogArgs("Safe Mode", "Crash detected.", {"Understood"}, SAsyncDialogMetadata{.kind = "safemode"});
     const std::vector<std::string> expectedSingle = {
-        "--title",
-        "Safe Mode",
-        "--text",
-        "Crash detected.",
-        "--buttons",
-        "Understood",
-        "--kind",
-        "safemode",
+        "--title", "Safe Mode", "--text", "Crash detected.", "--buttons", "Understood", "--kind", "safemode",
     };
     EXPECT_EQ(single, expectedSingle);
 
-    const auto emptyButtons = CAsyncDialogBox::buildDialogArgs("Empty", "No buttons", {});
+    const auto                     emptyButtons  = CAsyncDialogBox::buildDialogArgs("Empty", "No buttons", {});
     const std::vector<std::string> expectedEmpty = {"--title", "Empty", "--text", "No buttons", "--buttons", ""};
     EXPECT_EQ(emptyButtons, expectedEmpty);
 }

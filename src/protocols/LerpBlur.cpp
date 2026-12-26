@@ -408,10 +408,10 @@ void CLerpBlurSurface::markPending() {
 
 void CLerpBlurSurface::destroy() {
     m_resource.reset();
-    m_pendingDisabled       = false;
+    m_pendingDisabled = false;
     m_pendingVariant.reset();
-    m_pendingMode           = Render::eBlurMode::BLUR_MODE_NORMAL;
-    m_pendingStrength       = 1.F;
+    m_pendingMode     = Render::eBlurMode::BLUR_MODE_NORMAL;
+    m_pendingStrength = 1.F;
     m_pendingShapes.clear();
     m_pendingShapeBlend     = {};
     m_pendingHasCornerRadii = false;
@@ -524,8 +524,7 @@ void CLerpBlurProtocol::getBlur(CLerpBlurManagerV1* manager, uint32_t id, SP<CWL
         iter->second->setResource(makeShared<CLerpBlurSurfaceV1>(manager->client(), manager->version(), id));
         blur = iter->second.get();
     } else {
-        blur = m_blurs.emplace(surface, makeUnique<CLerpBlurSurface>(this, makeShared<CLerpBlurSurfaceV1>(manager->client(), manager->version(), id), surface))
-                   .first->second.get();
+        blur = m_blurs.emplace(surface, makeUnique<CLerpBlurSurface>(this, makeShared<CLerpBlurSurfaceV1>(manager->client(), manager->version(), id), surface)).first->second.get();
     }
 
     if UNLIKELY (!blur->good()) {

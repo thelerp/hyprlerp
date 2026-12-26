@@ -47,8 +47,7 @@ namespace Monitor {
         CBox                   dstBox;
         bool                   tearing = false;
 
-        bool                   matches(const SP<CWLSurfaceResource>& surf, uint32_t fmt, uint64_t mod, const Vector2D& sz, bool tear, const CBox& src = {},
-                                       const CBox& dst = {}) const {
+        bool matches(const SP<CWLSurfaceResource>& surf, uint32_t fmt, uint64_t mod, const Vector2D& sz, bool tear, const CBox& src = {}, const CBox& dst = {}) const {
             return surface.lock() == surf && format == fmt && modifier == mod && size == sz && tearing == tear && srcBox == src && dstBox == dst;
         }
     };
@@ -84,8 +83,8 @@ namespace Monitor {
 
     struct SOverlayTestKey {
         WP<CWLSurfaceResource>        surface;
-        uint32_t                      format     = 0;
-        uint64_t                      modifier   = 0;
+        uint32_t                      format   = 0;
+        uint64_t                      modifier = 0;
         Vector2D                      size;
         CBox                          srcBox;
         CBox                          dstBox;
@@ -109,10 +108,10 @@ namespace Monitor {
         explicit CScanoutController(CMonitor& monitor);
         ~CScanoutController() = default;
 
-        CScanoutController(const CScanoutController&)            = delete;
-        CScanoutController(CScanoutController&&)                 = delete;
-        CScanoutController& operator=(const CScanoutController&) = delete;
-        CScanoutController& operator=(CScanoutController&&)      = delete;
+        CScanoutController(const CScanoutController&)                          = delete;
+        CScanoutController(CScanoutController&&)                               = delete;
+        CScanoutController&               operator=(const CScanoutController&) = delete;
+        CScanoutController&               operator=(CScanoutController&&)      = delete;
 
         uint16_t                          isDSBlocked(bool full = false);
         bool                              attemptDirectScanout();

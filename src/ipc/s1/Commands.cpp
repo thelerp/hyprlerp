@@ -2170,7 +2170,7 @@ template <typename T>
 static std::optional<T> parseStrictInt(std::string_view sv) {
     if (sv.empty())
         return std::nullopt;
-    T          value{};
+    T value{};
     const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), value);
     if (ec != std::errc{} || ptr != sv.data() + sv.size())
         return std::nullopt;
@@ -2209,8 +2209,9 @@ static std::string previewOutputsRequest(eHyprCtlOutputFormat format, std::strin
     if (!parsedRules)
         return formatErr(parsedRules.error());
 
-    const int64_t cappedTimeoutMs = *timeoutMs > Monitor::COutputPreviewManager::MAX_PREVIEW_TIMEOUT.count() ? Monitor::COutputPreviewManager::MAX_PREVIEW_TIMEOUT.count() : *timeoutMs;
-    const auto    res             = Monitor::ensureOutputPreviewMgr()->beginPreview(*parsedRules, std::chrono::milliseconds{cappedTimeoutMs});
+    const int64_t cappedTimeoutMs =
+        *timeoutMs > Monitor::COutputPreviewManager::MAX_PREVIEW_TIMEOUT.count() ? Monitor::COutputPreviewManager::MAX_PREVIEW_TIMEOUT.count() : *timeoutMs;
+    const auto res = Monitor::ensureOutputPreviewMgr()->beginPreview(*parsedRules, std::chrono::milliseconds{cappedTimeoutMs});
     if (!res.ok)
         return formatErr(res.error);
 

@@ -199,9 +199,9 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     if ((m_session->m_type != SHARE_MONITOR && m_session->m_type != SHARE_REGION) || done())
         return;
 
-    const auto           PMONITOR = m_session->monitor();
+    const auto PMONITOR = m_session->monitor();
 
-    const auto           SCANOUT = scanoutSource();
+    const auto SCANOUT = scanoutSource();
 
     if (SessionLock::CSessionLockManager::locked() && (!SessionLock::mgr()->isLockShieldRendered() || SCANOUT))
         return;

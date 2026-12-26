@@ -567,10 +567,10 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     const float    topMax      = std::max(radii.topLeft, radii.topRight);
     const Vector2D localOffset = -monitor->m_position + presentation.floatingOffset + presentation.workspaceOffset - w->presentation().renderPresentation().workspaceOffset;
     const auto     toLocal     = [&](CBox box) { return box.translate(localOffset).scale(scale).round(); };
-    const auto clip = toLocal(bar);
+    const auto     clip        = toLocal(bar);
 
-    const auto shape   = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * topMax});
-    const auto addRect = [&](const CBox& c) {
+    const auto     shape   = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * topMax});
+    const auto     addRect = [&](const CBox& c) {
         CRectPassElement::SRectData data;
         data.box     = shape;
         data.clipBox = c;

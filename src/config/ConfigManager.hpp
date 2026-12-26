@@ -101,14 +101,14 @@ namespace Config {
         virtual ~IConfigManager() = default;
 
         // prepares the config and loads it
-        void                                     postInit();
+        void                       postInit();
 
-        virtual eConfigManagerType               type() = 0;
+        virtual eConfigManagerType type() = 0;
 
-        virtual void                             init()   = 0;
-        virtual void                             reload() = 0;
-        virtual std::string                      verify() = 0;
-        virtual uint32_t                         lastChangeMask() const {
+        virtual void               init()   = 0;
+        virtual void               reload() = 0;
+        virtual std::string        verify() = 0;
+        virtual uint32_t           lastChangeMask() const {
             return CONFIG_CHANGE_ALL;
         }
 

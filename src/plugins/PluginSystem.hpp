@@ -24,16 +24,16 @@ class IHyprWindowDecoration;
 
 class CPlugin {
   public:
-    std::string                         m_name        = "";
-    std::string                         m_description = "";
-    std::string                         m_author      = "";
-    std::string                         m_version     = "";
+    std::string                             m_name        = "";
+    std::string                             m_description = "";
+    std::string                             m_author      = "";
+    std::string                             m_version     = "";
 
-    std::string                         m_path = "";
+    std::string                             m_path = "";
 
-    bool                                m_loadedWithConfig = false;
+    bool                                    m_loadedWithConfig = false;
 
-    HANDLE                              m_handle = nullptr;
+    HANDLE                                  m_handle = nullptr;
 
     std::vector<IHyprWindowDecoration*>     m_registeredDecorations;
     std::vector<std::string>                m_registeredDispatchers;

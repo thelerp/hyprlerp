@@ -61,7 +61,6 @@ using namespace Hyprutils::OS;
 using namespace Desktop::View;
 using namespace Render;
 
-
 static bool hasOpaqueBackgroundLayer(PHLMONITOR pMonitor) {
     if (!pMonitor || pMonitor->m_size.x <= 0 || pMonitor->m_size.y <= 0)
         return false;

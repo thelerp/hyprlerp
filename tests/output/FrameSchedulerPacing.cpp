@@ -65,7 +65,7 @@ namespace {
         Render::SRenderResult endRender(const std::function<void()>&) override {
             return {};
         }
-        void submitImplicitSync() override {}
+        void                       submitImplicitSync() override {}
         UP<Render::ISyncFDManager> createSyncFDManager() override {
             return nullptr;
         }
@@ -134,7 +134,7 @@ namespace {
         }
 
       private:
-        void renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
+        void                      renderOffToMain(Render::CRenderContext&, SP<Render::IFramebuffer>) override {}
         SP<Render::IRenderbuffer> getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer>, uint32_t) override {
             return nullptr;
         }
@@ -154,10 +154,10 @@ class CFrameSchedulerPacingTest : public ::testing::Test {
         m_previousTree         = std::move(Config::animationTree());
         m_previousPresentation = std::move(PROTO::presentation);
 
-        Event::bus()            = makeUnique<Event::CEventBus>();
-        Core::compositor()      = makeUnique<Core::CCompositor>(true);
-        Config::watcher()       = makeUnique<Config::CConfigWatcher>();
-        Config::mgr()           = makeUnique<Config::Lua::CConfigManager>();
+        Event::bus()       = makeUnique<Event::CEventBus>();
+        Core::compositor() = makeUnique<Core::CCompositor>(true);
+        Config::watcher()  = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()      = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
         Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
@@ -182,15 +182,15 @@ class CFrameSchedulerPacingTest : public ::testing::Test {
         Render::renderer()  = makeUnique<CPacingTestRenderer>();
         PROTO::presentation = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "pacing-presentation-test");
 
-        m_output                  = makeShared<CPacingTestOutput>();
-        m_monitor                 = makeShared<CMonitor>(m_output);
-        m_monitor->m_self         = m_monitor;
-        m_monitor->m_name         = "TEST-1";
-        m_monitor->m_enabled      = true;
-        m_monitor->m_refreshRate  = 60.F;
-        m_monitor->m_size         = {1920, 1080};
-        m_monitor->m_pixelSize    = {1920, 1080};
-        m_monitor->m_frameScheduler = makeUnique<CMonitorFrameScheduler>(m_monitor);
+        m_output                            = makeShared<CPacingTestOutput>();
+        m_monitor                           = makeShared<CMonitor>(m_output);
+        m_monitor->m_self                   = m_monitor;
+        m_monitor->m_name                   = "TEST-1";
+        m_monitor->m_enabled                = true;
+        m_monitor->m_refreshRate            = 60.F;
+        m_monitor->m_size                   = {1920, 1080};
+        m_monitor->m_pixelSize              = {1920, 1080};
+        m_monitor->m_frameScheduler         = makeUnique<CMonitorFrameScheduler>(m_monitor);
         m_monitor->m_frameScheduler->m_self = WP<CMonitorFrameScheduler>(m_monitor->m_frameScheduler);
     }
 
@@ -203,7 +203,7 @@ class CFrameSchedulerPacingTest : public ::testing::Test {
         Animation::mgr()        = std::move(m_previousAnimations);
         Config::animationTree() = std::move(m_previousTree);
         Config::mgr()           = std::move(m_previousConfig);
-        Config::watcher()   = std::move(m_previousWatcher);
+        Config::watcher()       = std::move(m_previousWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
         Core::compositor() = std::move(m_previousCompositor);
@@ -261,10 +261,10 @@ class CFrameSchedulerPacingTest : public ::testing::Test {
     PHLMONITOR                                                 m_monitor;
 
   private:
-    UP<Core::CCompositor>            m_previousCompositor;
-    UP<EventLoop::CEventLoopManager> m_previousEventLoop;
-    UP<Render::IHyprRenderer>        m_previousRenderer;
-    UP<Event::CEventBus>             m_previousBus;
+    UP<Core::CCompositor>                m_previousCompositor;
+    UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
+    UP<Render::IHyprRenderer>            m_previousRenderer;
+    UP<Event::CEventBus>                 m_previousBus;
     UP<Config::CConfigWatcher>           m_previousWatcher;
     UP<Config::IConfigManager>           m_previousConfig;
     UP<Animation::CHyprAnimationManager> m_previousAnimations;

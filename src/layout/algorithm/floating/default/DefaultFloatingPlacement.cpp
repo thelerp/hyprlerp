@@ -68,9 +68,7 @@ std::optional<CBox> CDefaultFloatingAlgorithm::placeNewTarget(SP<ITarget> target
     if (MODE == "cascade") {
         const double MAX_OFFSET      = std::max(TRAVEL.x, TRAVEL.y);
         const int    MAX_STEPS       = sc<int>(std::floor(MAX_OFFSET / CASCADE_STEP));
-        const auto   POS_IS_OCCUPIED = [&occupiedClient](const Vector2D& pos) {
-            return std::ranges::any_of(occupiedClient, [&pos](const CBox& b) { return b.pos() == pos; });
-        };
+        const auto   POS_IS_OCCUPIED = [&occupiedClient](const Vector2D& pos) { return std::ranges::any_of(occupiedClient, [&pos](const CBox& b) { return b.pos() == pos; }); };
 
         for (int step = 0; step <= MAX_STEPS; ++step) {
             const double   OFFSET = step * CASCADE_STEP;

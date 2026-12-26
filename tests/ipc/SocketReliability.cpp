@@ -265,8 +265,8 @@ namespace {
         dispatch();
 
         auto drainAll = [&](int fd) {
-            std::string             out;
-            std::array<char, 4096>  buf{};
+            std::string            out;
+            std::array<char, 4096> buf{};
             for (;;) {
                 const ssize_t n = recv(fd, buf.data(), buf.size(), MSG_DONTWAIT);
                 if (n <= 0)

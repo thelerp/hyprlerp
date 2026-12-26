@@ -122,13 +122,13 @@ namespace Desktop::View {
         SFloatingCommittedSizeDecision decideFloatingCommittedSize(const SFloatingCommittedSizeInput& in, eFloatingSizeAnchor settleAnchor = eFloatingSizeAnchor::TOP_LEFT);
         Vector2D                       anchoredFloatingPosition(const Vector2D& goalPos, const Vector2D& goalSize, const Vector2D& newSize, eFloatingSizeAnchor anchor);
 
-        CBox                clientGeometry(const CWindow& window);
-        std::optional<CBox> clientCrop(const CWindow& window);
-        Vector2D            surfaceOrigin(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_CURRENT);
-        Vector2D            configuredClientSize(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_GOAL);
-        SWindowBoxContract  boxes(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_CURRENT);
-        SBoxExtents         interactiveExtents(const CWindow& window);
-        CBox                hitBox(const CWindow& window, uint16_t properties, int borderGrabArea, int hitboxShrink);
-        CBox                presentedContentBox(const CWindow& window, const Vector2D& wsOffset, const Vector2D& floatingOffset = {});
+        CBox                           clientGeometry(const CWindow& window);
+        std::optional<CBox>            clientCrop(const CWindow& window);
+        Vector2D                       surfaceOrigin(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_CURRENT);
+        Vector2D                       configuredClientSize(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_GOAL);
+        SWindowBoxContract             boxes(const CWindow& window, IGeometric::eGeometricValueType type = IGeometric::GEOMETRIC_CURRENT);
+        SBoxExtents                    interactiveExtents(const CWindow& window);
+        CBox                           hitBox(const CWindow& window, uint16_t properties, int borderGrabArea, int hitboxShrink);
+        CBox                           presentedContentBox(const CWindow& window, const Vector2D& wsOffset, const Vector2D& floatingOffset = {});
     }
 }

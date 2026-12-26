@@ -121,7 +121,7 @@ bool Shm::endShmAccess() {
     if (t_shmAccessStack.depth >= MAX_SHM_ACCESS_DEPTH)
         return false;
 
-    const bool hit = t_shmAccessStack.entries[t_shmAccessStack.depth].hit != 0;
+    const bool hit                                   = t_shmAccessStack.entries[t_shmAccessStack.depth].hit != 0;
     t_shmAccessStack.entries[t_shmAccessStack.depth] = SShmAccessEntry{};
     return hit;
 }

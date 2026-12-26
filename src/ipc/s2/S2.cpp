@@ -14,7 +14,7 @@ using namespace IPC::Socket2;
 
 static constexpr size_t MAX_LAST_DELIVERED_KEYS = 256;
 
-UP<CSocket2>& IPC::Socket2::sock() {
+UP<CSocket2>&           IPC::Socket2::sock() {
     static UP<CSocket2> p;
     return p;
 }
