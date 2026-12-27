@@ -4,6 +4,7 @@
 #include "../Texture.hpp"
 #include "../Framebuffer.hpp"
 #include <drm_fourcc.h>
+#include <initializer_list>
 #include <span>
 
 class CGLFramebufferInvalidateTest;
@@ -24,7 +25,7 @@ namespace Render::GL {
         void   bind() override;
         void   unbind();
         GLuint getFBID();
-        void   invalidate(const std::vector<GLenum>& attachments);
+        void   invalidate(std::initializer_list<GLenum> attachments);
         void   invalidate(std::span<const GLenum> attachments);
         bool   isInvalidated() const {
             return m_invalidated;

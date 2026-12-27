@@ -357,8 +357,8 @@ GLuint CGLFramebuffer::getFBID() {
     return m_fbAllocated ? m_fb : 0;
 }
 
-void CGLFramebuffer::invalidate(const std::vector<GLenum>& attachments) {
-    invalidate(std::span<const GLenum>{attachments.data(), attachments.size()});
+void CGLFramebuffer::invalidate(std::initializer_list<GLenum> attachments) {
+    invalidate(std::span<const GLenum>{attachments.begin(), attachments.size()});
 }
 
 void CGLFramebuffer::invalidate(std::span<const GLenum> attachments) {
