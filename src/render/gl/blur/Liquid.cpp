@@ -952,14 +952,24 @@ void Render::GL::bindLiquidFinish(CHyprOpenGLImpl& impl, CRenderContext& ctx, WP
         dispScale  = 0.36F;
         rimScale   = 1.20F;
     } else {
-        // Regular Glass (Spotlight, Applications, popovers): Dark/Light adaptive.
+        // Regular Glass (Spotlight, Applications, context menus, popovers): Dark/Light adaptive.
+        const float tintLuma       = (0.2126F * effTintR) + (0.7152F * effTintG) + (0.0722F * effTintB);
+        const bool  isDefaultTint  = (cfg.tintColor.getAsHex() == 0xFF17171AU);
         if (effDark > 0.5F) {
-            effTint  = std::clamp(0.38F + cfg.tint * 0.42F, 0.36F, 0.68F);
-            effTintR = 0.082F;
-            effTintG = 0.088F;
-            effTintB = 0.096F;
-            effSat   = std::clamp(std::max(cfg.saturation, 1.16F), 1.0F, 1.22F);
+            effTint = std::clamp(0.38F + cfg.tint * 0.42F, 0.36F, 0.68F);
+            if (isDefaultTint || tintLuma > 0.50F) {
+                effTintR = 0.105F;
+                effTintG = 0.112F;
+                effTintB = 0.122F;
+            }
+            effSat = std::clamp(std::max(cfg.saturation, 1.16F), 1.0F, 1.22F);
         } else {
+            effTint = std::clamp(0.24F + cfg.tint * 0.38F, 0.24F, 0.56F);
+            if (isDefaultTint || tintLuma < 0.50F) {
+                effTintR = 0.968F;
+                effTintG = 0.973F;
+                effTintB = 0.982F;
+            }
             effSat = std::clamp(std::max(cfg.saturation, 1.22F), 1.0F, 1.28F);
         }
         bezelScale = 0.96F;
