@@ -662,10 +662,12 @@ set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
     GROUP_READ GROUP_EXECUTE
     WORLD_READ WORLD_EXECUTE)
 
-# Preserve non-system link directories (e.g. staged libaquamarine) on install so
-# `cmake --install` never strips RUNPATH and falls back to an ABI-mismatched
-# system library at login.
-set_target_properties(Hyprland PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
+# Preserve non-system link directories (e.g. staged libaquamarine) on install when
+# no explicit CMAKE_INSTALL_RPATH is provided, so local installs never lose RUNPATH
+# while distro packages using $ORIGIN/../lib do not leak build-tree paths.
+if(NOT CMAKE_INSTALL_RPATH)
+  set_target_properties(Hyprland PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
+endif()
 
 # binary
 install(TARGETS Hyprland)
